@@ -1,4 +1,4 @@
 [submodule "external/zlr"]
-	path = external/zlr
+	path = Dependencies/zlr
 	url = https://github.com/taradinoc/zlr
 	ignore = untracked
