@@ -2,3 +2,6 @@
 	path = Dependencies/zlr
 	url = https://github.com/taradinoc/zlr
 	ignore = untracked
+[submodule "Dependencies/UILayout"]
+	path = Dependencies/UILayout
+	url = https://github.com/mikeoliphant/UILayout
