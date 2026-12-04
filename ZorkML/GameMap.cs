@@ -81,16 +81,23 @@ namespace ZorkML
                 return;
             }
 
-            // any command that changed the location is a way between the two rooms
-            string way = direction ?? command.Trim().ToLowerInvariant();
+            // Any command that changed the location is a way between the two rooms. It's keyed by direction when it
+            // is one, but replayed exactly as typed: games differ in which direction words they accept (Enchanter
+            // knows "sw" but not "southwest").
+            string typed = command.Trim().ToLowerInvariant();
+            string way = direction ?? typed;
 
-            ExitsOf(before.LocationId)[way] = new Exit(after.LocationId, Inferred: false, Command: way);
+            ExitsOf(before.LocationId)[way] = new Exit(after.LocationId, Inferred: false, Command: typed);
 
-            // guess that the opposite direction leads back, unless that's already known
+            // guess that the opposite direction leads back, unless that's already known, written the same way as
+            // the command that was typed (abbreviated or not)
             if (direction != null && Opposites.TryGetValue(direction, out string? back) &&
                 !ExitsOf(after.LocationId).ContainsKey(back))
             {
-                ExitsOf(after.LocationId)[back] = new Exit(before.LocationId, Inferred: true, Command: back);
+                bool abbreviated = StripMovementVerb(typed).Length < direction.Length;
+                string backCommand = abbreviated ? Abbreviate(back) : back;
+
+                ExitsOf(after.LocationId)[back] = new Exit(before.LocationId, Inferred: true, Command: backCommand);
             }
         }
 
@@ -248,20 +255,27 @@ namespace ZorkML
         private static bool IsLook(string command) =>
             command.Trim().ToLowerInvariant() is "l" or "look" or "look around";
 
-        private static string? ParseDirection(string command)
-        {
-            string text = command.Trim().ToLowerInvariant();
+        private static string? ParseDirection(string command) =>
+            Directions.GetValueOrDefault(StripMovementVerb(command.Trim().ToLowerInvariant()));
 
+        private static string StripMovementVerb(string command)
+        {
             foreach (string verb in MovementVerbs)
             {
-                if (text.StartsWith(verb))
+                if (command.StartsWith(verb))
                 {
-                    text = text[verb.Length..].Trim();
-                    break;
+                    return command[verb.Length..].Trim();
                 }
             }
 
-            return Directions.GetValueOrDefault(text);
+            return command;
         }
+
+        /// <summary>
+        /// The short form of a direction ("southwest" → "sw"), or the direction itself if it has none ("in").
+        /// </summary>
+        private static string Abbreviate(string direction) =>
+            Directions.FirstOrDefault(entry => entry.Value == direction && entry.Key.Length < direction.Length).Key
+            ?? direction;
     }
 }

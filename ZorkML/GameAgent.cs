@@ -98,6 +98,7 @@ namespace ZorkML
         private readonly TextWriter? log;
         private readonly List<List<ChatMessage>> history = [];
         private readonly GameMap map = new();
+        private readonly LearnedWords learnedWords = new();
 
         /// <param name="contextSize">The model's context window in tokens (Ollama's num_ctx).</param>
         /// <param name="log">Optional transcript of everything exchanged with the model and the game.</param>
@@ -137,6 +138,9 @@ namespace ZorkML
         /// </summary>
         public void Begin(string introText)
         {
+            // the opening text normally describes the starting room, as a look would
+            map.Record(null, "look", game.Status, introText);
+
             AddPlayerNote($"The game has started. Its opening text:\n{introText}");
         }
 
@@ -160,19 +164,27 @@ namespace ZorkML
             Log($"PLAYER: {playerInput}");
 
             string? gameAttempt = null;
+            string? attempt = null;
             string? heldReply = null;
 
-            // anything but a question goes to the game first. The model only gets it if the game didn't act on it,
-            // which shows as no game time passing.
+            // anything but a question goes to the game first, with any learned word substitutions applied. The model
+            // only gets it if the game didn't act on it, which shows as no game time passing.
             if (!playerInput.Contains('?'))
             {
-                (string gameReply, bool acted) = await RunCommandAsync(playerInput, announce: false);
+                attempt = learnedWords.Apply(playerInput);
+
+                if (attempt != playerInput)
+                {
+                    Log($"SUBSTITUTED: {playerInput} → {attempt}");
+                }
+
+                (string gameReply, bool acted) = await RunCommandAsync(attempt, announce: false);
 
                 if (acted)
                 {
-                    CommandExecuted?.Invoke(playerInput, gameReply);
+                    CommandExecuted?.Invoke(attempt, gameReply);
 
-                    AddPlayerNote($"I typed this command to the game myself: {playerInput}\nThe game replied:\n{gameReply}");
+                    AddPlayerNote($"I typed this command to the game myself: {attempt}\nThe game replied:\n{gameReply}");
 
                     return "";
                 }
@@ -180,10 +192,10 @@ namespace ZorkML
                 // the player only sees this if the model doesn't send a command in its place
                 heldReply = gameReply;
 
-                gameAttempt = $"\n\n(This was sent to the game as a command first. No game time passed, so the game " +
-                              $"didn't act on it. It replied: \"{gameReply}\". If that already answers the player, " +
-                              "reply with empty text. Otherwise translate it into commands the game understands, or " +
-                              "reply if it was meant for you.)";
+                gameAttempt = $"\n\n(This was sent to the game as the command \"{attempt}\" first. No game time " +
+                              $"passed, so the game didn't act on it. It replied: \"{gameReply}\". If that already " +
+                              "answers the player, reply with empty text. Otherwise translate it into commands the " +
+                              "game understands, or reply if it was meant for you.)";
             }
 
             string request = $"[{DescribeStatus()}]\n{playerInput}{gameAttempt}";
@@ -226,6 +238,12 @@ namespace ZorkML
 
                     commandsSent += sent ? 1 : 0;
                     gameActed = acted;
+
+                    // the model's rephrasing worked where the player's command didn't: learn from the difference
+                    if (acted && attempt != null && learnedWords.Learn(attempt, text) is (string word, string replacement))
+                    {
+                        Log($"LEARNED: {word} → {replacement}");
+                    }
                 }
 
                 turn.Add(new ChatMessage(ChatRole.User, feedback));
@@ -240,9 +258,9 @@ namespace ZorkML
             reply ??= "";
 
             // the model didn't replace the player's command, so the game's answer to it stands (as for "score")
-            if (heldReply != null && commandsSent == 0)
+            if (heldReply != null && attempt != null && commandsSent == 0)
             {
-                CommandExecuted?.Invoke(playerInput, heldReply);
+                CommandExecuted?.Invoke(attempt, heldReply);
             }
 
             Log($"REPLY: {reply}");
