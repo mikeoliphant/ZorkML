@@ -36,7 +36,7 @@ namespace ZorkMLConsole
         {
             await using ZGame game = new(storyPath);
 
-            Console.WriteLine(await game.StartAsync());
+            WriteGameText(await game.StartAsync());
 
             while (!game.IsFinished)
             {
@@ -48,9 +48,9 @@ namespace ZorkMLConsole
                     break;
                 }
 
-                string reply = await game.SendAsync(command);
+                ZText reply = await game.SendAsync(command);
 
-                Console.WriteLine(reply);
+                WriteGameText(reply);
             }
         }
 
@@ -65,11 +65,11 @@ namespace ZorkMLConsole
             session.Agent.CommandExecuted += (command, reply) =>
             {
                 WriteColored($"> {command}", ConsoleColor.DarkGray);
-                Console.WriteLine(reply);
+                WriteGameText(reply);
                 Console.WriteLine();
             };
 
-            Console.WriteLine(session.IntroText);
+            WriteGameText(session.IntroText);
             Console.WriteLine();
 
             Console.WriteLine($"Playing with {session.ModelName}. Start a line with ! to send it straight to the " +
@@ -105,6 +105,25 @@ namespace ZorkMLConsole
                     WriteColored($"Assistant: {reply}\n", ConsoleColor.Yellow);
                 }
             }
+        }
+
+        /// <summary>
+        /// Writes the game's text and a line break, with bold (such as room headings) in a brighter colour.
+        /// </summary>
+        static void WriteGameText(ZText text)
+        {
+            foreach (ZTextRun run in text.Runs)
+            {
+                if ((run.Style & ZTextStyle.Bold) != 0)
+                {
+                    Console.ForegroundColor = ConsoleColor.White;
+                }
+
+                Console.Out.Write(text.Text.AsSpan(run.Start, run.Length));
+                Console.ResetColor();
+            }
+
+            Console.WriteLine();
         }
 
         static void WriteColored(string text, ConsoleColor color)

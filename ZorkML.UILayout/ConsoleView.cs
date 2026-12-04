@@ -14,11 +14,15 @@ namespace ZorkML.UILayout
     /// </remarks>
     public class ConsoleView : UIElement, IScrollable
     {
-        private class Paragraph(string text, UIColor color)
+        /// <summary>A stretch of a paragraph's text, in one colour.</summary>
+        private readonly record struct ColorRun(int Start, int Length, UIColor Color);
+
+        private class Paragraph(string text, ColorRun[] runs)
         {
             public string Text { get; } = text;
 
-            public UIColor Color { get; } = color;
+            /// <summary>Covering the text in order.</summary>
+            public ColorRun[] Runs { get; } = runs;
 
             /// <summary>How many lines it wrapped into.</summary>
             public int LineCount { get; set; }
@@ -79,9 +83,39 @@ namespace ZorkML.UILayout
         /// Adds text at the end, as a paragraph of its own: wrapped at spaces, with line breaks kept. A trailing line
         /// break is dropped; empty text adds an empty line.
         /// </summary>
-        public void AddText(string text, UIColor color)
+        public void AddText(string text, UIColor color) => AddText([new ConsoleSegment(text, color)]);
+
+        /// <summary>
+        /// Adds text in several colours at the end, as one paragraph: the segments run on, and wrap together, as for
+        /// <see cref="AddText(string, UIColor)"/>.
+        /// </summary>
+        public void AddText(IEnumerable<ConsoleSegment> segments)
         {
-            Paragraph paragraph = new(Clean(text), color);
+            cleaner.Clear();
+
+            List<ColorRun> runs = [];
+
+            foreach (ConsoleSegment segment in segments)
+            {
+                int start = cleaner.Length;
+
+                Clean(segment.Text);
+
+                if (cleaner.Length > start)
+                {
+                    runs.Add(new ColorRun(start, cleaner.Length - start, segment.Color));
+                }
+            }
+
+            // a trailing line break would add an empty line
+            while (cleaner.Length > 0 && cleaner[^1] == '\n')
+            {
+                cleaner.Length--;
+            }
+
+            string text = cleaner.ToString();
+
+            Paragraph paragraph = new(text, ClipRuns(runs, text.Length));
 
             paragraphs.Add(paragraph);
 
@@ -178,15 +212,37 @@ namespace ZorkML.UILayout
 
             for (int i = topLine; i < end; i++)
             {
-                Line line = lines[i];
-
-                if (line.Length > 0)
-                {
-                    Layout.Current.GraphicsContext.DrawText(line.Paragraph.Text.AsSpan(line.Start, line.Length),
-                        TextFont, ContentBounds.X, y, line.Paragraph.Color);
-                }
+                DrawLine(lines[i], y);
 
                 y += lineHeight;
+            }
+        }
+
+        /// <summary>Draws a line, each part of it in its run's colour.</summary>
+        private void DrawLine(Line line, float y)
+        {
+            string text = line.Paragraph.Text;
+            int lineEnd = line.Start + line.Length;
+
+            foreach (ColorRun run in line.Paragraph.Runs)
+            {
+                int start = Math.Max(run.Start, line.Start);
+                int end = Math.Min(run.Start + run.Length, lineEnd);
+
+                if (start >= end)
+                {
+                    continue;
+                }
+
+                // placed after the text before it on the line, measured as a whole (so kerning is the same)
+                float x = ContentBounds.X;
+
+                if (start > line.Start)
+                {
+                    x += Width(text, line.Start, start);
+                }
+
+                Layout.Current.GraphicsContext.DrawText(text.AsSpan(start, end - start), TextFont, x, y, run.Color);
             }
         }
 
@@ -373,13 +429,12 @@ namespace ZorkML.UILayout
         }
 
         /// <summary>
-        /// The text as the font can draw it: line breaks as \n, tabs as spaces, a few common typographic characters
-        /// (which models like to write) as plain ones, and anything else the font lacks as '?'.
+        /// Appends the text to <see cref="cleaner"/> as the font can draw it: line breaks as \n, tabs as spaces, a few
+        /// common typographic characters (which models like to write) as plain ones, and anything else the font lacks
+        /// as '?'.
         /// </summary>
-        private string Clean(string text)
+        private void Clean(string text)
         {
-            cleaner.Clear();
-
             foreach (char c in text)
             {
                 switch (c)
@@ -412,13 +467,27 @@ namespace ZorkML.UILayout
                         break;
                 }
             }
+        }
 
-            while (cleaner.Length > 0 && cleaner[^1] == '\n')
+        /// <summary>Runs cut back to the text's length (after trailing line breaks were dropped).</summary>
+        private static ColorRun[] ClipRuns(List<ColorRun> runs, int length)
+        {
+            List<ColorRun> clipped = new(runs.Count);
+
+            foreach (ColorRun run in runs)
             {
-                cleaner.Length--;
+                int end = Math.Min(run.Start + run.Length, length);
+
+                if (end > run.Start)
+                {
+                    clipped.Add(run with { Length = end - run.Start });
+                }
             }
 
-            return cleaner.ToString();
+            return [.. clipped];
         }
     }
+
+    /// <summary>Text for <see cref="ConsoleView.AddText(IEnumerable{ConsoleSegment})"/>, in one colour.</summary>
+    public readonly record struct ConsoleSegment(string Text, UIColor Color);
 }

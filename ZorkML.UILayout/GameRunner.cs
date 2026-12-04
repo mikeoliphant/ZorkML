@@ -20,7 +20,8 @@ namespace ZorkML.UILayout
         Error,
     }
 
-    public readonly record struct OutputEntry(OutputKind Kind, string Text);
+    /// <summary>Output to show. Only the game's own text has styles; the rest is plain.</summary>
+    public readonly record struct OutputEntry(OutputKind Kind, ZText Text);
 
     /// <summary>
     /// Plays a game on a task of its own, so that the UI thread never waits on the game or the model. Player lines go
@@ -181,6 +182,8 @@ namespace ZorkML.UILayout
             Post(OutputKind.Info, "(The game has ended.)");
         }
 
-        private void Post(OutputKind kind, string text) => output.Enqueue(new OutputEntry(kind, text));
+        private void Post(OutputKind kind, ZText text) => output.Enqueue(new OutputEntry(kind, text));
+
+        private void Post(OutputKind kind, string text) => Post(kind, ZText.Plain(text));
     }
 }

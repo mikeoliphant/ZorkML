@@ -129,9 +129,10 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Raised for each command sent to the game, by the model or the player, with the game's reply.
+        /// Raised for each command sent to the game, by the model or the player, with the game's reply (styled, for
+        /// a front end to show; its plain text is what the model sees).
         /// </summary>
-        public event Action<string, string>? CommandExecuted;
+        public event Action<string, ZText>? CommandExecuted;
 
         /// <summary>
         /// Records the game's opening text, so the model knows where things start.
@@ -147,9 +148,9 @@ namespace ZorkML
         /// <summary>
         /// Sends a command straight to the game, bypassing the model (which is told about it afterwards).
         /// </summary>
-        public async Task<string> SendDirectAsync(string command)
+        public async Task<ZText> SendDirectAsync(string command)
         {
-            (string reply, _) = await RunCommandAsync(command);
+            (ZText reply, _) = await RunCommandAsync(command);
 
             AddPlayerNote($"I typed this command to the game myself: {command}\nThe game replied:\n{reply}");
 
@@ -165,7 +166,7 @@ namespace ZorkML
 
             string? gameAttempt = null;
             string? attempt = null;
-            string? heldReply = null;
+            ZText? heldReply = null;
 
             // anything but a question goes to the game first, with any learned word substitutions applied. The model
             // only gets it if the game didn't act on it, which shows as no game time passing.
@@ -178,7 +179,7 @@ namespace ZorkML
                     Log($"SUBSTITUTED: {playerInput} → {attempt}");
                 }
 
-                (string gameReply, bool acted) = await RunCommandAsync(attempt, announce: false);
+                (ZText gameReply, bool acted) = await RunCommandAsync(attempt, announce: false);
 
                 if (acted)
                 {
@@ -325,7 +326,7 @@ namespace ZorkML
                     false);
             }
 
-            (string reply, bool acted) = await RunCommandAsync(command);
+            (ZText reply, bool acted) = await RunCommandAsync(command);
 
             string noTime = acted ? "" : "\n(No game time passed: the game didn't act on this command.)";
 
@@ -355,7 +356,7 @@ namespace ZorkML
 
             foreach (GameMap.RouteStep step in route.Steps)
             {
-                (string reply, _) = await RunCommandAsync(step.Command);
+                (ZText reply, _) = await RunCommandAsync(step.Command);
                 sent++;
 
                 outputs.AppendLine($"> {step.Command}\n{reply}\n");
@@ -379,18 +380,18 @@ namespace ZorkML
         /// (V4+), there's no way to tell, so the game is assumed to have acted.
         /// </remarks>
         /// <param name="announce">Whether to raise <see cref="CommandExecuted"/>; otherwise the caller decides.</param>
-        private async Task<(string Reply, bool Acted)> RunCommandAsync(string command, bool announce = true)
+        private async Task<(ZText Reply, bool Acted)> RunCommandAsync(string command, bool announce = true)
         {
             ZStatusLine? before = game.Status;
 
-            string reply = await game.SendAsync(command);
+            ZText reply = await game.SendAsync(command);
 
             ZStatusLine? after = game.Status;
 
             bool acted = before == null || after == null || game.IsFinished ||
                          after.TurnsOrMinutes != before.TurnsOrMinutes || after.LocationId != before.LocationId;
 
-            map.Record(before, command, after, reply);
+            map.Record(before, command, after, reply.Text);
 
             Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
 
@@ -399,7 +400,7 @@ namespace ZorkML
                 CommandExecuted?.Invoke(command, reply);
             }
 
-            return (game.IsFinished ? reply + "\n\n(The game has ended.)" : reply, acted);
+            return (game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply, acted);
         }
 
         private string DescribeStatus() => game.Status?.ToString() ?? "No status line";

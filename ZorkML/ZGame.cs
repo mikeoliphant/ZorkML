@@ -1,4 +1,5 @@
-using System.Reflection;
+﻿using System.Reflection;
+using System.Text;
 using ZLR.VM;
 
 namespace ZorkML
@@ -21,7 +22,7 @@ namespace ZorkML
     /// <summary>
     /// The text a game printed between two input requests, and what it wants next.
     /// </summary>
-    public record ZGameOutput(string Text, ZInputMode InputMode);
+    public record ZGameOutput(ZText Text, ZInputMode InputMode);
 
     /// <summary>
     /// The V1-3 status line values: the current location (its object number and name) plus either score and
@@ -109,7 +110,7 @@ namespace ZorkML
         /// <summary>
         /// Starts the game, and returns the text it prints before first asking for input.
         /// </summary>
-        public async Task<string> StartAsync()
+        public async Task<ZText> StartAsync()
         {
             if (runTask != null)
             {
@@ -125,7 +126,7 @@ namespace ZorkML
         /// Sends a command (or, when <see cref="InputMode"/> is <see cref="ZInputMode.Key"/>, a key press),
         /// and returns the text the game prints in response.
         /// </summary>
-        public async Task<string> SendAsync(string command)
+        public async Task<ZText> SendAsync(string command)
         {
             if (runTask == null)
             {
@@ -167,13 +168,56 @@ namespace ZorkML
 
         #endregion
 
-        private async Task<string> ReceiveAsync()
+        private async Task<ZText> ReceiveAsync()
         {
             ZGameOutput output = await io.NextOutputAsync();
 
             InputMode = output.InputMode;
 
-            return Clean(output.Text);
+            ZText text = Clean(output.Text);
+
+            return (Version <= 3) ? MarkRoomHeading(text) : text;
+        }
+
+        /// <summary>
+        /// Shows the room heading in bold, as later games print it. V1-3 games can't style text, so the heading is
+        /// recognized from the game's state instead: a line that is the current location's name, alone or followed
+        /// by a comma (as in "Reservoir, in the magic boat").
+        /// </summary>
+        private ZText MarkRoomHeading(ZText text)
+        {
+            string name = GetObjectName(ReadGlobal(0));
+
+            if (name.Length == 0)
+            {
+                return text;
+            }
+
+            string plain = text.Text;
+            int lineStart = 0;
+
+            while (lineStart < plain.Length)
+            {
+                int lineEnd = plain.IndexOf('\n', lineStart);
+
+                if (lineEnd < 0)
+                {
+                    lineEnd = plain.Length;
+                }
+
+                ReadOnlySpan<char> line = plain.AsSpan(lineStart, lineEnd - lineStart).TrimEnd();
+                bool isHeading = line.SequenceEqual(name) ||
+                                 (line.StartsWith(name) && line.Length > name.Length && line[name.Length] == ',');
+
+                if (isHeading)
+                {
+                    text = text.WithStyle(lineStart, line.Length, ZTextStyle.Bold);
+                }
+
+                lineStart = lineEnd + 1;
+            }
+
+            return text;
         }
 
         private async Task RunMachineAsync()
@@ -192,18 +236,53 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Normalizes line endings, and drops the trailing ">" prompt the game prints before reading a command.
+        /// Normalizes line endings, and drops the trailing ">" prompt the game prints before reading a command,
+        /// keeping the styles of what's left.
         /// </summary>
-        private static string Clean(string text)
+        private static ZText Clean(ZText text)
         {
-            text = text.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd();
+            string raw = text.Text;
+            ZTextStyle[] styles = text.CharStyles();
+            StringBuilder cleaned = new(raw.Length);
+            List<ZTextStyle> cleanedStyles = new(raw.Length);
 
-            if (text.EndsWith('>'))
+            for (int i = 0; i < raw.Length; i++)
             {
-                text = text[..^1].TrimEnd();
+                char c = raw[i];
+
+                if (c == '\r')
+                {
+                    if (i + 1 < raw.Length && raw[i + 1] == '\n')
+                    {
+                        continue;
+                    }
+
+                    c = '\n';
+                }
+
+                cleaned.Append(c);
+                cleanedStyles.Add(styles[i]);
             }
 
-            return text;
+            int length = TrimmedLength(cleaned, cleaned.Length);
+
+            if (length > 0 && cleaned[length - 1] == '>')
+            {
+                length = TrimmedLength(cleaned, length - 1);
+            }
+
+            return ZText.FromCharStyles(cleaned.ToString(0, length), cleanedStyles);
+        }
+
+        // the length without trailing white space
+        private static int TrimmedLength(StringBuilder text, int length)
+        {
+            while (length > 0 && char.IsWhiteSpace(text[length - 1]))
+            {
+                length--;
+            }
+
+            return length;
         }
 
         public async ValueTask DisposeAsync()

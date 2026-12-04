@@ -19,7 +19,7 @@ namespace ZorkML
         private readonly OllamaApiClient ollama;
         private readonly StreamWriter log;
 
-        private GameSession(string storyPath, ZGame game, OllamaServer server, string introText, string logFolder)
+        private GameSession(string storyPath, ZGame game, OllamaServer server, ZText introText, string logFolder)
         {
             Game = game;
             IntroText = introText;
@@ -34,7 +34,7 @@ namespace ZorkML
             ollama = new OllamaApiClient(DefaultOllamaUri, ModelName);
             Agent = new GameAgent(ollama, game, ContextSize, log);
 
-            Agent.Begin(introText);
+            Agent.Begin(introText.Text);
         }
 
         public ZGame Game { get; }
@@ -43,7 +43,7 @@ namespace ZorkML
         public GameAgent Agent { get; }
 
         /// <summary>The game's opening text.</summary>
-        public string IntroText { get; }
+        public ZText IntroText { get; }
 
         public string ModelName { get; }
 
@@ -65,7 +65,7 @@ namespace ZorkML
             {
                 server = await OllamaServer.EnsureRunningAsync(DefaultOllamaUri);
 
-                string introText = await game.StartAsync();
+                ZText introText = await game.StartAsync();
 
                 return new GameSession(storyPath, game, server, introText, logFolder);
             }

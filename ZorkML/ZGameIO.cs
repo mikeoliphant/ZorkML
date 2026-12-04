@@ -1,5 +1,4 @@
-using System.Text;
-using ZLR.VM;
+﻿using ZLR.VM;
 
 namespace ZorkML
 {
@@ -10,7 +9,7 @@ namespace ZorkML
     /// </summary>
     internal class ZGameIO : IAsyncZMachineIO
     {
-        private readonly StringBuilder output = new();
+        private readonly ZText.Builder output = new();
         private readonly string savePath;
 
         private TaskCompletionSource<ZGameOutput> outputReady = NewSource<ZGameOutput>();
@@ -135,7 +134,8 @@ namespace ZorkML
 
             foreach (string line in lines)
             {
-                output.AppendLine(line);
+                output.Append(line);
+                output.Append('\n');
             }
         }
 
@@ -144,13 +144,7 @@ namespace ZorkML
 
         public void SelectWindow(short num) => currentWindow = num;
 
-        private string TakeOutput()
-        {
-            string text = output.ToString();
-            output.Clear();
-
-            return text;
-        }
+        private ZText TakeOutput() => output.Take();
 
         #endregion
 
@@ -199,7 +193,8 @@ namespace ZorkML
 
         public void PutTranscriptString(string str) { }
 
-        public void SetTextStyle(TextStyle style) { }
+        // V4+ games style text (such as room names in bold); the same flags as ZLR's
+        public void SetTextStyle(TextStyle style) => output.SetStyle((ZTextStyle)style);
 
         public void SplitWindow(short lines) { }
 
@@ -234,9 +229,10 @@ namespace ZorkML
 
         public bool ScrollFromBottom { get => false; set { } }
 
-        public bool BoldAvailable => false;
+        // kept in the output's styles (see SetTextStyle), for front ends to show
+        public bool BoldAvailable => true;
 
-        public bool ItalicAvailable => false;
+        public bool ItalicAvailable => true;
 
         public bool FixedPitchAvailable => false;
 

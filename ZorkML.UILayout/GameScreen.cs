@@ -17,6 +17,7 @@ namespace ZorkML.UILayout
         private readonly CommandHistory history = new();
 
         private readonly UIColor gameColor;
+        private readonly UIColor headingColor;
         private readonly UIColor commandColor;
         private readonly UIColor playerColor;
         private readonly UIColor replyColor;
@@ -30,6 +31,7 @@ namespace ZorkML.UILayout
             UITheme theme = Layout.Current.Theme;
 
             gameColor = theme.Text;
+            headingColor = new UIColor(110, 205, 170);
             commandColor = theme.MutedText;
             playerColor = theme.Accent;
             replyColor = theme.Warning;
@@ -75,7 +77,7 @@ namespace ZorkML.UILayout
         {
             while (runner.TryTakeOutput(out OutputEntry entry))
             {
-                console.AddText(entry.Text, ColorFor(entry.Kind));
+                ShowOutput(entry);
             }
 
             UpdateStatus();
@@ -145,6 +147,35 @@ namespace ZorkML.UILayout
 
             // a stretched FittedTextBlock: a new text is redrawn, with nothing to lay out
             statusText.Text = text;
+        }
+
+        /// <summary>
+        /// Adds output to the console: in its kind's colour, with the game's bold text (such as room headings) in the
+        /// heading colour.
+        /// </summary>
+        private void ShowOutput(OutputEntry entry)
+        {
+            UIColor color = ColorFor(entry.Kind);
+            ZText text = entry.Text;
+
+            if (text.Runs.Count == 0)
+            {
+                console.AddText(text.Text, color);
+
+                return;
+            }
+
+            List<ConsoleSegment> segments = new(text.Runs.Count);
+
+            foreach (ZTextRun run in text.Runs)
+            {
+                bool isBold = (run.Style & ZTextStyle.Bold) != 0;
+
+                segments.Add(new ConsoleSegment(text.Text.Substring(run.Start, run.Length),
+                    isBold ? headingColor : color));
+            }
+
+            console.AddText(segments);
         }
 
         private UIColor ColorFor(OutputKind kind) => kind switch
