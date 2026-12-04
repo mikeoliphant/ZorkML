@@ -1,0 +1,3 @@
+[submodule "external/zlr"]
+	path = external/zlr
+	url = https://github.com/taradinoc/zlr
