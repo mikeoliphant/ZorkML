@@ -43,21 +43,21 @@ namespace ZorkML
         public record Route(ushort Destination, string Label, List<RouteStep> Steps, bool Guessed);
 
         /// <summary>
-        /// Updates the map after a command, given the status before and after it, and the game's reply.
+        /// Updates the map after a command, given the player's room before and after it, and the game's reply.
         /// </summary>
-        public void Record(ZStatusLine? before, string command, ZStatusLine? after, string gameReply)
+        public void Record(ZLocation? before, string command, ZLocation? after, string gameReply)
         {
             if (after == null)
             {
                 return;
             }
 
-            names[after.LocationId] = after.Location;
+            names[after.Id] = after.Name;
 
             // games often describe a room briefly on later visits, so only an explicit look replaces a description
-            if (IsLook(command) || !descriptions.ContainsKey(after.LocationId))
+            if (IsLook(command) || !descriptions.ContainsKey(after.Id))
             {
-                RecordDescription(after.LocationId, after.Location, gameReply);
+                RecordDescription(after.Id, after.Name, gameReply);
             }
 
             if (before == null)
@@ -65,14 +65,14 @@ namespace ZorkML
                 return;
             }
 
-            names[before.LocationId] = before.Location;
+            names[before.Id] = before.Name;
 
             string? direction = ParseDirection(command);
 
-            if (before.LocationId == after.LocationId)
+            if (before.Id == after.Id)
             {
                 // the move failed, so a guessed exit this way was wrong
-                if (direction != null && exits.TryGetValue(before.LocationId, out Dictionary<string, Exit>? from) &&
+                if (direction != null && exits.TryGetValue(before.Id, out Dictionary<string, Exit>? from) &&
                     from.TryGetValue(direction, out Exit? guess) && guess.Inferred)
                 {
                     from.Remove(direction);
@@ -87,24 +87,24 @@ namespace ZorkML
             string typed = command.Trim().ToLowerInvariant();
             string way = direction ?? typed;
 
-            ExitsOf(before.LocationId)[way] = new Exit(after.LocationId, Inferred: false, Command: typed);
+            ExitsOf(before.Id)[way] = new Exit(after.Id, Inferred: false, Command: typed);
 
             // guess that the opposite direction leads back, unless that's already known, written the same way as
             // the command that was typed (abbreviated or not)
             if (direction != null && Opposites.TryGetValue(direction, out string? back) &&
-                !ExitsOf(after.LocationId).ContainsKey(back))
+                !ExitsOf(after.Id).ContainsKey(back))
             {
                 bool abbreviated = StripMovementVerb(typed).Length < direction.Length;
                 string backCommand = abbreviated ? Abbreviate(back) : back;
 
-                ExitsOf(after.LocationId)[back] = new Exit(before.LocationId, Inferred: true, Command: backCommand);
+                ExitsOf(after.Id)[back] = new Exit(before.Id, Inferred: true, Command: backCommand);
             }
         }
 
         /// <summary>
         /// Describes the map and the current room, for the model.
         /// </summary>
-        public string Describe(ZStatusLine? current)
+        public string Describe(ZLocation? current)
         {
             if (current == null)
             {
@@ -113,9 +113,9 @@ namespace ZorkML
 
             StringBuilder text = new();
 
-            text.AppendLine($"You are in: {Label(current.LocationId)}");
+            text.AppendLine($"You are in: {Label(current.Id)}");
 
-            List<Route> routes = FindRoutes(current.LocationId);
+            List<Route> routes = FindRoutes(current.Id);
 
             if (routes.Count > 0)
             {
@@ -129,7 +129,7 @@ namespace ZorkML
                 }
             }
 
-            if (descriptions.TryGetValue(current.LocationId, out string? description))
+            if (descriptions.TryGetValue(current.Id, out string? description))
             {
                 text.AppendLine("The current room's most recent description:");
                 text.AppendLine(description);

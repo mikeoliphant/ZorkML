@@ -82,6 +82,10 @@ namespace ZorkMLConsole
                 {
                     WriteColored($"[{status}]", ConsoleColor.DarkCyan);
                 }
+                else if (session.Game.Location is ZLocation room)
+                {
+                    WriteColored($"[{room.Name}]", ConsoleColor.DarkCyan);
+                }
 
                 Console.Write("You: ");
                 string? input = Console.ReadLine()?.Trim();

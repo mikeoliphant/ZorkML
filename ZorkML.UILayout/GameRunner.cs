@@ -37,6 +37,9 @@ namespace ZorkML.UILayout
         private volatile bool isBusy = true;
         private volatile bool isFinished;
         private volatile ZStatusLine? status;
+        private volatile ZLocation? location;
+        private volatile bool wantsKey;
+        private volatile string[] upperWindow = [];
 
         /// <summary>True while starting up, or while a line is being handled.</summary>
         public bool IsBusy => isBusy;
@@ -46,6 +49,18 @@ namespace ZorkML.UILayout
 
         /// <summary>The game's status line as of the last line handled (null for V4+ games).</summary>
         public ZStatusLine? Status => status;
+
+        /// <summary>The player's room as of the last line handled, for games of any version (null if not known).</summary>
+        public ZLocation? Location => location;
+
+        /// <summary>
+        /// True while the game waits for a single key press ("press any key") rather than a line. What's submitted
+        /// then is sent as the key: one character (Space included), or empty for Enter.
+        /// </summary>
+        public bool WantsKey => wantsKey;
+
+        /// <summary>The game's upper window as of the last line handled (see <see cref="ZGame.UpperWindow"/>).</summary>
+        public string[] UpperWindow => upperWindow;
 
         /// <summary>Starts playing, through the LLM or (<paramref name="direct"/>) straight to the game.</summary>
         public void Start(string storyPath, bool direct)
@@ -63,7 +78,15 @@ namespace ZorkML.UILayout
         }
 
         /// <summary>Queues a line from the player. Lines are handled one at a time, in order.</summary>
-        public void Submit(string line) => input.Writer.TryWrite(line);
+        public void Submit(string line)
+        {
+            // busy straight away (not only once the game task picks the line up), so that a key typed in the
+            // meantime isn't sent as a second one
+            isBusy = true;
+            wantsKey = false;
+
+            input.Writer.TryWrite(line);
+        }
 
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
@@ -127,6 +150,20 @@ namespace ZorkML.UILayout
 
                 await foreach (string line in ReadLinesAsync(session.Game))
                 {
+                    // a key press is for the game alone: there's nothing for the model to interpret
+                    if (session.Game.InputMode == ZInputMode.Key)
+                    {
+                        ZText keyReply = await session.Agent.SendKeyAsync(line);
+
+                        // a key often just moves on to the next wait, printing nothing
+                        if (keyReply.Text.Trim().Length > 0)
+                        {
+                            Post(OutputKind.Game, keyReply);
+                        }
+
+                        continue;
+                    }
+
                     string reply = await session.RespondAsync(line);
 
                     if (!string.IsNullOrWhiteSpace(reply))
@@ -154,6 +191,9 @@ namespace ZorkML.UILayout
             while (!game.IsFinished)
             {
                 status = game.Status;
+                location = game.Location;
+                wantsKey = game.InputMode == ZInputMode.Key;
+                upperWindow = game.UpperWindow;
                 isBusy = false;
 
                 if (!await input.Reader.WaitToReadAsync())
@@ -172,6 +212,9 @@ namespace ZorkML.UILayout
             }
 
             status = game.Status;
+            location = game.Location;
+            wantsKey = false;
+            upperWindow = game.UpperWindow;
         }
 
         private void Finish()

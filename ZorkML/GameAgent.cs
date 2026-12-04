@@ -140,7 +140,7 @@ namespace ZorkML
         public void Begin(string introText)
         {
             // the opening text normally describes the starting room, as a look would
-            map.Record(null, "look", game.Status, introText);
+            map.Record(null, "look", game.Location, introText);
 
             AddPlayerNote($"The game has started. Its opening text:\n{introText}");
         }
@@ -155,6 +155,28 @@ namespace ZorkML
             AddPlayerNote($"I typed this command to the game myself: {command}\nThe game replied:\n{reply}");
 
             return reply;
+        }
+
+        /// <summary>
+        /// Sends a key press, when the game is waiting for one (<see cref="ZInputMode.Key"/>), as typed: not
+        /// trimmed (games often want Space), and not recorded in the map, since a key isn't a way between rooms even
+        /// when a scene moves the player. The model is told what the game printed.
+        /// </summary>
+        /// <param name="key">One character, or empty for Enter.</param>
+        public async Task<ZText> SendKeyAsync(string key)
+        {
+            ZText reply = await game.SendAsync(key);
+
+            string name = key switch { "" => "Enter", " " => "Space", _ => key };
+
+            Log($"KEY: {name}\n{reply}");
+
+            if (reply.Text.Trim().Length > 0)
+            {
+                AddPlayerNote($"I pressed {name} when the game asked for a key. The game printed:\n{reply}");
+            }
+
+            return game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply;
         }
 
         /// <summary>
@@ -278,7 +300,7 @@ namespace ZorkML
             messages.AddRange(history.SelectMany(past => past));
 
             // the map goes with the current request only, so history doesn't fill up with old copies of it
-            string state = map.Describe(game.Status);
+            string state = map.Describe(game.Location);
 
             if (turn.Count == 1 && state.Length > 0)
             {
@@ -339,8 +361,8 @@ namespace ZorkML
         /// </summary>
         private async Task<(string Feedback, int Sent)> GoToAsync(string destination)
         {
-            ZStatusLine? here = game.Status;
-            GameMap.Route? route = here == null ? null : map.FindRoute(here.LocationId, destination);
+            ZLocation? here = game.Location;
+            GameMap.Route? route = here == null ? null : map.FindRoute(here.Id, destination);
 
             if (route == null)
             {
@@ -361,7 +383,7 @@ namespace ZorkML
 
                 outputs.AppendLine($"> {step.Command}\n{reply}\n");
 
-                if (game.IsFinished || game.Status?.LocationId != step.Room)
+                if (game.IsFinished || game.Location?.Id != step.Room)
                 {
                     outcome = "Stopped: that step didn't lead where the map said it would.";
                     break;
@@ -377,21 +399,23 @@ namespace ZorkML
         /// <remarks>
         /// "Acted" means game time passed or the location changed. Games don't advance time for input their parser
         /// couldn't make sense of, such as unknown words or objects that aren't there. Without status values
-        /// (V4+), there's no way to tell, so the game is assumed to have acted.
+        /// (V4+), there's no way to tell unless the player moved, so the game is assumed to have acted.
         /// </remarks>
         /// <param name="announce">Whether to raise <see cref="CommandExecuted"/>; otherwise the caller decides.</param>
         private async Task<(ZText Reply, bool Acted)> RunCommandAsync(string command, bool announce = true)
         {
             ZStatusLine? before = game.Status;
+            ZLocation? beforeRoom = game.Location;
 
             ZText reply = await game.SendAsync(command);
 
             ZStatusLine? after = game.Status;
+            ZLocation? afterRoom = game.Location;
 
             bool acted = before == null || after == null || game.IsFinished ||
-                         after.TurnsOrMinutes != before.TurnsOrMinutes || after.LocationId != before.LocationId;
+                         after.TurnsOrMinutes != before.TurnsOrMinutes || afterRoom != beforeRoom;
 
-            map.Record(before, command, after, reply.Text);
+            map.Record(beforeRoom, command, afterRoom, reply.Text);
 
             Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
 
@@ -403,7 +427,8 @@ namespace ZorkML
             return (game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply, acted);
         }
 
-        private string DescribeStatus() => game.Status?.ToString() ?? "No status line";
+        private string DescribeStatus() =>
+            game.Status?.ToString() ?? (game.Location is ZLocation room ? $"Location: {room.Name}" : "No status line");
 
         private void AddPlayerNote(string text) => AddTurn([new ChatMessage(ChatRole.User, text)]);
 

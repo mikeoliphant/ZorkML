@@ -22,7 +22,11 @@ namespace ZorkML
     /// <summary>
     /// The text a game printed between two input requests, and what it wants next.
     /// </summary>
-    public record ZGameOutput(ZText Text, ZInputMode InputMode);
+    /// <param name="UpperWindow">The upper window's lines as the game left them (see <see cref="ZGame.UpperWindow"/>).</param>
+    public record ZGameOutput(ZText Text, ZInputMode InputMode, string[] UpperWindow);
+
+    /// <summary>A room: its object number (which tells apart rooms that share a name) and its name.</summary>
+    public record ZLocation(ushort Id, string Name);
 
     /// <summary>
     /// The V1-3 status line values: the current location (its object number and name) plus either score and
@@ -55,6 +59,7 @@ namespace ZorkML
         private readonly ZGameIO io;
         private readonly byte[] memory;
         private readonly Func<ushort, string> getObjectName;
+        private readonly RoomTracker rooms;
 
         private Task? runTask;
 
@@ -70,6 +75,8 @@ namespace ZorkML
 
             memory = (byte[])MemoryField.GetValue(machine)!;
             getObjectName = GetObjectNameMethod.CreateDelegate<Func<ushort, string>>(machine);
+
+            rooms = new RoomTracker(this);
         }
 
         /// <summary>
@@ -101,11 +108,35 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// The player's room, for games of any version: from global 0 in V1-3 games, and from the object tree in
+        /// later ones (see <see cref="RoomTracker"/>), where it can be null until the game has named a room the
+        /// player is in, typically until the first move.
+        /// </summary>
+        public ZLocation? Location
+        {
+            get
+            {
+                ushort room = Version <= 3 ? ReadGlobal(0) : rooms.Room;
+
+                return room == 0 ? null : new ZLocation(room, GetObjectName(room));
+            }
+        }
+
+        /// <summary>
         /// What the game is waiting for, after the most recent output.
         /// </summary>
         public ZInputMode InputMode { get; private set; } = ZInputMode.Line;
 
         public bool IsFinished => InputMode == ZInputMode.Finished;
+
+        /// <summary>
+        /// The top of the screen as of the most recent output: in V1-3 games the status line (as interpreters draw
+        /// it), then the upper window (window 1), the lines of a fixed-width grid, trailing spaces trimmed, which the
+        /// game draws in by position, such as its own status line in V4+ games or a boxed quotation. Empty when
+        /// there's nothing to show. Not part of the text that
+        /// <see cref="StartAsync"/> and <see cref="SendAsync"/> return.
+        /// </summary>
+        public string[] UpperWindow { get; private set; } = [];
 
         /// <summary>
         /// Starts the game, and returns the text it prints before first asking for input.
@@ -138,9 +169,11 @@ namespace ZorkML
                 throw new InvalidOperationException("The game has ended.");
             }
 
+            ushort[] before = rooms.Snapshot();
+
             io.SupplyInput(command);
 
-            return await ReceiveAsync();
+            return await ReceiveAsync(before);
         }
 
         #region Memory
@@ -168,13 +201,17 @@ namespace ZorkML
 
         #endregion
 
-        private async Task<ZText> ReceiveAsync()
+        /// <param name="before">The object tree's parents from before the command; null for the opening text.</param>
+        private async Task<ZText> ReceiveAsync(ushort[]? before = null)
         {
             ZGameOutput output = await io.NextOutputAsync();
 
             InputMode = output.InputMode;
+            UpperWindow = output.UpperWindow;
 
             ZText text = Clean(output.Text);
+
+            rooms.Update(before, text.Text);
 
             return (Version <= 3) ? MarkRoomHeading(text) : text;
         }

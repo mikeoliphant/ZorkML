@@ -11,6 +11,14 @@
     "Sorcerer (direct)": {
       "commandName": "Project",
       "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\sorcerer-r15-s851108.z3\" --direct"
+    },
+    "Blues (LLM)": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\blues.z5\""
+    },
+    "Blues (direct)": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\blues.z5\" --direct"
     }
   }
 }

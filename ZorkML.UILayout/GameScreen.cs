@@ -9,9 +9,11 @@ namespace ZorkML.UILayout
     public class GameScreen : VerticalStack
     {
         private const string ThinkingText = "Thinking...";
+        private const string KeyText = "Press a key";
 
         private readonly GameRunner runner;
         private readonly FittedTextBlock statusText;
+        private readonly UpperWindowView upperWindow;
         private readonly ConsoleView console;
         private readonly TextBox inputBox;
         private readonly CommandHistory history = new();
@@ -50,14 +52,15 @@ namespace ZorkML.UILayout
             VerticalAlignment = EVerticalAlignment.Stretch;
             BackgroundColor = theme.Background;
 
-            statusText = new FittedTextBlock
+            // the game's status line and upper window, at the top as in any interpreter; hidden while there's none
+            upperWindow = new UpperWindowView(layout.GetFont("MonoFont"))
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
-                RequestTextWidth = false,
                 BackgroundColor = theme.Surface,
                 Padding = new LayoutPadding(8, 4),
+                Visible = false,
             };
-            Children.Add(statusText);
+            Children.Add(upperWindow);
 
             HorizontalStack middle = new()
             {
@@ -73,14 +76,33 @@ namespace ZorkML.UILayout
             middle.Children.Add(scrollBar);
             console.SetScrollBar(scrollBar.ScrollBar);
 
+            HorizontalStack bottom = new() { HorizontalAlignment = EHorizontalAlignment.Stretch };
+            Children.Add(bottom);
+
             // in the game's font, as what's typed shows in the console
             inputBox = new TextBox(500)
             {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
                 Margin = new LayoutPadding(4),
                 EnterAction = SubmitInput,
                 TextFont = gameFont,
             };
-            Children.Add(inputBox);
+            bottom.Children.Add(inputBox);
+
+            // what the game is doing ("Thinking...", "Press a key"), beside where you type; a fixed width, so that a
+            // new text is only redrawn
+            gameFont.MeasureString(ThinkingText, out float statusWidth, out _);
+
+            statusText = new FittedTextBlock
+            {
+                VerticalAlignment = EVerticalAlignment.Center,
+                RequestTextWidth = false,
+                DesiredWidth = statusWidth + 16,
+                Margin = new LayoutPadding(4, 0, 8, 0),
+                TextColor = theme.MutedText,
+                TextFont = gameFont,
+            };
+            bottom.Children.Add(statusText);
         }
 
         public override void HandleInput(InputManager inputManager)
@@ -91,6 +113,12 @@ namespace ZorkML.UILayout
             }
 
             UpdateStatus();
+
+            // a change in its height moves everything below it
+            if (upperWindow.SetLines(runner.UpperWindow))
+            {
+                Layout.Current.UpdateLayout();
+            }
 
             // the box is the only place to type: keep the focus there, also after a click elsewhere
             if (!inputBox.HasFocus && !runner.IsFinished)
@@ -104,6 +132,29 @@ namespace ZorkML.UILayout
             }
 
             base.HandleInput(inputManager);
+
+            SendTypedKey();
+        }
+
+        // When the game waits for a key, the first character typed goes at once, with no Enter needed (Enter alone
+        // is sent by SubmitInput).
+        private void SendTypedKey()
+        {
+            if (!runner.WantsKey || runner.IsBusy)
+            {
+                return;
+            }
+
+            string text = inputBox.GetText();
+
+            if (text.Length == 0)
+            {
+                return;
+            }
+
+            inputBox.SetText("");
+
+            runner.Submit(text[..1]);
         }
 
         // Up and down step through the lines entered before (the text box itself doesn't use them)
@@ -133,6 +184,14 @@ namespace ZorkML.UILayout
             inputBox.SetText("");
             inputBox.Focus();
 
+            // Enter when the game waits for a key (any other key is sent as it's typed)
+            if (runner.WantsKey && !runner.IsBusy)
+            {
+                runner.Submit("");
+
+                return;
+            }
+
             if (line.Length == 0 || runner.IsFinished)
             {
                 return;
@@ -148,15 +207,8 @@ namespace ZorkML.UILayout
 
         private void UpdateStatus()
         {
-            string text = runner.Status?.ToString() ?? "";
-
-            if (runner.IsBusy)
-            {
-                text = (text.Length > 0) ? $"{text}  -  {ThinkingText}" : ThinkingText;
-            }
-
-            // a stretched FittedTextBlock: a new text is redrawn, with nothing to lay out
-            statusText.Text = text;
+            // (the game's own status, room, score and so on, is in the upper window)
+            statusText.Text = runner.IsBusy ? ThinkingText : runner.WantsKey ? KeyText : "";
         }
 
         /// <summary>

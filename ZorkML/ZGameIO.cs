@@ -10,11 +10,15 @@ namespace ZorkML
     internal class ZGameIO : IAsyncZMachineIO
     {
         private readonly ZText.Builder output = new();
+        private readonly UpperWindow upper = new(80);
         private readonly string savePath;
 
         private TaskCompletionSource<ZGameOutput> outputReady = NewSource<ZGameOutput>();
         private TaskCompletionSource<string>? pendingInput;
         private short currentWindow;
+
+        // V1-3: the status line, which the interpreter draws (above any upper window the game splits off)
+        private string? statusLine;
 
         public ZGameIO(string savePath)
         {
@@ -51,7 +55,7 @@ namespace ZorkML
                 return;
             }
 
-            outputReady.TrySetResult(new ZGameOutput(TakeOutput(), ZInputMode.Finished));
+            outputReady.TrySetResult(new ZGameOutput(TakeOutput(), ZInputMode.Finished, UpperLines()));
         }
 
         /// <summary>
@@ -92,7 +96,7 @@ namespace ZorkML
             TaskCompletionSource<string> input = NewSource<string>();
             pendingInput = input;
 
-            outputReady.SetResult(new ZGameOutput(TakeOutput(), mode));
+            outputReady.SetResult(new ZGameOutput(TakeOutput(), mode, UpperLines()));
 
             await using CancellationTokenRegistration registration =
                 cancellationToken.Register(() => input.TrySetCanceled(cancellationToken));
@@ -115,6 +119,10 @@ namespace ZorkML
             {
                 output.Append(ch);
             }
+            else
+            {
+                upper.Put(ch);
+            }
         }
 
         public void PutString(string str)
@@ -123,26 +131,128 @@ namespace ZorkML
             {
                 output.Append(str);
             }
+            else
+            {
+                upper.Put(str);
+            }
         }
 
         public void PutTextRectangle(string[] lines)
         {
-            if (currentWindow != 0)
+            if (currentWindow == 0)
             {
+                foreach (string line in lines)
+                {
+                    output.Append(line);
+                    output.Append('\n');
+                }
+
                 return;
             }
 
-            foreach (string line in lines)
+            // in the upper window, each line starts below the last, at the same column
+            int x = upper.CursorX;
+            int y = upper.CursorY;
+
+            for (int i = 0; i < lines.Length; i++)
             {
-                output.Append(line);
-                output.Append('\n');
+                upper.MoveCursor(x, y + i);
+                upper.Put(lines[i]);
             }
         }
 
-        // the status line is read from memory instead (see ZGame.Status); returning true tells ZLR not to draw it
-        public bool DrawCustomStatusLine(string location, short hoursOrScore, short minsOrTurns, bool useTime) => true;
+        /// <summary>
+        /// Keeps the V1-3 status line as text, laid out as ZLR would draw it (its Frotz format, at our 80 columns).
+        /// Returning true tells ZLR not to draw it itself: it would draw over row 1 of the upper window, which in
+        /// V3 is the game's own split window, if any.
+        /// </summary>
+        public bool DrawCustomStatusLine(string location, short hoursOrScore, short minsOrTurns, bool useTime)
+        {
+            const int width = 80;
 
-        public void SelectWindow(short num) => currentWindow = num;
+            string left = $" {location}";
+
+            if (useTime)
+            {
+                int hours = (hoursOrScore + 11) % 12 + 1;
+                string time = $"Time: {hours,2}:{minsOrTurns:00} {(hoursOrScore >= 12 ? "pm" : "am")}";
+
+                statusLine = left.PadRight(width - 21) + time;
+            }
+            else
+            {
+                string score = $"Score: {hoursOrScore}".PadRight(16);
+
+                statusLine = left.PadRight(width - 31) + score + $"Moves: {minsOrTurns}";
+            }
+
+            return true;
+        }
+
+        /// <summary>The status line (V1-3) and the upper window's lines, as shown at the top of the screen.</summary>
+        private string[] UpperLines()
+        {
+            string[] lines = upper.Lines();
+
+            return statusLine == null ? lines : [statusLine, .. lines];
+        }
+
+        public void SelectWindow(short num)
+        {
+            currentWindow = num;
+
+            // selecting the upper window puts its cursor at the top left
+            if (num == 1)
+            {
+                upper.Home();
+            }
+        }
+
+        public void SplitWindow(short lines) => upper.Split(lines);
+
+        /// <param name="num">0 or 1 for a window, -1 to remove the upper window and clear the screen, -2 to clear
+        /// the screen. Clearing the lower window does nothing: its text is already on its way.</param>
+        public void EraseWindow(short num)
+        {
+            if (num == -1)
+            {
+                upper.Split(0);
+            }
+
+            if (num is -1 or -2 or 1)
+            {
+                upper.Erase();
+            }
+
+            if (num is -1 or -2)
+            {
+                currentWindow = 0;
+            }
+        }
+
+        public void EraseLine()
+        {
+            if (currentWindow == 1)
+            {
+                upper.EraseLine();
+            }
+        }
+
+        public void MoveCursor(short x, short y)
+        {
+            if (currentWindow == 1)
+            {
+                upper.MoveCursor(x, y);
+            }
+        }
+
+        public void GetCursorPos(out short x, out short y)
+        {
+            bool isUpper = currentWindow == 1;
+
+            x = (short)(isUpper ? upper.CursorX : 1);
+            y = (short)(isUpper ? upper.CursorY : 1);
+        }
 
         private ZText TakeOutput() => output.Take();
 
@@ -183,7 +293,7 @@ namespace ZorkML
 
         #endregion
 
-        #region Unused: screen, transcript, sound
+        #region Unused: buffering, transcript, colours, sound
 
         public bool Buffering { get; set; }
 
@@ -195,20 +305,6 @@ namespace ZorkML
 
         // V4+ games style text (such as room names in bold); the same flags as ZLR's
         public void SetTextStyle(TextStyle style) => output.SetStyle((ZTextStyle)style);
-
-        public void SplitWindow(short lines) { }
-
-        public void EraseWindow(short num) { }
-
-        public void EraseLine() { }
-
-        public void MoveCursor(short x, short y) { }
-
-        public void GetCursorPos(out short x, out short y)
-        {
-            x = 1;
-            y = 1;
-        }
 
         public void SetColors(short fg, short bg) { }
 
