@@ -3,19 +3,24 @@ using UILayout;
 namespace ZorkML.UILayout
 {
     /// <summary>
-    /// The window's contents: the status line at the top, the game's text in a <see cref="ConsoleView"/>, and a box
-    /// to type in at the bottom. Each frame it takes the <see cref="GameRunner"/>'s new output.
+    /// The window's contents: the game's status line and upper window at the top, and the game's text in a
+    /// <see cref="ConsoleView"/>, which ends with a "> " prompt to type at, as in a traditional console. Each frame it
+    /// takes the <see cref="GameRunner"/>'s new output.
     /// </summary>
+    /// <remarks>
+    /// Typed text comes here (<see cref="HandleTextInput"/>): nothing in the window takes the keyboard focus, so the
+    /// layout gives it to the root. The line being typed is the console's tail; while the game or the model is busy,
+    /// or the game wants a single key, the tail says so instead.
+    /// </remarks>
     public class GameScreen : VerticalStack
     {
+        private const string Prompt = "> ";
         private const string ThinkingText = "Thinking...";
         private const string KeyText = "Press a key";
 
         private readonly GameRunner runner;
-        private readonly FittedTextBlock statusText;
         private readonly UpperWindowView upperWindow;
         private readonly ConsoleView console;
-        private readonly TextBox inputBox;
         private readonly CommandHistory history = new();
 
         private readonly UIColor gameColor;
@@ -29,6 +34,13 @@ namespace ZorkML.UILayout
         // the game text's fonts (Inter regular and italic, from our image sheets; see the project file)
         private readonly UIFont gameFont;
         private readonly UIFont italicFont;
+
+        // the line being typed, and where in it the cursor is
+        private string input = "";
+        private int cursor;
+
+        // what the console's tail shows, so it's set only when that changes
+        private string? shownTail;
 
         public GameScreen(GameRunner runner)
         {
@@ -52,6 +64,8 @@ namespace ZorkML.UILayout
             VerticalAlignment = EVerticalAlignment.Stretch;
             BackgroundColor = theme.Background;
 
+            AddEditingKeys(layout.InputManager);
+
             // the game's status line and upper window, at the top as in any interpreter; hidden while there's none
             upperWindow = new UpperWindowView(layout.GetFont("MonoFont"))
             {
@@ -69,40 +83,17 @@ namespace ZorkML.UILayout
             };
             Children.Add(middle);
 
-            console = new ConsoleView { Margin = new LayoutPadding(8, 4), TextFont = gameFont };
+            console = new ConsoleView
+            {
+                Margin = new LayoutPadding(8, 4),
+                TextFont = gameFont,
+                CursorColor = playerColor,
+            };
             middle.Children.Add(console);
 
             VerticalScrollBarWithArrows scrollBar = new();
             middle.Children.Add(scrollBar);
             console.SetScrollBar(scrollBar.ScrollBar);
-
-            HorizontalStack bottom = new() { HorizontalAlignment = EHorizontalAlignment.Stretch };
-            Children.Add(bottom);
-
-            // in the game's font, as what's typed shows in the console
-            inputBox = new TextBox(500)
-            {
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                Margin = new LayoutPadding(4),
-                EnterAction = SubmitInput,
-                TextFont = gameFont,
-            };
-            bottom.Children.Add(inputBox);
-
-            // what the game is doing ("Thinking...", "Press a key"), beside where you type; a fixed width, so that a
-            // new text is only redrawn
-            gameFont.MeasureString(ThinkingText, out float statusWidth, out _);
-
-            statusText = new FittedTextBlock
-            {
-                VerticalAlignment = EVerticalAlignment.Center,
-                RequestTextWidth = false,
-                DesiredWidth = statusWidth + 16,
-                Margin = new LayoutPadding(4, 0, 8, 0),
-                TextColor = theme.MutedText,
-                TextFont = gameFont,
-            };
-            bottom.Children.Add(statusText);
         }
 
         public override void HandleInput(InputManager inputManager)
@@ -112,103 +103,196 @@ namespace ZorkML.UILayout
                 ShowOutput(entry);
             }
 
-            UpdateStatus();
-
             // a change in its height moves everything below it
             if (upperWindow.SetLines(runner.UpperWindow))
             {
                 Layout.Current.UpdateLayout();
             }
 
-            // the box is the only place to type: keep the focus there, also after a click elsewhere
-            if (!inputBox.HasFocus && !runner.IsFinished)
-            {
-                inputBox.Focus();
-            }
-
-            if (inputBox.HasFocus)
-            {
-                HandleHistoryKeys(inputManager);
-            }
+            HandleEditingKeys(inputManager);
 
             base.HandleInput(inputManager);
 
-            SendTypedKey();
+            UpdateTail();
         }
 
-        // When the game waits for a key, the first character typed goes at once, with no Enter needed (Enter alone
-        // is sent by SubmitInput).
-        private void SendTypedKey()
+        public override bool HandleTextInput(char c)
         {
-            if (!runner.WantsKey || runner.IsBusy)
+            // control characters (backspace, enter and so on) come as keys, in HandleEditingKeys
+            if (char.IsControl(c) || runner.IsFinished || runner.IsBusy)
+            {
+                return true;
+            }
+
+            // a single key goes at once
+            if (runner.WantsKey)
+            {
+                runner.Submit(c.ToString());
+
+                return true;
+            }
+
+            if (!gameFont.HasGlyph(c))
+            {
+                return true;
+            }
+
+            input = input.Insert(cursor, c.ToString());
+            cursor++;
+
+            console.ScrollToEnd();
+
+            return true;
+        }
+
+        private static void AddEditingKeys(InputManager inputManager)
+        {
+            if (inputManager.MappingExists("Delete"))
             {
                 return;
             }
 
-            string text = inputBox.GetText();
+            inputManager.AddMapping("Delete", new KeyMapping(InputKey.Delete) { DoRepeat = true });
+            inputManager.AddMapping("Home", new KeyMapping(InputKey.Home));
+            inputManager.AddMapping("End", new KeyMapping(InputKey.End));
+        }
 
-            if (text.Length == 0)
+        // Editing the line at the prompt: the cursor keys, Home and End, Backspace and Delete, Up and Down for the
+        // lines entered before, and Enter
+        private void HandleEditingKeys(InputManager inputManager)
+        {
+            if (runner.IsFinished || runner.IsBusy)
             {
                 return;
             }
 
-            inputBox.SetText("");
-
-            runner.Submit(text[..1]);
-        }
-
-        // Up and down step through the lines entered before (the text box itself doesn't use them)
-        private void HandleHistoryKeys(InputManager inputManager)
-        {
-            string? text = null;
-
-            if (inputManager.WasPressed("UpArrow"))
+            if (runner.WantsKey)
             {
-                text = history.Previous(inputBox.GetText());
+                // Enter as the key (others come as text)
+                if (inputManager.WasPressed("Enter"))
+                {
+                    runner.Submit("");
+                }
+
+                return;
+            }
+
+            if (inputManager.WasPressed("Enter"))
+            {
+                SubmitInput();
+            }
+            else if (inputManager.WasPressed("LeftArrow"))
+            {
+                cursor = Math.Max(0, cursor - 1);
+            }
+            else if (inputManager.WasPressed("RightArrow"))
+            {
+                cursor = Math.Min(input.Length, cursor + 1);
+            }
+            else if (inputManager.WasPressed("Home"))
+            {
+                cursor = 0;
+            }
+            else if (inputManager.WasPressed("End"))
+            {
+                cursor = input.Length;
+            }
+            else if (inputManager.WasPressed("Backspace"))
+            {
+                if (cursor > 0)
+                {
+                    input = input.Remove(cursor - 1, 1);
+                    cursor--;
+                }
+            }
+            else if (inputManager.WasPressed("Delete"))
+            {
+                if (cursor < input.Length)
+                {
+                    input = input.Remove(cursor, 1);
+                }
+            }
+            else if (inputManager.WasPressed("UpArrow"))
+            {
+                SetInput(history.Previous(input));
             }
             else if (inputManager.WasPressed("DownArrow"))
             {
-                text = history.Next();
+                SetInput(history.Next());
+            }
+        }
+
+        private void SetInput(string? text)
+        {
+            if (text == null)
+            {
+                return;
             }
 
-            if (text != null)
-            {
-                inputBox.SetText(text);
-            }
+            input = text;
+            cursor = text.Length;
+
+            console.ScrollToEnd();
         }
 
         private void SubmitInput()
         {
-            string line = inputBox.GetText().Trim();
+            string line = input.Trim();
 
-            inputBox.SetText("");
-            inputBox.Focus();
+            input = "";
+            cursor = 0;
 
-            // Enter when the game waits for a key (any other key is sent as it's typed)
-            if (runner.WantsKey && !runner.IsBusy)
-            {
-                runner.Submit("");
+            console.ScrollToEnd();
 
-                return;
-            }
-
-            if (line.Length == 0 || runner.IsFinished)
+            if (line.Length == 0)
             {
                 return;
             }
 
             history.Add(line);
 
+            // what was typed stays as it was shown, prompt and all
             console.AddText("", gameColor);
-            console.AddText(line, playerColor);
+            console.AddText(Prompt + line, playerColor);
 
             runner.Submit(line);
         }
 
-        private void UpdateStatus()
+        /// <summary>
+        /// The console's last line, after a blank one: the prompt with what's being typed, or what the game is doing
+        /// instead ("Thinking...", "Press a key"); nothing once the game has ended.
+        /// </summary>
+        private void UpdateTail()
         {
-            // (the game's own status, room, score and so on, is in the upper window)
-            statusText.Text = runner.IsBusy ? ThinkingText : runner.WantsKey ? KeyText : "";
+            string? text = null;
+            int at = -1;
+            UIColor color = playerColor;
+
+            if (runner.IsFinished)
+            {
+                text = null;
+            }
+            else if (runner.IsBusy || runner.WantsKey)
+            {
+                text = "\n" + (runner.IsBusy ? ThinkingText : KeyText);
+                color = infoColor;
+            }
+            else
+            {
+                text = "\n" + Prompt + input;
+                at = 1 + Prompt.Length + cursor;
+            }
+
+            string shown = $"{text}|{at}";
+
+            if (shown == shownTail)
+            {
+                return;
+            }
+
+            shownTail = shown;
+
+            console.SetTail(text == null ? null : [new ConsoleSegment(text, color)], at);
         }
 
         /// <summary>

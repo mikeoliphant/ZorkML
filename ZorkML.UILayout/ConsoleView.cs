@@ -42,6 +42,11 @@ namespace ZorkML.UILayout
         private bool followEnd = true;
         private VerticalScrollBar? scrollBar;
 
+        // the text after everything added (SetTail), with its lines kept last in the list
+        private Paragraph? tail;
+        private int tailCursor = -1;
+        private float blinkSecs;
+
         public ConsoleView()
         {
             TextFont = Layout.Current.Theme.Font;
@@ -95,6 +100,62 @@ namespace ZorkML.UILayout
         /// </summary>
         public void AddText(IEnumerable<ConsoleSegment> segments)
         {
+            Paragraph paragraph = MakeParagraph(segments);
+
+            paragraphs.Add(paragraph);
+
+            // the tail stays last: its lines come off, and go back after the new paragraph's
+            RemoveTailLines();
+
+            if (wrapWidth > 0)
+            {
+                Wrap(paragraph);
+            }
+
+            WrapTail();
+
+            TrimOldest();
+
+            if (followEnd)
+            {
+                topLine = MaxTopLine;
+            }
+
+            Changed();
+        }
+
+        /// <summary>
+        /// Sets the text that ends the view, after everything added, such as an input line being typed: it's replaced
+        /// by the next call, not added to. Null removes it.
+        /// </summary>
+        /// <param name="cursor">Where to show a blinking cursor, as an index into the segments' text taken together;
+        /// -1 for none.</param>
+        public void SetTail(IEnumerable<ConsoleSegment>? segments, int cursor = -1)
+        {
+            RemoveTailLines();
+
+            tail = (segments == null) ? null : MakeParagraph(segments);
+            tailCursor = cursor;
+            blinkSecs = 0;
+
+            WrapTail();
+
+            if (followEnd)
+            {
+                topLine = MaxTopLine;
+            }
+
+            Changed();
+        }
+
+        /// <summary>Scrolls to the end (and follows it again), as when the player types.</summary>
+        public void ScrollToEnd() => ScrollTo(MaxTopLine);
+
+        /// <summary>The cursor's colour.</summary>
+        public UIColor CursorColor { get; set; } = Layout.Current.Theme.Text;
+
+        private Paragraph MakeParagraph(IEnumerable<ConsoleSegment> segments)
+        {
             cleaner.Clear();
 
             List<TextRun> runs = [];
@@ -120,30 +181,41 @@ namespace ZorkML.UILayout
 
             string text = cleaner.ToString();
 
-            Paragraph paragraph = new(text, ClipRuns(runs, text.Length));
-
-            paragraphs.Add(paragraph);
-
-            if (wrapWidth > 0)
-            {
-                Wrap(paragraph);
-            }
-
-            TrimOldest();
-
-            if (followEnd)
-            {
-                topLine = MaxTopLine;
-            }
-
-            Changed();
+            return new Paragraph(text, ClipRuns(runs, text.Length));
         }
 
-        /// <summary>Removes all the text.</summary>
+        // The tail's lines are always the last in the list
+        private void RemoveTailLines()
+        {
+            if (tail == null || tail.LineCount == 0)
+            {
+                return;
+            }
+
+            lines.RemoveRange(lines.Count - tail.LineCount, tail.LineCount);
+            tail.LineCount = 0;
+        }
+
+        private void WrapTail()
+        {
+            if (tail != null && wrapWidth > 0)
+            {
+                Wrap(tail);
+            }
+        }
+
+        /// <summary>Removes all the text added (the tail stays).</summary>
         public void Clear()
         {
             paragraphs.Clear();
             lines.Clear();
+
+            if (tail != null)
+            {
+                tail.LineCount = 0;
+            }
+
+            WrapTail();
 
             topLine = 0;
             followEnd = true;
@@ -185,6 +257,19 @@ namespace ZorkML.UILayout
         {
             base.HandleInput(inputManager);
 
+            // the cursor blinks twice a second; redrawn when it turns on or off
+            if (tail != null && tailCursor >= 0)
+            {
+                bool wasOn = CursorOn;
+
+                blinkSecs += Layout.Current.SecondsElapsed;
+
+                if (CursorOn != wasOn)
+                {
+                    InvalidateVisual();
+                }
+            }
+
             if (inputManager.WasPressed("PageUp"))
             {
                 ScrollPageBackward();
@@ -220,6 +305,52 @@ namespace ZorkML.UILayout
                 DrawLine(lines[i], y);
 
                 y += lineHeight;
+            }
+
+            if (tail != null && tailCursor >= 0 && CursorOn)
+            {
+                DrawCursor(lineHeight, end);
+            }
+        }
+
+        private bool CursorOn => ((int)(blinkSecs * 2)) % 2 == 0;
+
+        /// <summary>Draws the cursor in the tail, after the character before it, if its line is in view.</summary>
+        private void DrawCursor(float lineHeight, int endLine)
+        {
+            int first = lines.Count - tail!.LineCount;
+
+            for (int i = first; i < lines.Count; i++)
+            {
+                Line line = lines[i];
+                int lineEnd = line.Start + line.Length;
+
+                // on the line it falls within (the last line takes anything past the end)
+                if (tailCursor > lineEnd && i < lines.Count - 1)
+                {
+                    continue;
+                }
+
+                if (i < topLine || i >= endLine)
+                {
+                    return;
+                }
+
+                int upTo = Math.Clamp(tailCursor, line.Start, lineEnd);
+                float x = ContentBounds.X + Width(tail, line.Start, upTo);
+                float y = ContentBounds.Y + (i - topLine) * lineHeight;
+
+                RectF rect = new()
+                {
+                    X = x + 1,
+                    Y = y + 2,
+                    Width = Math.Max(1, TextFont.TextHeight / 12.0f),
+                    Height = lineHeight - 4,
+                };
+
+                Layout.Current.GraphicsContext.DrawRectangle(rect, CursorColor);
+
+                return;
             }
         }
 
@@ -318,6 +449,11 @@ namespace ZorkML.UILayout
             wrapWidth = ContentBounds.Width;
             lines.Clear();
 
+            if (tail != null)
+            {
+                tail.LineCount = 0;
+            }
+
             if (wrapWidth <= 0)
             {
                 return;
@@ -327,6 +463,8 @@ namespace ZorkML.UILayout
             {
                 Wrap(paragraph);
             }
+
+            WrapTail();
         }
 
         /// <summary>Wraps a paragraph to <see cref="wrapWidth"/>, adding its lines at the end.</summary>

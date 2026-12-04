@@ -49,28 +49,29 @@ namespace ZorkML
               from the game's text.
 
             Rules:
-            - The game decides what is possible, not you. Whenever the player's input is something to do or ask in
-              the game, send a command and let the game answer, even if you expect it to fail. Never refuse, or
+            - The game decides what is possible, not you. Whenever the player's input is something to do in the
+              game, send a command and let the game answer, even if you expect it to fail. Never refuse, or
               answer on the game's behalf.
             - If the player's input already looks like a command (such as "read book", "spells", "open eyes",
               "hint" or "xyzzy"), send it exactly as typed. Every game has its own special commands, and you
               don't know them all.
-            - Turn plain-English requests into commands: "what am I carrying?" becomes inventory, "what's here?"
-              becomes look, "what spells do I know?" becomes spells.
-            - Reply without a command only when the player is clearly talking to you rather than to the game, such
-              as asking what a word means or what you think.
+            - Turn plain-English requests into commands: "check my stuff" becomes inventory, "look around"
+              becomes look, "list my spells" becomes spells.
+            - Questions get a reply and nothing else: never a command or a goto. Answer from what the game has
+              already told you (the current room's description, the known rooms, earlier game text). If it hasn't
+              said, tell the player so, and which command would find out (such as inventory or look).
             - Do only what the player asked. Each request allows one action that the game acts on: once a command
               has taken effect, or after a goto, your turn ends and the game's text is the answer. Commands the game
               didn't understand don't count, so you can rephrase those.
             - If a command fails, don't repeat it. Try at most one rephrasing, then reply.
             - To go to a known room, use goto. Never work out directions yourself for a room that's listed.
-            - For questions about the current room, such as its exits, use its most recent description if you have
-              one, and otherwise send "look". Don't answer from memory.
+            - For questions about the current room, such as its exits, use its most recent description.
             - Rely only on what the game has told you. Never invent rooms, objects or events. If the game hasn't
               said something, tell the player so.
             - Don't solve puzzles or make choices on the player's behalf.
             - The player sees the game's text directly, so never repeat or summarize it. Replies are one short
-              sentence that adds something, or empty ("text": "") if there's nothing to add.
+              sentence that adds something, or empty ("text": "") if there's nothing to add. A question's answer
+              is the exception: answer it directly, briefly.
             - You can't save, restore, restart or quit. The player can type those with a "!" in front, e.g. "!save".
             """;
 
@@ -130,9 +131,10 @@ namespace ZorkML
 
         /// <summary>
         /// Raised for each command sent to the game, by the model or the player, with the game's reply (styled, for
-        /// a front end to show; its plain text is what the model sees).
+        /// a front end to show; its plain text is what the model sees). The flag is true when the command is the
+        /// player's input as typed, which a front end has already shown, so it needn't show the command again.
         /// </summary>
-        public event Action<string, ZText>? CommandExecuted;
+        public event Action<string, ZText, bool>? CommandExecuted;
 
         /// <summary>
         /// Records the game's opening text, so the model knows where things start.
@@ -150,7 +152,9 @@ namespace ZorkML
         /// </summary>
         public async Task<ZText> SendDirectAsync(string command)
         {
-            (ZText reply, _) = await RunCommandAsync(command);
+            (ZText reply, _) = await RunCommandAsync(command, announce: false);
+
+            CommandExecuted?.Invoke(command, reply, true);
 
             AddPlayerNote($"I typed this command to the game myself: {command}\nThe game replied:\n{reply}");
 
@@ -190,6 +194,9 @@ namespace ZorkML
             string? attempt = null;
             ZText? heldReply = null;
 
+            // a question gets a reply only, never an action: the answer comes from what the game has already said
+            bool question = IsQuestion(playerInput);
+
             // anything but a question goes to the game first, with any learned word substitutions applied. The model
             // only gets it if the game didn't act on it, which shows as no game time passing.
             if (!playerInput.Contains('?'))
@@ -205,20 +212,29 @@ namespace ZorkML
 
                 if (acted)
                 {
-                    CommandExecuted?.Invoke(attempt, gameReply);
+                    CommandExecuted?.Invoke(attempt, gameReply, attempt == playerInput);
 
                     AddPlayerNote($"I typed this command to the game myself: {attempt}\nThe game replied:\n{gameReply}");
 
                     return "";
                 }
 
-                // the player only sees this if the model doesn't send a command in its place
-                heldReply = gameReply;
+                // the player only sees this if the model doesn't send a command in its place (and for a question the
+                // model answers, so the game's "I don't know the word..." isn't shown)
+                heldReply = question ? null : gameReply;
 
-                gameAttempt = $"\n\n(This was sent to the game as the command \"{attempt}\" first. No game time " +
-                              $"passed, so the game didn't act on it. It replied: \"{gameReply}\". If that already " +
-                              "answers the player, reply with empty text. Otherwise translate it into commands the " +
-                              "game understands, or reply if it was meant for you.)";
+                gameAttempt = question
+                    ? ""
+                    : $"\n\n(This was sent to the game as the command \"{attempt}\" first. No game time " +
+                      $"passed, so the game didn't act on it. It replied: \"{gameReply}\". If that already " +
+                      "answers the player, reply with empty text. Otherwise translate it into commands the " +
+                      "game understands, or reply if it was meant for you.)";
+            }
+
+            if (question)
+            {
+                gameAttempt += "\n\n(This is a question: answer it with a reply, from what the game has already " +
+                               "told you. You can't send commands for it.)";
             }
 
             string request = $"[{DescribeStatus()}]\n{playerInput}{gameAttempt}";
@@ -234,7 +250,7 @@ namespace ZorkML
             // allows a reply, so the model can't carry on by itself.
             for (int step = 0; step < MaxCommandsPerRequest + 2 && reply == null && !game.IsFinished; step++)
             {
-                bool replyOnly = gameActed || commandsSent >= MaxCommandsPerRequest;
+                bool replyOnly = question || gameActed || commandsSent >= MaxCommandsPerRequest;
 
                 (string action, string text, string raw) = await NextStepAsync(turn, replyOnly);
 
@@ -250,10 +266,13 @@ namespace ZorkML
 
                 if (action == "goto")
                 {
-                    (feedback, int sent) = await GoToAsync(text);
+                    (feedback, int sent, string? stopped) = await GoToAsync(text);
 
                     commandsSent += sent;
                     gameActed = sent > 0;
+
+                    // the player should know the walk didn't get there, rather than be left to work it out
+                    reply = stopped;
                 }
                 else
                 {
@@ -283,7 +302,7 @@ namespace ZorkML
             // the model didn't replace the player's command, so the game's answer to it stands (as for "score")
             if (heldReply != null && attempt != null && commandsSent == 0)
             {
-                CommandExecuted?.Invoke(attempt, heldReply);
+                CommandExecuted?.Invoke(attempt, heldReply, attempt == playerInput);
             }
 
             Log($"REPLY: {reply}");
@@ -291,6 +310,34 @@ namespace ZorkML
             AddTurn(turn);
 
             return reply;
+        }
+
+        private static readonly string[] QuestionWords =
+        [
+            "what", "where", "which", "who", "whom", "whose", "why", "how", "when",
+            "can", "could", "should", "would", "will", "is", "are", "am", "do", "does", "did", "have", "has",
+        ];
+
+        /// <summary>
+        /// Whether the player is asking something rather than asking for something to be done: a question mark, or a
+        /// question word first ("what directions can I go").
+        /// </summary>
+        private static bool IsQuestion(string input)
+        {
+            if (input.Contains('?'))
+            {
+                return true;
+            }
+
+            string first = input.TrimStart().Split(' ', 2)[0].TrimEnd(',');
+
+            // "what's", "where's"
+            if (first.EndsWith("'s") || first.EndsWith("’s"))
+            {
+                first = first[..^2];
+            }
+
+            return QuestionWords.Contains(first, StringComparer.OrdinalIgnoreCase);
         }
 
         private async Task<(string Action, string Text, string Raw)> NextStepAsync(List<ChatMessage> turn,
@@ -357,9 +404,10 @@ namespace ZorkML
 
         /// <summary>
         /// Walks the known route to a room, one command at a time, stopping if a step doesn't arrive where the map
-        /// says it should. Returns the message to feed back, and how many commands were sent.
+        /// says it should. Returns the message to feed back, how many commands were sent, and, if the walk stopped
+        /// short, a note for the player saying where.
         /// </summary>
-        private async Task<(string Feedback, int Sent)> GoToAsync(string destination)
+        private async Task<(string Feedback, int Sent, string? Stopped)> GoToAsync(string destination)
         {
             ZLocation? here = game.Location;
             GameMap.Route? route = here == null ? null : map.FindRoute(here.Id, destination);
@@ -369,12 +417,13 @@ namespace ZorkML
                 Log($"NO ROUTE: {destination}");
 
                 return ($"Refused: no known route to \"{destination}\". Use a room exactly as listed, or send " +
-                        "commands instead.", 0);
+                        "commands instead.", 0, null);
             }
 
             StringBuilder outputs = new();
             int sent = 0;
             string outcome = $"Arrived at {route.Label}.";
+            string? stopped = null;
 
             foreach (GameMap.RouteStep step in route.Steps)
             {
@@ -383,14 +432,31 @@ namespace ZorkML
 
                 outputs.AppendLine($"> {step.Command}\n{reply}\n");
 
-                if (game.IsFinished || game.Location?.Id != step.Room)
+                // the game's own text says why it ended
+                if (game.IsFinished)
                 {
+                    outcome = "Stopped: the game has ended.";
+                    break;
+                }
+
+                if (game.Location?.Id != step.Room)
+                {
+                    string where = game.Location?.Name ?? "somewhere the map doesn't know";
+
+                    stopped = $"Stopped on the way to {route.Label}: \"{step.Command}\" led to {where}, not where " +
+                              "the map expected.";
+
                     outcome = "Stopped: that step didn't lead where the map said it would.";
                     break;
                 }
             }
 
-            return ($"Game output:\n{outputs}{outcome}\n\n[{DescribeStatus()}]", sent);
+            if (stopped != null)
+            {
+                Log($"GOTO STOPPED: {stopped}");
+            }
+
+            return ($"Game output:\n{outputs}{outcome}\n\n[{DescribeStatus()}]", sent, stopped);
         }
 
         /// <summary>
@@ -421,7 +487,7 @@ namespace ZorkML
 
             if (announce)
             {
-                CommandExecuted?.Invoke(command, reply);
+                CommandExecuted?.Invoke(command, reply, false);
             }
 
             return (game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply, acted);

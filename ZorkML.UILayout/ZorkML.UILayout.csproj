@@ -19,7 +19,7 @@
     Layout.ImageAssembly). The game text is Inter, in regular and italic (the static TTFs from the Inter 4.1
     release, https://github.com/rsms/inter; SIL Open Font License, in Fonts/Inter-License.txt, which must stay with
     the fonts). No bold: the game's bold text is shown by colour. The upper window, a fixed grid of characters, is
-    in JetBrains Mono (2.304 release, https://github.com/JetBrains/JetBrainsMono; also SIL OFL, in
+    in JetBrains Mono Bold (2.304 release, https://github.com/JetBrains/JetBrainsMono; also SIL OFL, in
     Fonts/JetBrainsMono-License.txt). Sizes are points at 96 DPI, as UILayout's own font (Inter Bold, 14).
   -->
   <PropertyGroup>
@@ -29,7 +29,7 @@
   <ItemGroup>
     <ImageFont Include="Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
     <ImageFont Include="Fonts\Inter-Italic.ttf" Name="GameFontItalic" Size="14" />
-    <ImageFont Include="Fonts\JetBrainsMono-Regular.ttf" Name="MonoFont" Size="13" />
+    <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="MonoFont" Size="13" />
   </ItemGroup>
 
   <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />

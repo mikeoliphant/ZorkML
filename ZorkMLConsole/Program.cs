@@ -62,9 +62,14 @@ namespace ZorkMLConsole
         {
             await using GameSession session = await GameSession.StartAsync(storyPath);
 
-            session.Agent.CommandExecuted += (command, reply) =>
+            // the player's own line is already on screen; only a command the model made up is shown
+            session.Agent.CommandExecuted += (command, reply, asTyped) =>
             {
-                WriteColored($"> {command}", ConsoleColor.DarkGray);
+                if (!asTyped)
+                {
+                    WriteColored($"> {command}", ConsoleColor.DarkGray);
+                }
+
                 WriteGameText(reply);
                 Console.WriteLine();
             };
