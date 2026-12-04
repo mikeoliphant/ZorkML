@@ -10,7 +10,8 @@ namespace ZorkML.UILayout
             bool direct = args.Contains("--direct");
             string? storyPath = args.FirstOrDefault(arg => !arg.StartsWith("--"));
 
-            MonoGameLayout layout = new();
+            // our image sheets (UILayout's defaults and the game fonts), loaded as the window attaches
+            MonoGameLayout layout = new() { ImageAssembly = typeof(Program).Assembly };
 
             using LayoutWindow window = new("ZorkML", 1000, 750, layout);
 

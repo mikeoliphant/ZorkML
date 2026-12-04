@@ -24,11 +24,19 @@ namespace ZorkML.UILayout
         private readonly UIColor infoColor;
         private readonly UIColor errorColor;
 
+        // the game text's fonts (Inter regular and italic, from our image sheets; see the project file)
+        private readonly UIFont gameFont;
+        private readonly UIFont italicFont;
+
         public GameScreen(GameRunner runner)
         {
             this.runner = runner;
 
-            UITheme theme = Layout.Current.Theme;
+            Layout layout = Layout.Current;
+            UITheme theme = layout.Theme;
+
+            gameFont = layout.GetFont("GameFont");
+            italicFont = layout.GetFont("GameFontItalic");
 
             gameColor = theme.Text;
             headingColor = new UIColor(110, 205, 170);
@@ -58,17 +66,19 @@ namespace ZorkML.UILayout
             };
             Children.Add(middle);
 
-            console = new ConsoleView { Margin = new LayoutPadding(8, 4) };
+            console = new ConsoleView { Margin = new LayoutPadding(8, 4), TextFont = gameFont };
             middle.Children.Add(console);
 
             VerticalScrollBarWithArrows scrollBar = new();
             middle.Children.Add(scrollBar);
             console.SetScrollBar(scrollBar.ScrollBar);
 
+            // in the game's font, as what's typed shows in the console
             inputBox = new TextBox(500)
             {
                 Margin = new LayoutPadding(4),
                 EnterAction = SubmitInput,
+                TextFont = gameFont,
             };
             Children.Add(inputBox);
         }
@@ -151,7 +161,7 @@ namespace ZorkML.UILayout
 
         /// <summary>
         /// Adds output to the console: in its kind's colour, with the game's bold text (such as room headings) in the
-        /// heading colour.
+        /// heading colour, and its italic text in the italic font.
         /// </summary>
         private void ShowOutput(OutputEntry entry)
         {
@@ -170,9 +180,13 @@ namespace ZorkML.UILayout
             foreach (ZTextRun run in text.Runs)
             {
                 bool isBold = (run.Style & ZTextStyle.Bold) != 0;
+                bool isItalic = (run.Style & ZTextStyle.Italic) != 0;
+
+                // bold (room headings, mostly) is shown by colour alone; bold and italic, as italic in that colour
+                UIFont font = isItalic ? italicFont : gameFont;
 
                 segments.Add(new ConsoleSegment(text.Text.Substring(run.Start, run.Length),
-                    isBold ? headingColor : color));
+                    isBold ? headingColor : color, font));
             }
 
             console.AddText(segments);

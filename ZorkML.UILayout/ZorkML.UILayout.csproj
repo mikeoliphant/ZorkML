@@ -14,4 +14,22 @@
     <ProjectReference Include="..\Dependencies\UILayout\UILayout.MonoGame\UILayout.MonoGame.csproj" />
   </ItemGroup>
 
+  <!--
+    The image sheets: UILayout's defaults and our fonts, rendered together into sheets embedded here (Program sets
+    Layout.ImageAssembly). The game text is Inter, in regular and italic (the static TTFs from the Inter 4.1
+    release, https://github.com/rsms/inter; SIL Open Font License, in Fonts/Inter-License.txt, which must stay with
+    the fonts). No bold: the game's bold text is shown by colour. Sizes are points at 96 DPI, as UILayout's own
+    font (Inter Bold, 14).
+  -->
+  <PropertyGroup>
+    <ImageSheetIncludeReferences>true</ImageSheetIncludeReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ImageFont Include="Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
+    <ImageFont Include="Fonts\Inter-Italic.ttf" Name="GameFontItalic" Size="14" />
+  </ItemGroup>
+
+  <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />
+
 </Project>

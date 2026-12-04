@@ -8,21 +8,22 @@ namespace ZorkML.UILayout
     /// follows it unless the player has scrolled back.
     /// </summary>
     /// <remarks>
-    /// Text is kept as paragraphs (one per <see cref="AddText"/>), each wrapped into lines that are slices of its
-    /// text, so drawing allocates nothing. Everything is wrapped again only when the width changes; added text wraps
-    /// only itself. Only the lines in view are drawn.
+    /// Text is kept as paragraphs (one per <see cref="AddText(string, UIColor)"/>), each wrapped into lines that are
+    /// slices of its text, so drawing allocates nothing. Everything is wrapped again only when the width changes;
+    /// added text wraps only itself. Only the lines in view are drawn. A paragraph can mix colours and fonts (bold,
+    /// italic): each run is measured and drawn in its own font, and lines are as high as <see cref="TextFont"/>'s.
     /// </remarks>
     public class ConsoleView : UIElement, IScrollable
     {
-        /// <summary>A stretch of a paragraph's text, in one colour.</summary>
-        private readonly record struct ColorRun(int Start, int Length, UIColor Color);
+        /// <summary>A stretch of a paragraph's text, in one colour and font.</summary>
+        private readonly record struct TextRun(int Start, int Length, UIColor Color, UIFont Font);
 
-        private class Paragraph(string text, ColorRun[] runs)
+        private class Paragraph(string text, TextRun[] runs)
         {
             public string Text { get; } = text;
 
             /// <summary>Covering the text in order.</summary>
-            public ColorRun[] Runs { get; } = runs;
+            public TextRun[] Runs { get; } = runs;
 
             /// <summary>How many lines it wrapped into.</summary>
             public int LineCount { get; set; }
@@ -58,7 +59,10 @@ namespace ZorkML.UILayout
             }
         }
 
-        /// <summary>The font. Set it before adding text: text already wrapped isn't wrapped again for it.</summary>
+        /// <summary>
+        /// The font, for text added without one of its own, and for the line height. Set it before adding text: text
+        /// already added keeps the font it had.
+        /// </summary>
         public UIFont TextFont { get; set; }
 
         /// <summary>The oldest paragraphs are dropped beyond this many.</summary>
@@ -86,24 +90,25 @@ namespace ZorkML.UILayout
         public void AddText(string text, UIColor color) => AddText([new ConsoleSegment(text, color)]);
 
         /// <summary>
-        /// Adds text in several colours at the end, as one paragraph: the segments run on, and wrap together, as for
-        /// <see cref="AddText(string, UIColor)"/>.
+        /// Adds text in several colours or fonts at the end, as one paragraph: the segments run on, and wrap together,
+        /// as for <see cref="AddText(string, UIColor)"/>.
         /// </summary>
         public void AddText(IEnumerable<ConsoleSegment> segments)
         {
             cleaner.Clear();
 
-            List<ColorRun> runs = [];
+            List<TextRun> runs = [];
 
             foreach (ConsoleSegment segment in segments)
             {
+                UIFont font = segment.Font ?? TextFont;
                 int start = cleaner.Length;
 
-                Clean(segment.Text);
+                Clean(segment.Text, font);
 
                 if (cleaner.Length > start)
                 {
-                    runs.Add(new ColorRun(start, cleaner.Length - start, segment.Color));
+                    runs.Add(new TextRun(start, cleaner.Length - start, segment.Color, font));
                 }
             }
 
@@ -218,13 +223,14 @@ namespace ZorkML.UILayout
             }
         }
 
-        /// <summary>Draws a line, each part of it in its run's colour.</summary>
+        /// <summary>Draws a line, each part of it in its run's colour and font, one after the other.</summary>
         private void DrawLine(Line line, float y)
         {
             string text = line.Paragraph.Text;
             int lineEnd = line.Start + line.Length;
+            float x = ContentBounds.X;
 
-            foreach (ColorRun run in line.Paragraph.Runs)
+            foreach (TextRun run in line.Paragraph.Runs)
             {
                 int start = Math.Max(run.Start, line.Start);
                 int end = Math.Min(run.Start + run.Length, lineEnd);
@@ -234,15 +240,12 @@ namespace ZorkML.UILayout
                     continue;
                 }
 
-                // placed after the text before it on the line, measured as a whole (so kerning is the same)
-                float x = ContentBounds.X;
+                ReadOnlySpan<char> part = text.AsSpan(start, end - start);
 
-                if (start > line.Start)
-                {
-                    x += Width(text, line.Start, start);
-                }
+                Layout.Current.GraphicsContext.DrawText(part, run.Font, x, y, run.Color);
 
-                Layout.Current.GraphicsContext.DrawText(text.AsSpan(start, end - start), TextFont, x, y, run.Color);
+                run.Font.MeasureString(part, out float width, out _);
+                x += width;
             }
         }
 
@@ -391,7 +394,7 @@ namespace ZorkML.UILayout
                         next++;
                     }
 
-                    if (Width(text, lineStart, next) > wrapWidth)
+                    if (Width(paragraph, lineStart, next) > wrapWidth)
                     {
                         break;
                     }
@@ -404,7 +407,7 @@ namespace ZorkML.UILayout
                     // the first word alone is too wide: as many of its characters as fit, at least one
                     lineEnd = lineStart + 1;
 
-                    while (lineEnd < end && Width(text, lineStart, lineEnd + 1) <= wrapWidth)
+                    while (lineEnd < end && Width(paragraph, lineStart, lineEnd + 1) <= wrapWidth)
                     {
                         lineEnd++;
                     }
@@ -421,9 +424,24 @@ namespace ZorkML.UILayout
             }
         }
 
-        private float Width(string text, int start, int end)
+        /// <summary>The width of part of a paragraph, each run's part measured in its own font (as it's drawn).</summary>
+        private static float Width(Paragraph paragraph, int start, int end)
         {
-            TextFont.MeasureString(text.AsSpan(start, end - start), out float width, out _);
+            float width = 0;
+
+            foreach (TextRun run in paragraph.Runs)
+            {
+                int partStart = Math.Max(run.Start, start);
+                int partEnd = Math.Min(run.Start + run.Length, end);
+
+                if (partStart >= partEnd)
+                {
+                    continue;
+                }
+
+                run.Font.MeasureString(paragraph.Text.AsSpan(partStart, partEnd - partStart), out float partWidth, out _);
+                width += partWidth;
+            }
 
             return width;
         }
@@ -433,7 +451,7 @@ namespace ZorkML.UILayout
         /// common typographic characters (which models like to write) as plain ones, and anything else the font lacks
         /// as '?'.
         /// </summary>
-        private void Clean(string text)
+        private void Clean(string text, UIFont font)
         {
             foreach (char c in text)
             {
@@ -463,18 +481,18 @@ namespace ZorkML.UILayout
                         cleaner.Append("->");
                         break;
                     default:
-                        cleaner.Append(TextFont.HasGlyph(c) ? c : '?');
+                        cleaner.Append(font.HasGlyph(c) ? c : '?');
                         break;
                 }
             }
         }
 
         /// <summary>Runs cut back to the text's length (after trailing line breaks were dropped).</summary>
-        private static ColorRun[] ClipRuns(List<ColorRun> runs, int length)
+        private static TextRun[] ClipRuns(List<TextRun> runs, int length)
         {
-            List<ColorRun> clipped = new(runs.Count);
+            List<TextRun> clipped = new(runs.Count);
 
-            foreach (ColorRun run in runs)
+            foreach (TextRun run in runs)
             {
                 int end = Math.Min(run.Start + run.Length, length);
 
@@ -488,6 +506,7 @@ namespace ZorkML.UILayout
         }
     }
 
-    /// <summary>Text for <see cref="ConsoleView.AddText(IEnumerable{ConsoleSegment})"/>, in one colour.</summary>
-    public readonly record struct ConsoleSegment(string Text, UIColor Color);
+    /// <summary>Text for <see cref="ConsoleView.AddText(IEnumerable{ConsoleSegment})"/>, in one colour and font.</summary>
+    /// <param name="Font">Its font; null for the view's <see cref="ConsoleView.TextFont"/>.</param>
+    public readonly record struct ConsoleSegment(string Text, UIColor Color, UIFont? Font = null);
 }
