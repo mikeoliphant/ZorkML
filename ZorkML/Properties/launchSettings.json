@@ -10,7 +10,7 @@
     },
     "Praxix (direct)": {
       "commandName": "Project",
-      "commandLineArgs": "\"C:\\Code\\ZorkML\\external\\zlr\\Test Cases\\praxix.z5\" --direct"
+      "commandLineArgs": "\"C:\\Code\\ZorkML\\Dependencies\\zlr\\Test Cases\\praxix.z5\" --direct"
     }
   }
 }

@@ -13,7 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\external\zlr\ZLR.VM\ZLR.VM.csproj" />
+    <ProjectReference Include="..\Dependencies\zlr\ZLR.VM\ZLR.VM.csproj" />
   </ItemGroup>
 
 </Project>
