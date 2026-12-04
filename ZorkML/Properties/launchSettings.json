@@ -1,0 +1,16 @@
+{
+  "profiles": {
+    "Sorcerer (LLM)": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\sorcerer-r15-s851108.z3\""
+    },
+    "Sorcerer (direct)": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\sorcerer-r15-s851108.z3\" --direct"
+    },
+    "Praxix (direct)": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Code\\ZorkML\\external\\zlr\\Test Cases\\praxix.z5\" --direct"
+    }
+  }
+}

@@ -1,0 +1,412 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+using OllamaSharp;
+using OllamaSharp.Models;
+
+namespace ZorkML
+{
+    /// <summary>
+    /// Sits between the player and a <see cref="ZGame"/>: takes plain-English requests, and carries them out by
+    /// having the LLM send parser commands to the game, one step at a time.
+    /// </summary>
+    /// <remarks>
+    /// Each step, the model answers with JSON (enforced through a response schema): either a command to send to
+    /// the game, whose output is fed back for the next step, or a reply to the player, which ends the request.
+    /// This is more reliable on small local models than tool calling, which they often answer in plain text.
+    /// </remarks>
+    public class GameAgent
+    {
+        /// <summary>
+        /// How many commands the model may send for one request, counting ones the game didn't act on (rephrasing
+        /// attempts). Only one of them may be acted on; see <see cref="RespondAsync"/>.
+        /// </summary>
+        public const int MaxCommandsPerRequest = 4;
+
+        /// <summary>How many past exchanges are sent to the model with each request.</summary>
+        public const int MaxHistoryTurns = 6;
+
+        private const string SystemPrompt = """
+            You are the player's assistant in a classic Infocom-style text adventure. The player tells you in plain
+            English what they want to do. You carry it out by sending commands to the game's parser, one at a time,
+            and then reply to the player.
+
+            Respond with JSON only, in one of three forms:
+              {"action": "command", "text": "<one parser command>"}
+                  Sends a command to the game. The game's response comes back to you in the next message.
+              {"action": "goto", "text": "<a room, exactly as listed under known rooms>"}
+                  Walks the known route to that room for you. Use it whenever the player wants to go to a room
+                  that's listed.
+              {"action": "reply", "text": "<message to the player>"}
+                  Ends your turn: use it when you're finished, or need to ask the player something.
+
+            How the parser works:
+            - Commands are short imperative phrases: VERB, VERB NOUN, or VERB NOUN PREPOSITION NOUN.
+              Examples: "north", "take lamp", "open the door", "put sword in case".
+            - Directions: n, s, e, w, ne, nw, se, sw, u, d, in, out.
+            - Common commands: look, inventory, examine X, take all, drop X, wait, again.
+            - Use words the game itself has used. If it says it doesn't know a word, rephrase with another word
+              from the game's text.
+
+            Rules:
+            - The game decides what is possible, not you. Whenever the player's input is something to do or ask in
+              the game, send a command and let the game answer, even if you expect it to fail. Never refuse, or
+              answer on the game's behalf.
+            - If the player's input already looks like a command (such as "read book", "spells", "open eyes",
+              "hint" or "xyzzy"), send it exactly as typed. Every game has its own special commands, and you
+              don't know them all.
+            - Turn plain-English requests into commands: "what am I carrying?" becomes inventory, "what's here?"
+              becomes look, "what spells do I know?" becomes spells.
+            - Reply without a command only when the player is clearly talking to you rather than to the game, such
+              as asking what a word means or what you think.
+            - Do only what the player asked. Each request allows one action that the game acts on: once a command
+              has taken effect, or after a goto, your turn ends and the game's text is the answer. Commands the game
+              didn't understand don't count, so you can rephrase those.
+            - If a command fails, don't repeat it. Try at most one rephrasing, then reply.
+            - To go to a known room, use goto. Never work out directions yourself for a room that's listed.
+            - For questions about the current room, such as its exits, use its most recent description if you have
+              one, and otherwise send "look". Don't answer from memory.
+            - Rely only on what the game has told you. Never invent rooms, objects or events. If the game hasn't
+              said something, tell the player so.
+            - Don't solve puzzles or make choices on the player's behalf.
+            - The player sees the game's text directly, so never repeat or summarize it. Replies are one short
+              sentence that adds something, or empty ("text": "") if there's nothing to add.
+            - You can't save, restore, restart or quit. The player can type those with a "!" in front, e.g. "!save".
+            """;
+
+        // {0} is the list of allowed actions
+        private const string StepSchema = """
+            {{
+              "type": "object",
+              "properties": {{
+                "action": {{ "type": "string", "enum": [{0}] }},
+                "text": {{ "type": "string" }}
+              }},
+              "required": ["action", "text"]
+            }}
+            """;
+
+        private static readonly HashSet<string> BlockedVerbs = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "save", "restore", "restart", "quit", "q", "script", "unscript",
+        };
+
+        private readonly IChatClient chatClient;
+        private readonly ChatOptions anyStepOptions;
+        private readonly ChatOptions replyOnlyOptions;
+        private readonly ZGame game;
+        private readonly TextWriter? log;
+        private readonly List<List<ChatMessage>> history = [];
+        private readonly GameMap map = new();
+
+        /// <param name="contextSize">The model's context window in tokens (Ollama's num_ctx).</param>
+        /// <param name="log">Optional transcript of everything exchanged with the model and the game.</param>
+        public GameAgent(IChatClient chatClient, ZGame game, int contextSize, TextWriter? log = null)
+        {
+            this.chatClient = chatClient;
+            this.game = game;
+            this.log = log;
+
+            anyStepOptions = StepOptions(contextSize, "\"command\", \"goto\", \"reply\"");
+            replyOnlyOptions = StepOptions(contextSize, "\"reply\"");
+        }
+
+        /// <summary>
+        /// Chat options whose response schema only allows the given actions, so the model can't take any other.
+        /// </summary>
+        private static ChatOptions StepOptions(int contextSize, string actions)
+        {
+            ChatOptions options = new()
+            {
+                Temperature = 0.2f,
+                ResponseFormat = ChatResponseFormat.ForJsonSchema(
+                    JsonElement.Parse(string.Format(StepSchema, actions)), "step"),
+            };
+            options.AddOllamaOption(OllamaOption.NumCtx, contextSize);
+
+            return options;
+        }
+
+        /// <summary>
+        /// Raised for each command sent to the game, by the model or the player, with the game's reply.
+        /// </summary>
+        public event Action<string, string>? CommandExecuted;
+
+        /// <summary>
+        /// Records the game's opening text, so the model knows where things start.
+        /// </summary>
+        public void Begin(string introText)
+        {
+            AddPlayerNote($"The game has started. Its opening text:\n{introText}");
+        }
+
+        /// <summary>
+        /// Sends a command straight to the game, bypassing the model (which is told about it afterwards).
+        /// </summary>
+        public async Task<string> SendDirectAsync(string command)
+        {
+            (string reply, _) = await RunCommandAsync(command);
+
+            AddPlayerNote($"I typed this command to the game myself: {command}\nThe game replied:\n{reply}");
+
+            return reply;
+        }
+
+        /// <summary>
+        /// Carries out a plain-English request, and returns the model's closing reply to the player.
+        /// </summary>
+        public async Task<string> RespondAsync(string playerInput)
+        {
+            Log($"PLAYER: {playerInput}");
+
+            string? gameAttempt = null;
+            string? heldReply = null;
+
+            // anything but a question goes to the game first. The model only gets it if the game didn't act on it,
+            // which shows as no game time passing.
+            if (!playerInput.Contains('?'))
+            {
+                (string gameReply, bool acted) = await RunCommandAsync(playerInput, announce: false);
+
+                if (acted)
+                {
+                    CommandExecuted?.Invoke(playerInput, gameReply);
+
+                    AddPlayerNote($"I typed this command to the game myself: {playerInput}\nThe game replied:\n{gameReply}");
+
+                    return "";
+                }
+
+                // the player only sees this if the model doesn't send a command in its place
+                heldReply = gameReply;
+
+                gameAttempt = $"\n\n(This was sent to the game as a command first. No game time passed, so the game " +
+                              $"didn't act on it. It replied: \"{gameReply}\". If that already answers the player, " +
+                              "reply with empty text. Otherwise translate it into commands the game understands, or " +
+                              "reply if it was meant for you.)";
+            }
+
+            string request = $"[{DescribeStatus()}]\n{playerInput}{gameAttempt}";
+
+            List<ChatMessage> turn = [new(ChatRole.User, request)];
+            int commandsSent = 0;
+            bool gameActed = false;
+            string? reply = null;
+
+            // The model gets one action the game acts on: a command that takes effect, or a goto (the one
+            // multi-step action, walked by code). That ends the request, with no reply: the game's text is the
+            // answer. Commands the game didn't act on can be rephrased, up to the limit; after that, the schema only
+            // allows a reply, so the model can't carry on by itself.
+            for (int step = 0; step < MaxCommandsPerRequest + 2 && reply == null && !game.IsFinished; step++)
+            {
+                bool replyOnly = gameActed || commandsSent >= MaxCommandsPerRequest;
+
+                (string action, string text, string raw) = await NextStepAsync(turn, replyOnly);
+
+                turn.Add(new ChatMessage(ChatRole.Assistant, raw));
+
+                string feedback;
+
+                if (replyOnly || action == "reply")
+                {
+                    reply = text;
+                    break;
+                }
+
+                if (action == "goto")
+                {
+                    (feedback, int sent) = await GoToAsync(text);
+
+                    commandsSent += sent;
+                    gameActed = sent > 0;
+                }
+                else
+                {
+                    (feedback, bool sent, bool acted) = await TryCommandAsync(text);
+
+                    commandsSent += sent ? 1 : 0;
+                    gameActed = acted;
+                }
+
+                turn.Add(new ChatMessage(ChatRole.User, feedback));
+
+                // the game's own text answers the request, so the model isn't asked to comment on or summarize it
+                if (gameActed)
+                {
+                    break;
+                }
+            }
+
+            reply ??= "";
+
+            // the model didn't replace the player's command, so the game's answer to it stands (as for "score")
+            if (heldReply != null && commandsSent == 0)
+            {
+                CommandExecuted?.Invoke(playerInput, heldReply);
+            }
+
+            Log($"REPLY: {reply}");
+
+            AddTurn(turn);
+
+            return reply;
+        }
+
+        private async Task<(string Action, string Text, string Raw)> NextStepAsync(List<ChatMessage> turn,
+            bool replyOnly)
+        {
+            List<ChatMessage> messages = [new(ChatRole.System, SystemPrompt)];
+            messages.AddRange(history.SelectMany(past => past));
+
+            // the map goes with the current request only, so history doesn't fill up with old copies of it
+            string state = map.Describe(game.Status);
+
+            if (turn.Count == 1 && state.Length > 0)
+            {
+                Log($"STATE:\n{state}");
+            }
+
+            messages.Add(state.Length > 0 ? new ChatMessage(ChatRole.User, $"{state}\n\n{turn[0].Text}") : turn[0]);
+            messages.AddRange(turn.Skip(1));
+
+            ChatResponse response =
+                await chatClient.GetResponseAsync(messages, replyOnly ? replyOnlyOptions : anyStepOptions);
+            string raw = response.Text.Trim();
+
+            Log($"MODEL: {raw}");
+
+            try
+            {
+                using JsonDocument json = JsonDocument.Parse(raw);
+
+                string action = json.RootElement.GetProperty("action").GetString() ?? "reply";
+                string text = json.RootElement.GetProperty("text").GetString() ?? "";
+
+                return (action, text.Trim(), raw);
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+            {
+                // not what the schema asked for: show it to the player as-is
+                return ("reply", raw, raw);
+            }
+        }
+
+        /// <summary>
+        /// Sends a command from the model, unless it's not allowed. Returns the message to feed back, whether the
+        /// command was sent, and whether the game acted on it.
+        /// </summary>
+        private async Task<(string Feedback, bool Sent, bool Acted)> TryCommandAsync(string command)
+        {
+            string verb = command.Split(' ', 2)[0];
+
+            if (BlockedVerbs.Contains(verb))
+            {
+                Log($"BLOCKED: {command}");
+
+                return ($"Refused: you can't use \"{verb}\". The player can type \"!{command}\" themselves.", false,
+                    false);
+            }
+
+            (string reply, bool acted) = await RunCommandAsync(command);
+
+            string noTime = acted ? "" : "\n(No game time passed: the game didn't act on this command.)";
+
+            return ($"Game output:\n{reply}{noTime}\n\n[{DescribeStatus()}]", true, acted);
+        }
+
+        /// <summary>
+        /// Walks the known route to a room, one command at a time, stopping if a step doesn't arrive where the map
+        /// says it should. Returns the message to feed back, and how many commands were sent.
+        /// </summary>
+        private async Task<(string Feedback, int Sent)> GoToAsync(string destination)
+        {
+            ZStatusLine? here = game.Status;
+            GameMap.Route? route = here == null ? null : map.FindRoute(here.LocationId, destination);
+
+            if (route == null)
+            {
+                Log($"NO ROUTE: {destination}");
+
+                return ($"Refused: no known route to \"{destination}\". Use a room exactly as listed, or send " +
+                        "commands instead.", 0);
+            }
+
+            StringBuilder outputs = new();
+            int sent = 0;
+            string outcome = $"Arrived at {route.Label}.";
+
+            foreach (GameMap.RouteStep step in route.Steps)
+            {
+                (string reply, _) = await RunCommandAsync(step.Command);
+                sent++;
+
+                outputs.AppendLine($"> {step.Command}\n{reply}\n");
+
+                if (game.IsFinished || game.Status?.LocationId != step.Room)
+                {
+                    outcome = "Stopped: that step didn't lead where the map said it would.";
+                    break;
+                }
+            }
+
+            return ($"Game output:\n{outputs}{outcome}\n\n[{DescribeStatus()}]", sent);
+        }
+
+        /// <summary>
+        /// Sends a command to the game, and returns its reply and whether the game acted on it.
+        /// </summary>
+        /// <remarks>
+        /// "Acted" means game time passed or the location changed. Games don't advance time for input their parser
+        /// couldn't make sense of, such as unknown words or objects that aren't there. Without status values
+        /// (V4+), there's no way to tell, so the game is assumed to have acted.
+        /// </remarks>
+        /// <param name="announce">Whether to raise <see cref="CommandExecuted"/>; otherwise the caller decides.</param>
+        private async Task<(string Reply, bool Acted)> RunCommandAsync(string command, bool announce = true)
+        {
+            ZStatusLine? before = game.Status;
+
+            string reply = await game.SendAsync(command);
+
+            ZStatusLine? after = game.Status;
+
+            bool acted = before == null || after == null || game.IsFinished ||
+                         after.TurnsOrMinutes != before.TurnsOrMinutes || after.LocationId != before.LocationId;
+
+            map.Record(before, command, after, reply);
+
+            Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
+
+            if (announce)
+            {
+                CommandExecuted?.Invoke(command, reply);
+            }
+
+            return (game.IsFinished ? reply + "\n\n(The game has ended.)" : reply, acted);
+        }
+
+        private string DescribeStatus() => game.Status?.ToString() ?? "No status line";
+
+        private void AddPlayerNote(string text) => AddTurn([new ChatMessage(ChatRole.User, text)]);
+
+        private void AddTurn(List<ChatMessage> turn)
+        {
+            history.Add(turn);
+
+            if (history.Count > MaxHistoryTurns)
+            {
+                history.RemoveAt(0);
+            }
+        }
+
+        private void Log(string text)
+        {
+            if (log == null)
+            {
+                return;
+            }
+
+            log.WriteLine($"[{DateTime.Now:HH:mm:ss}] {text}");
+            log.WriteLine();
+        }
+    }
+}
