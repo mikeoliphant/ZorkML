@@ -1,15 +1,13 @@
-﻿using System.Diagnostics;
-using OllamaSharp;
+﻿using ZorkML;
 
-namespace ZorkML
+namespace ZorkMLConsole
 {
+    /// <summary>
+    /// Console front end for ZorkML: reads the player's lines and prints what comes back. Everything else is in
+    /// the ZorkML library.
+    /// </summary>
     internal class Program
     {
-        const string ModelName = "qwen2.5:7b-instruct-q6_K";
-        const int ContextSize = 8192;
-
-        static readonly Uri OllamaUri = new("http://localhost:11434");
-
         static async Task Main(string[] args)
         {
             bool direct = args.Contains("--direct");
@@ -17,7 +15,7 @@ namespace ZorkML
 
             if (storyPath == null)
             {
-                Console.WriteLine("Usage: ZorkML <story file> [--direct]");
+                Console.WriteLine("Usage: ZorkMLConsole <story file> [--direct]");
                 Console.WriteLine("  --direct  play the game yourself, with no LLM");
                 return;
             }
@@ -62,89 +60,51 @@ namespace ZorkML
         /// </summary>
         static async Task PlayWithLlmAsync(string storyPath)
         {
-            using Process? ollamaProcess = await EnsureOllamaRunningAsync(OllamaUri);
+            await using GameSession session = await GameSession.StartAsync(storyPath);
 
-            try
+            session.Agent.CommandExecuted += (command, reply) =>
             {
-                await using ZGame game = new(storyPath);
-                string logPath = NewLogPath(storyPath);
-                using StreamWriter log = new(logPath) { AutoFlush = true };
+                WriteColored($"> {command}", ConsoleColor.DarkGray);
+                Console.WriteLine(reply);
+                Console.WriteLine();
+            };
 
-                using OllamaApiClient ollama = new(OllamaUri, ModelName);
-                GameAgent agent = new(ollama, game, ContextSize, log);
+            Console.WriteLine(session.IntroText);
+            Console.WriteLine();
 
-                agent.CommandExecuted += (command, reply) =>
+            Console.WriteLine($"Playing with {session.ModelName}. Start a line with ! to send it straight to the " +
+                              "game; type 'exit' to stop.");
+            Console.WriteLine($"Transcript: {session.LogPath}\n");
+
+            while (!session.Game.IsFinished)
+            {
+                if (session.Game.Status is ZStatusLine status)
                 {
-                    WriteColored($"> {command}", ConsoleColor.DarkGray);
-                    Console.WriteLine(reply);
-                    Console.WriteLine();
-                };
+                    WriteColored($"[{status}]", ConsoleColor.DarkCyan);
+                }
 
-                string intro = await game.StartAsync();
+                Console.Write("You: ");
+                string? input = Console.ReadLine()?.Trim();
 
-                Console.WriteLine(intro);
+                if (input == null || input.Equals("exit", StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                if (input.Length == 0)
+                {
+                    continue;
+                }
+
                 Console.WriteLine();
 
-                agent.Begin(intro);
+                string reply = await session.RespondAsync(input);
 
-                Console.WriteLine($"Playing with {ModelName}. Start a line with ! to send it straight to the game; " +
-                                  "type 'exit' to stop.");
-                Console.WriteLine($"Transcript: {logPath}\n");
-
-                while (!game.IsFinished)
+                if (!string.IsNullOrWhiteSpace(reply))
                 {
-                    if (game.Status is ZStatusLine status)
-                    {
-                        WriteColored($"[{status}]", ConsoleColor.DarkCyan);
-                    }
-
-                    Console.Write("You: ");
-                    string? input = Console.ReadLine()?.Trim();
-
-                    if (input == null || input.Equals("exit", StringComparison.OrdinalIgnoreCase))
-                    {
-                        break;
-                    }
-
-                    if (input.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    Console.WriteLine();
-
-                    if (input.StartsWith('!'))
-                    {
-                        await agent.SendDirectAsync(input[1..].Trim());
-                        continue;
-                    }
-
-                    string reply = await agent.RespondAsync(input);
-
-                    if (!string.IsNullOrWhiteSpace(reply))
-                    {
-                        WriteColored($"Assistant: {reply}\n", ConsoleColor.Yellow);
-                    }
+                    WriteColored($"Assistant: {reply}\n", ConsoleColor.Yellow);
                 }
             }
-            finally
-            {
-                // free VRAM if this app started Ollama
-                if (ollamaProcess is { HasExited: false })
-                {
-                    ollamaProcess.Kill(entireProcessTree: true);
-                }
-            }
-        }
-
-        static string NewLogPath(string storyPath)
-        {
-            string folder = Path.Combine(AppContext.BaseDirectory, "logs");
-            Directory.CreateDirectory(folder);
-
-            string name = $"{Path.GetFileNameWithoutExtension(storyPath)}-{DateTime.Now:yyyyMMdd-HHmmss}.log";
-
-            return Path.Combine(folder, name);
         }
 
         static void WriteColored(string text, ConsoleColor color)
@@ -152,66 +112,6 @@ namespace ZorkML
             Console.ForegroundColor = color;
             Console.WriteLine(text);
             Console.ResetColor();
-        }
-
-        static async Task<Process?> EnsureOllamaRunningAsync(Uri endpoint)
-        {
-            using HttpClient httpClient = new() { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(3) };
-
-            if (await IsReadyAsync(httpClient))
-            {
-                return null; // already running externally
-            }
-
-            ProcessStartInfo startInfo = new()
-            {
-                FileName = "ollama",
-                Arguments = "serve",
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            startInfo.Environment["OLLAMA_FLASH_ATTENTION"] = "1";
-            startInfo.Environment["OLLAMA_KV_CACHE_TYPE"] = "q8_0";
-
-            Process process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("Could not start 'ollama serve'.");
-
-            for (int i = 0; i < 40; i++)
-            {
-                if (process.HasExited)
-                {
-                    // usually because another Ollama (such as the tray app) already has the port
-                    if (await IsReadyAsync(httpClient))
-                    {
-                        return null;
-                    }
-
-                    throw new InvalidOperationException($"'ollama serve' exited with code {process.ExitCode}.");
-                }
-
-                if (await IsReadyAsync(httpClient))
-                {
-                    return process;
-                }
-
-                await Task.Delay(250);
-            }
-
-            throw new TimeoutException("Ollama did not start in time.");
-        }
-
-        static async Task<bool> IsReadyAsync(HttpClient client)
-        {
-            try
-            {
-                using HttpResponseMessage res = await client.GetAsync("/");
-
-                return res.IsSuccessStatusCode;
-            }
-            catch
-            {
-                return false;
-            }
         }
     }
 }

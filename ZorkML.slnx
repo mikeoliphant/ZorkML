@@ -3,4 +3,5 @@
     <Project Path="Dependencies/zlr/ZLR.VM/ZLR.VM.csproj" />
   </Folder>
   <Project Path="ZorkML/ZorkML.csproj" />
+  <Project Path="ZorkMLConsole/ZorkMLConsole.csproj" />
 </Solution>
