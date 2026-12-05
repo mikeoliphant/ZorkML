@@ -102,7 +102,8 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Describes the map and the current room, for the model.
+        /// Describes the current room, for the model. Other known rooms aren't listed: given their names, the model
+        /// paired them with the description's directions and invented exits.
         /// </summary>
         public string Describe(ZLocation? current)
         {
@@ -114,20 +115,6 @@ namespace ZorkML
             StringBuilder text = new();
 
             text.AppendLine($"You are in: {Label(current.Id)}");
-
-            List<Route> routes = FindRoutes(current.Id);
-
-            if (routes.Count > 0)
-            {
-                text.AppendLine("Known rooms you can goto, with the route (\"probably\" means part of it is untried):");
-
-                foreach (Route route in routes)
-                {
-                    string steps = string.Join(", ", route.Steps.Select(step => step.Command));
-
-                    text.AppendLine($"- {route.Label}: {steps}{(route.Guessed ? " (probably)" : "")}");
-                }
-            }
 
             if (descriptions.TryGetValue(current.Id, out string? description))
             {

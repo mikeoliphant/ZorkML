@@ -63,9 +63,10 @@ namespace ZorkML.UILayout
         public string[] UpperWindow => upperWindow;
 
         /// <summary>Starts playing, through the LLM or (<paramref name="direct"/>) straight to the game.</summary>
-        public void Start(string storyPath, bool direct)
+        /// <param name="modelName">The Ollama model to use; null for the default.</param>
+        public void Start(string storyPath, bool direct, string? modelName = null)
         {
-            task = Task.Run(() => direct ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath));
+            task = Task.Run(() => direct ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath, modelName));
         }
 
         /// <summary>Shows an error instead of starting a game.</summary>
@@ -132,11 +133,11 @@ namespace ZorkML.UILayout
             }
         }
 
-        private async Task PlayWithLlmAsync(string storyPath)
+        private async Task PlayWithLlmAsync(string storyPath, string? modelName)
         {
             try
             {
-                await using GameSession session = await GameSession.StartAsync(storyPath);
+                await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
 
                 // the player's own line is already on screen; only a command the model made up is shown
                 session.Agent.CommandExecuted += (command, reply, asTyped) =>

@@ -31,12 +31,9 @@ namespace ZorkML
             English what they want to do. You carry it out by sending commands to the game's parser, one at a time,
             and then reply to the player.
 
-            Respond with JSON only, in one of three forms:
+            Respond with JSON only, in one of two forms:
               {"action": "command", "text": "<one parser command>"}
                   Sends a command to the game. The game's response comes back to you in the next message.
-              {"action": "goto", "text": "<a room, exactly as listed under known rooms>"}
-                  Walks the known route to that room for you. Use it whenever the player wants to go to a room
-                  that's listed.
               {"action": "reply", "text": "<message to the player>"}
                   Ends your turn: use it when you're finished, or need to ask the player something.
 
@@ -57,14 +54,13 @@ namespace ZorkML
               don't know them all.
             - Turn plain-English requests into commands: "check my stuff" becomes inventory, "look around"
               becomes look, "list my spells" becomes spells.
-            - Questions get a reply and nothing else: never a command or a goto. Answer from what the game has
-              already told you (the current room's description, the known rooms, earlier game text). If it hasn't
+            - Questions get a reply and nothing else: never a command. Answer from what the game has
+              already told you (the current room's description, earlier game text). If it hasn't
               said, tell the player so, and which command would find out (such as inventory or look).
             - Do only what the player asked. Each request allows one action that the game acts on: once a command
-              has taken effect, or after a goto, your turn ends and the game's text is the answer. Commands the game
-              didn't understand don't count, so you can rephrase those.
+              has taken effect, your turn ends and the game's text is the answer. Commands the game didn't
+              understand don't count, so you can rephrase those.
             - If a command fails, don't repeat it. Try at most one rephrasing, then reply.
-            - To go to a known room, use goto. Never work out directions yourself for a room that's listed.
             - For questions about the current room, such as its exits, use its most recent description.
             - Rely only on what the game has told you. Never invent rooms, objects or events. If the game hasn't
               said something, tell the player so.
@@ -109,7 +105,7 @@ namespace ZorkML
             this.game = game;
             this.log = log;
 
-            anyStepOptions = StepOptions(contextSize, "\"command\", \"goto\", \"reply\"");
+            anyStepOptions = StepOptions(contextSize, "\"command\", \"reply\"");
             replyOnlyOptions = StepOptions(contextSize, "\"reply\"");
         }
 
@@ -121,6 +117,11 @@ namespace ZorkML
             ChatOptions options = new()
             {
                 Temperature = 0.2f,
+
+                // no thinking before each step (Ollama's think: false): it adds seconds per step on models that
+                // think, such as Qwen3.5
+                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None },
+
                 ResponseFormat = ChatResponseFormat.ForJsonSchema(
                     JsonElement.Parse(string.Format(StepSchema, actions)), "step"),
             };
@@ -244,10 +245,9 @@ namespace ZorkML
             bool gameActed = false;
             string? reply = null;
 
-            // The model gets one action the game acts on: a command that takes effect, or a goto (the one
-            // multi-step action, walked by code). That ends the request, with no reply: the game's text is the
-            // answer. Commands the game didn't act on can be rephrased, up to the limit; after that, the schema only
-            // allows a reply, so the model can't carry on by itself.
+            // The model gets one action the game acts on: a command that takes effect. That ends the request, with no
+            // reply: the game's text is the answer. Commands the game didn't act on can be rephrased, up to the limit;
+            // after that, the schema only allows a reply, so the model can't carry on by itself.
             for (int step = 0; step < MaxCommandsPerRequest + 2 && reply == null && !game.IsFinished; step++)
             {
                 bool replyOnly = question || gameActed || commandsSent >= MaxCommandsPerRequest;
@@ -256,36 +256,21 @@ namespace ZorkML
 
                 turn.Add(new ChatMessage(ChatRole.Assistant, raw));
 
-                string feedback;
-
                 if (replyOnly || action == "reply")
                 {
                     reply = text;
                     break;
                 }
 
-                if (action == "goto")
+                (string feedback, bool sent, bool acted) = await TryCommandAsync(text);
+
+                commandsSent += sent ? 1 : 0;
+                gameActed = acted;
+
+                // the model's rephrasing worked where the player's command didn't: learn from the difference
+                if (acted && attempt != null && learnedWords.Learn(attempt, text) is (string word, string replacement))
                 {
-                    (feedback, int sent, string? stopped) = await GoToAsync(text);
-
-                    commandsSent += sent;
-                    gameActed = sent > 0;
-
-                    // the player should know the walk didn't get there, rather than be left to work it out
-                    reply = stopped;
-                }
-                else
-                {
-                    (feedback, bool sent, bool acted) = await TryCommandAsync(text);
-
-                    commandsSent += sent ? 1 : 0;
-                    gameActed = acted;
-
-                    // the model's rephrasing worked where the player's command didn't: learn from the difference
-                    if (acted && attempt != null && learnedWords.Learn(attempt, text) is (string word, string replacement))
-                    {
-                        Log($"LEARNED: {word} → {replacement}");
-                    }
+                    Log($"LEARNED: {word} → {replacement}");
                 }
 
                 turn.Add(new ChatMessage(ChatRole.User, feedback));
@@ -400,63 +385,6 @@ namespace ZorkML
             string noTime = acted ? "" : "\n(No game time passed: the game didn't act on this command.)";
 
             return ($"Game output:\n{reply}{noTime}\n\n[{DescribeStatus()}]", true, acted);
-        }
-
-        /// <summary>
-        /// Walks the known route to a room, one command at a time, stopping if a step doesn't arrive where the map
-        /// says it should. Returns the message to feed back, how many commands were sent, and, if the walk stopped
-        /// short, a note for the player saying where.
-        /// </summary>
-        private async Task<(string Feedback, int Sent, string? Stopped)> GoToAsync(string destination)
-        {
-            ZLocation? here = game.Location;
-            GameMap.Route? route = here == null ? null : map.FindRoute(here.Id, destination);
-
-            if (route == null)
-            {
-                Log($"NO ROUTE: {destination}");
-
-                return ($"Refused: no known route to \"{destination}\". Use a room exactly as listed, or send " +
-                        "commands instead.", 0, null);
-            }
-
-            StringBuilder outputs = new();
-            int sent = 0;
-            string outcome = $"Arrived at {route.Label}.";
-            string? stopped = null;
-
-            foreach (GameMap.RouteStep step in route.Steps)
-            {
-                (ZText reply, _) = await RunCommandAsync(step.Command);
-                sent++;
-
-                outputs.AppendLine($"> {step.Command}\n{reply}\n");
-
-                // the game's own text says why it ended
-                if (game.IsFinished)
-                {
-                    outcome = "Stopped: the game has ended.";
-                    break;
-                }
-
-                if (game.Location?.Id != step.Room)
-                {
-                    string where = game.Location?.Name ?? "somewhere the map doesn't know";
-
-                    stopped = $"Stopped on the way to {route.Label}: \"{step.Command}\" led to {where}, not where " +
-                              "the map expected.";
-
-                    outcome = "Stopped: that step didn't lead where the map said it would.";
-                    break;
-                }
-            }
-
-            if (stopped != null)
-            {
-                Log($"GOTO STOPPED: {stopped}");
-            }
-
-            return ($"Game output:\n{outputs}{outcome}\n\n[{DescribeStatus()}]", sent, stopped);
         }
 
         /// <summary>

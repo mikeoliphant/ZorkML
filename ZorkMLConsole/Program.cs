@@ -11,12 +11,16 @@ namespace ZorkMLConsole
         static async Task Main(string[] args)
         {
             bool direct = args.Contains("--direct");
-            string? storyPath = args.FirstOrDefault(arg => !arg.StartsWith("--"));
+            int modelArg = Array.IndexOf(args, "--model");
+            string? modelName = (modelArg >= 0 && modelArg + 1 < args.Length) ? args[modelArg + 1] : null;
+            string? storyPath = args.Where((arg, i) => !arg.StartsWith("--") && (modelArg < 0 || i != modelArg + 1))
+                                    .FirstOrDefault();
 
             if (storyPath == null)
             {
-                Console.WriteLine("Usage: ZorkMLConsole <story file> [--direct]");
-                Console.WriteLine("  --direct  play the game yourself, with no LLM");
+                Console.WriteLine("Usage: ZorkMLConsole <story file> [--direct] [--model <name>]");
+                Console.WriteLine("  --direct        play the game yourself, with no LLM");
+                Console.WriteLine($"  --model <name>  the Ollama model to use (default {GameSession.DefaultModelName})");
                 return;
             }
 
@@ -26,7 +30,7 @@ namespace ZorkMLConsole
                 return;
             }
 
-            await PlayWithLlmAsync(storyPath);
+            await PlayWithLlmAsync(storyPath, modelName);
         }
 
         /// <summary>
@@ -58,9 +62,9 @@ namespace ZorkMLConsole
         /// Plays a story file with the LLM in between: the player talks to the model, and the model sends
         /// commands to the game. A line starting with "!" goes straight to the game.
         /// </summary>
-        static async Task PlayWithLlmAsync(string storyPath)
+        static async Task PlayWithLlmAsync(string storyPath, string? modelName)
         {
-            await using GameSession session = await GameSession.StartAsync(storyPath);
+            await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
 
             // the player's own line is already on screen; only a command the model made up is shown
             session.Agent.CommandExecuted += (command, reply, asTyped) =>

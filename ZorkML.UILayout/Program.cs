@@ -8,7 +8,10 @@ namespace ZorkML.UILayout
         static void Main(string[] args)
         {
             bool direct = args.Contains("--direct");
-            string? storyPath = args.FirstOrDefault(arg => !arg.StartsWith("--"));
+            int modelArg = Array.IndexOf(args, "--model");
+            string? modelName = (modelArg >= 0 && modelArg + 1 < args.Length) ? args[modelArg + 1] : null;
+            string? storyPath = args.Where((arg, i) => !arg.StartsWith("--") && (modelArg < 0 || i != modelArg + 1))
+                                    .FirstOrDefault();
 
             // our image sheets (UILayout's defaults and the game fonts), loaded as the window attaches
             MonoGameLayout layout = new() { ImageAssembly = typeof(Program).Assembly };
@@ -21,14 +24,15 @@ namespace ZorkML.UILayout
 
             if (storyPath == null)
             {
-                runner.Fail("Usage: ZorkML.UILayout <story file> [--direct]\n" +
-                            "  --direct  play the game yourself, with no LLM");
+                runner.Fail("Usage: ZorkML.UILayout <story file> [--direct] [--model <name>]\n" +
+                            "  --direct        play the game yourself, with no LLM\n" +
+                            $"  --model <name>  the Ollama model to use (default {GameSession.DefaultModelName})");
             }
             else
             {
                 window.Title = $"ZorkML - {Path.GetFileNameWithoutExtension(storyPath)}";
 
-                runner.Start(storyPath, direct);
+                runner.Start(storyPath, direct, modelName);
             }
 
             window.Run();

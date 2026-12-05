@@ -19,11 +19,12 @@ namespace ZorkML
         private readonly OllamaApiClient ollama;
         private readonly StreamWriter log;
 
-        private GameSession(string storyPath, ZGame game, OllamaServer server, ZText introText, string logFolder)
+        private GameSession(string storyPath, ZGame game, OllamaServer server, ZText introText, string modelName,
+                            string logFolder)
         {
             Game = game;
             IntroText = introText;
-            ModelName = DefaultModelName;
+            ModelName = modelName;
             this.server = server;
 
             Directory.CreateDirectory(logFolder);
@@ -53,9 +54,12 @@ namespace ZorkML
         /// <summary>
         /// Starts Ollama if needed, loads the story and runs it up to its first input request.
         /// </summary>
+        /// <param name="modelName">The Ollama model to use; by default <see cref="DefaultModelName"/>.</param>
         /// <param name="logFolder">Where to write the transcript; by default a "logs" folder beside the app.</param>
-        public static async Task<GameSession> StartAsync(string storyPath, string? logFolder = null)
+        public static async Task<GameSession> StartAsync(string storyPath, string? modelName = null,
+                                                         string? logFolder = null)
         {
+            modelName ??= DefaultModelName;
             logFolder ??= Path.Combine(AppContext.BaseDirectory, "logs");
 
             ZGame game = new(storyPath);
@@ -67,7 +71,7 @@ namespace ZorkML
 
                 ZText introText = await game.StartAsync();
 
-                return new GameSession(storyPath, game, server, introText, logFolder);
+                return new GameSession(storyPath, game, server, introText, modelName, logFolder);
             }
             catch
             {
