@@ -54,14 +54,6 @@ namespace ZorkML.UILayout
 
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             VerticalAlignment = EVerticalAlignment.Stretch;
-
-            InputManager input = Layout.Current.InputManager;
-
-            if (!input.MappingExists("PageUp"))
-            {
-                input.AddMapping("PageUp", new KeyMapping(InputKey.PageUp) { DoRepeat = true });
-                input.AddMapping("PageDown", new KeyMapping(InputKey.PageDown) { DoRepeat = true });
-            }
         }
 
         /// <summary>
@@ -270,11 +262,11 @@ namespace ZorkML.UILayout
                 }
             }
 
-            if (inputManager.WasPressed("PageUp"))
+            if (inputManager.WasPressed("NavPageUp"))
             {
                 ScrollPageBackward();
             }
-            else if (inputManager.WasPressed("PageDown"))
+            else if (inputManager.WasPressed("NavPageDown"))
             {
                 ScrollPageForward();
             }

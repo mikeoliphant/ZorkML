@@ -64,8 +64,6 @@ namespace ZorkML.UILayout
             VerticalAlignment = EVerticalAlignment.Stretch;
             BackgroundColor = theme.Background;
 
-            AddEditingKeys(layout.InputManager);
-
             // the game's status line and upper window, at the top as in any interpreter; hidden while there's none
             upperWindow = new UpperWindowView(layout.GetFont("MonoFont"))
             {
@@ -145,20 +143,8 @@ namespace ZorkML.UILayout
             return true;
         }
 
-        private static void AddEditingKeys(InputManager inputManager)
-        {
-            if (inputManager.MappingExists("Delete"))
-            {
-                return;
-            }
-
-            inputManager.AddMapping("Delete", new KeyMapping(InputKey.Delete) { DoRepeat = true });
-            inputManager.AddMapping("Home", new KeyMapping(InputKey.Home));
-            inputManager.AddMapping("End", new KeyMapping(InputKey.End));
-        }
-
         // Editing the line at the prompt: the cursor keys, Home and End, Backspace and Delete, Up and Down for the
-        // lines entered before, and Enter
+        // lines entered before, and Enter. Home and End come first: on a Mac they're also Cmd with Left and Right
         private void HandleEditingKeys(InputManager inputManager)
         {
             if (runner.IsFinished || runner.IsBusy)
@@ -169,7 +155,7 @@ namespace ZorkML.UILayout
             if (runner.WantsKey)
             {
                 // Enter as the key (others come as text)
-                if (inputManager.WasPressed("Enter"))
+                if (inputManager.WasPressed("TextEnter"))
                 {
                     runner.Submit("");
                 }
@@ -177,27 +163,27 @@ namespace ZorkML.UILayout
                 return;
             }
 
-            if (inputManager.WasPressed("Enter"))
+            if (inputManager.WasPressed("TextEnter"))
             {
                 SubmitInput();
             }
-            else if (inputManager.WasPressed("LeftArrow"))
-            {
-                cursor = Math.Max(0, cursor - 1);
-            }
-            else if (inputManager.WasPressed("RightArrow"))
-            {
-                cursor = Math.Min(input.Length, cursor + 1);
-            }
-            else if (inputManager.WasPressed("Home"))
+            else if (inputManager.WasPressed("TextHome"))
             {
                 cursor = 0;
             }
-            else if (inputManager.WasPressed("End"))
+            else if (inputManager.WasPressed("TextEnd"))
             {
                 cursor = input.Length;
             }
-            else if (inputManager.WasPressed("Backspace"))
+            else if (inputManager.WasPressed("TextLeft"))
+            {
+                cursor = Math.Max(0, cursor - 1);
+            }
+            else if (inputManager.WasPressed("TextRight"))
+            {
+                cursor = Math.Min(input.Length, cursor + 1);
+            }
+            else if (inputManager.WasPressed("TextDelete"))
             {
                 if (cursor > 0)
                 {
@@ -205,18 +191,18 @@ namespace ZorkML.UILayout
                     cursor--;
                 }
             }
-            else if (inputManager.WasPressed("Delete"))
+            else if (inputManager.WasPressed("TextDeleteForward"))
             {
                 if (cursor < input.Length)
                 {
                     input = input.Remove(cursor, 1);
                 }
             }
-            else if (inputManager.WasPressed("UpArrow"))
+            else if (inputManager.WasPressed("NavUp"))
             {
                 SetInput(history.Previous(input));
             }
-            else if (inputManager.WasPressed("DownArrow"))
+            else if (inputManager.WasPressed("NavDown"))
             {
                 SetInput(history.Next());
             }

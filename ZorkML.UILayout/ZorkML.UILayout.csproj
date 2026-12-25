@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- ZorkML in a window of its own: a UILayout (MonoGame) front end -->
+  <!-- ZorkML in a window of its own: a UILayout (OpenGL) front end -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -11,7 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
-    <ProjectReference Include="..\Dependencies\UILayout\UILayout.MonoGame\UILayout.MonoGame.csproj" />
+    <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
   </ItemGroup>
 
   <!--

@@ -14,7 +14,7 @@ namespace ZorkML.UILayout
                                     .FirstOrDefault();
 
             // our image sheets (UILayout's defaults and the game fonts), loaded as the window attaches
-            MonoGameLayout layout = new() { ImageAssembly = typeof(Program).Assembly };
+            GpuLayout layout = new() { ImageAssembly = typeof(Program).Assembly };
 
             using LayoutWindow window = new("ZorkML", 1000, 750, layout);
 
