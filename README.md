@@ -58,7 +58,7 @@ The map shows the rooms you have been in and the ways you have taken between the
 
 The map tries not to give away more than the game does. Places that look the same, as in a maze, share one box, drawn as a stack.
 
-When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved.
+When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again.
 
 # Getting games
 
@@ -92,7 +92,7 @@ Options:
 
 For the console version, use `--project ZorkMLConsole` instead. It has the same options, except for `--cheat`.
 
-The game's own SAVE and RESTORE commands use a single file next to the story file, with a .qzl extension, so each save replaces the last one. The map is saved next to it, with a .map.json extension.
+The game's own SAVE and RESTORE commands use a single file next to the story file, with a .qzl extension, so each save replaces the last one. The map and what the LLM remembers are saved next to it, with .map.json and .history.json extensions.
 
 When playing with the LLM, a transcript of each session is written to a "logs" folder next to the application.
 

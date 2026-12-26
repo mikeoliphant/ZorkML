@@ -133,6 +133,9 @@ namespace ZorkML
         // whether the model has said something to the player since the last thing sent to the game
         private bool modelSpokeLast;
 
+        // stops the model reading a restored history ahead of time
+        private CancellationTokenSource? readingAhead;
+
         /// <param name="contextSize">The model's context window in tokens (Ollama's num_ctx).</param>
         /// <param name="log">Optional transcript of everything exchanged with the model and the game.</param>
         /// <param name="shadow">Looks up the current room and inventory for the model. Without it, the model gets the
@@ -185,6 +188,15 @@ namespace ZorkML
         /// the player accepted, or for a command that was repeated or corrected.
         /// </summary>
         public event Action<string, ZText, bool>? CommandExecuted;
+
+        /// <summary>
+        /// The file the model's history is kept in along with the game's own save: it's written when the game is saved, and
+        /// read when the game is restored. Null, the default, for none.
+        /// </summary>
+        public string? HistoryPath { get; set; }
+
+        /// <summary>Raised with a message for the player when the history's file can't be written or read.</summary>
+        public event Action<string>? FileProblem;
 
         /// <summary>
         /// Records the game's opening text, so the model knows where things start.
@@ -631,6 +643,16 @@ namespace ZorkML
 
             Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
 
+            if (game.WasSaved)
+            {
+                TrySaveHistory();
+            }
+
+            if (game.WasRestored && TryLoadHistory())
+            {
+                ReadHistoryAhead();
+            }
+
             return (game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply, acted);
         }
 
@@ -703,6 +725,91 @@ namespace ZorkML
             }
 
             Log($"HISTORY: dropped the oldest {dropped} exchanges");
+        }
+
+        private void TrySaveHistory()
+        {
+            if (HistoryPath == null)
+            {
+                return;
+            }
+
+            try
+            {
+                List<List<SavedMessage>> turns = [.. history.Select(turn => turn.Select(SavedMessage.From).ToList())];
+
+                new SavedHistory(SavedHistory.CurrentFormat, SavedHistory.IdOf(game.SavePath), turns).Write(HistoryPath);
+
+                Log($"HISTORY: saved {turns.Count} exchanges");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // the game itself is saved: no reason to stop playing
+                FileProblem?.Invoke($"What the model remembers couldn't be saved: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Goes back to the history as it was when the game was saved, so the model doesn't remember things that now haven't
+        /// happened. Without a history for this save, it stays as it is.
+        /// </summary>
+        private bool TryLoadHistory()
+        {
+            if (HistoryPath == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (SavedHistory.Read(HistoryPath, game.SavePath) is not SavedHistory saved)
+                {
+                    Log("HISTORY: none saved with this game");
+
+                    return false;
+                }
+
+                history.Clear();
+                history.AddRange(saved.Turns.Select(turn => turn.Select(message => message.ToChatMessage()).ToList()));
+
+                Log($"HISTORY: restored {history.Count} exchanges");
+
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                FileProblem?.Invoke($"What the model remembers couldn't be read: {ex.Message}");
+
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Has the model read the history now, in the background, while the player looks around. Ollama keeps what it has
+        /// read, and reading a long history can take a minute, which the first question would have to wait for.
+        /// </summary>
+        private void ReadHistoryAhead()
+        {
+            readingAhead?.Cancel();
+            readingAhead = new CancellationTokenSource();
+
+            ChatOptions options = replyOnlyOptions.Clone();
+            options.MaxOutputTokens = 1;
+
+            _ = ReadAsync([new ChatMessage(ChatRole.System, SystemPrompt), .. history.SelectMany(past => past)],
+                          readingAhead.Token);
+
+            async Task ReadAsync(List<ChatMessage> messages, CancellationToken cancellationToken)
+            {
+                try
+                {
+                    await chatClient.GetResponseAsync(messages, options, cancellationToken);
+                }
+                catch (Exception)
+                {
+                    // only a head start: if something is wrong, the next question will show it
+                }
+            }
         }
 
         private static int TurnChars(List<ChatMessage> turn) => turn.Sum(message => message.Text.Length);

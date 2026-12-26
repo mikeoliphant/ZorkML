@@ -37,6 +37,7 @@ namespace ZorkML
             shadow = new ShadowGame(storyPath);
             Agent = new GameAgent(ollama, game, ContextSize, log, shadow);
             Agent.Map.FilePath = GameMap.FilePathFor(game);
+            Agent.HistoryPath = SavedHistory.FilePathFor(game);
 
             Agent.Begin(introText.Text);
         }
