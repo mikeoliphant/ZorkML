@@ -85,7 +85,12 @@ namespace ZorkML
               sentence that adds something. A question's answer is the exception: answer it directly, briefly.
             - You can't suggest saving, restoring, restarting or quitting. The player can type those with a "!" in
               front, e.g. "!save".
+
+            In the earlier messages, a line starting with ">" is a command the player typed to the game, and
+            the text after it is the game's reply.
             """;
+
+        private const string NoAnswer = """{"action": "none", "text": ""}""";
 
         // {0} is the list of allowed actions
         private const string StepSchema = """
@@ -203,7 +208,7 @@ namespace ZorkML
 
             CommandExecuted?.Invoke(command, reply, true);
 
-            AddPlayerNote($"I typed this command to the game myself: {command}\nThe game replied:\n{reply}");
+            AddPlayerNote(DescribeCommand(command, reply));
 
             return reply;
         }
@@ -258,7 +263,7 @@ namespace ZorkML
                 {
                     Log($"DECLINED: {suggested}");
 
-                    AddPlayerNote($"I said no to your suggestion \"{suggested}\".");
+                    AddPlayerNote("(I said no.)");
 
                     return "";
                 }
@@ -292,6 +297,9 @@ namespace ZorkML
             string? attempt = null;
             string note;
 
+            // what the history keeps of the player's side: not the note, which is only of use for this request
+            string said = playerInput;
+
             // a question gets a reply only: the answer comes from what the game has already said
             bool question = IsQuestion(playerInput);
 
@@ -300,8 +308,8 @@ namespace ZorkML
                 return resolved;
             }
 
-            // anything but a question goes to the game first. The model
-            // only gets it if the game didn't act on it, which shows as no game time passing.
+            // anything but a question goes to the game first. The model only gets it if the game didn't act on it, which
+            // shows as no game time passing.
             if (isForGame || !playerInput.Contains('?'))
             {
                 attempt = playerInput;
@@ -328,9 +336,14 @@ namespace ZorkML
 
                 if (done)
                 {
-                    AddPlayerNote($"I typed this command to the game myself: {attempt}\nThe game replied:\n{gameReply}");
+                    AddPlayerNote(DescribeCommand(attempt, gameReply));
 
                     return "";
+                }
+
+                if (!question)
+                {
+                    said = DescribeCommand(attempt, gameReply);
                 }
 
                 note = $"(This was sent to the game as the command \"{attempt}\" first. No game time passed, so the " +
@@ -349,12 +362,12 @@ namespace ZorkML
                        "suggest commands for it.)";
             }
 
-            (string reply, List<ChatMessage> turn) =
+            (string reply, string answer) =
                 await AskModelAsync(playerInput, note, attempt, question ? replyOnlyOptions : anyStepOptions);
 
             Log($"REPLY: {reply}");
 
-            AddTurn(turn);
+            AddExchange(said, answer);
 
             modelSpokeLast = reply.Length > 0;
 
@@ -372,7 +385,7 @@ namespace ZorkML
 
             CommandExecuted?.Invoke(command, reply, !shortcut.IsOther);
 
-            AddPlayerNote($"I typed this command to the game myself: {command}\nThe game replied:\n{reply}");
+            AddPlayerNote(DescribeCommand(command, reply));
         }
 
         /// <summary>
@@ -399,7 +412,7 @@ namespace ZorkML
                                 "name of the thing in place of the pronoun, and nothing else changed. If you can't tell " +
                                 "what they mean, answer with \"none\".)";
 
-            (string reply, List<ChatMessage> turn) =
+            (string reply, string answer) =
                 await AskModelAsync(playerInput, note, playerInput, suggestOnlyOptions);
 
             if (reply.Length == 0)
@@ -411,7 +424,7 @@ namespace ZorkML
 
             Log($"REPLY: {reply}");
 
-            AddTurn(turn);
+            AddExchange(playerInput, answer);
 
             return reply;
         }
@@ -423,8 +436,9 @@ namespace ZorkML
         /// <param name="note">What the model should know about the line, and what's wanted.</param>
         /// <param name="playerCommand">The player's command, which a suggestion would replace. Null if the line isn't
         /// one.</param>
-        /// <returns>What to tell the player, which may be nothing, and the exchange, for the history.</returns>
-        private async Task<(string Reply, List<ChatMessage> Turn)> AskModelAsync(string playerInput, string note,
+        /// <returns>What to tell the player, which may be nothing, and the model's final answer as it gave it, for the
+        /// history.</returns>
+        private async Task<(string Reply, string Answer)> AskModelAsync(string playerInput, string note,
             string? playerCommand, ChatOptions options)
         {
             string state = await DescribeStateAsync();
@@ -447,7 +461,7 @@ namespace ZorkML
                     // something that isn't the JSON asked for comes back as a reply, even where only a suggestion will do
                     bool isReply = action != "none" && options != suggestOnlyOptions;
 
-                    return (isReply ? text : "", turn);
+                    return (isReply ? text : "", raw);
                 }
 
                 string? problem = await FindProblemAsync(text, playerCommand);
@@ -456,7 +470,7 @@ namespace ZorkML
                 {
                     suggestion = text;
 
-                    return ($"Try \"{text}\"? (y for yes)", turn);
+                    return ($"Try \"{text}\"? (y for yes)", raw);
                 }
 
                 Log($"REJECTED: {text}: {problem}");
@@ -465,7 +479,8 @@ namespace ZorkML
                     "Suggest a different command that does what the player asked, or answer with \"none\".)"));
             }
 
-            return ("", turn);
+            // the player saw none of its suggestions, so the history shouldn't say there was one
+            return ("", NoAnswer);
         }
 
         /// <summary>
@@ -479,8 +494,7 @@ namespace ZorkML
 
             CommandExecuted?.Invoke(command, reply, false);
 
-            AddPlayerNote($"I said yes to your suggestion, so this command went to the game: {command}\n" +
-                          $"The game replied:\n{reply}");
+            AddPlayerNote(DescribeCommand(command, reply));
         }
 
         /// <summary>
@@ -645,6 +659,18 @@ namespace ZorkML
 
         private string DescribeStatus() =>
             game.Status?.ToString() ?? (game.Location is ZLocation room ? $"Location: {room.Name}" : "No status line");
+
+        /// <summary>
+        /// A command and the game's reply, as they look in the history (the system prompt explains it).
+        /// </summary>
+        private static string DescribeCommand(string command, ZText reply) => $"> {command}\n{reply}";
+
+        /// <summary>
+        /// Adds something the model answered to the history: only what the player said and the answer, without the
+        /// instructions and corrections that went with them.
+        /// </summary>
+        private void AddExchange(string said, string answer) =>
+            AddTurn([new ChatMessage(ChatRole.User, said), new ChatMessage(ChatRole.Assistant, answer)]);
 
         private void AddPlayerNote(string text) => AddTurn([new ChatMessage(ChatRole.User, text)]);
 
