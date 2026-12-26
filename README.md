@@ -9,7 +9,7 @@ The LLM runs locally, using [Ollama](https://ollama.com). It answers your questi
 # Features
 
 - Plays Z-machine story files (.z1 to .z8, or a Blorb containing one)
-- Ask questions in plain English: "what am I carrying?", "what was I supposed to do here?"
+- Ask questions in plain English: "what am I carrying?", "what was the name of that wizard guy?"
 - When the game doesn't understand a command, the LLM suggests one that it would
 - Automatic mapping
 - Can also be used as a plain interpreter, with no LLM
