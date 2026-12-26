@@ -139,7 +139,7 @@ namespace ZorkML.UILayout
             {
                 await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
 
-                // the player's own line is already on screen; only a command the model made up is shown
+                // the player's own line is already on screen; only a suggestion they accepted is shown
                 session.Agent.CommandExecuted += (command, reply, asTyped) =>
                 {
                     if (!asTyped)

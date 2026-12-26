@@ -12,6 +12,11 @@ namespace ZorkML.UILayout
     /// slices of its text, so drawing allocates nothing. Everything is wrapped again only when the width changes;
     /// added text wraps only itself. Only the lines in view are drawn. A paragraph can mix colours and fonts (bold,
     /// italic): each run is measured and drawn in its own font, and lines are as high as <see cref="TextFont"/>'s.
+    /// <para>
+    /// Text the player hasn't had the chance to read never scrolls off the top: when more is added than fits, the view
+    /// stops at a screenful, with <see cref="PauseText"/> on its last line (<see cref="IsPaused"/>), until
+    /// <see cref="Continue"/>. <see cref="MarkRead"/> says that everything so far has been read.
+    /// </para>
     /// </remarks>
     public class ConsoleView : UIElement, IScrollable
     {
@@ -33,12 +38,19 @@ namespace ZorkML.UILayout
 
         private const int WheelLines = 3;
 
+        // a view with fewer lines than this never pauses: there'd be next to nothing on each page
+        private const int MinLinesToPause = 4;
+
         private readonly List<Paragraph> paragraphs = [];
         private readonly List<Line> lines = [];
         private readonly StringBuilder cleaner = new();
 
         private float wrapWidth = -1;
         private int topLine;
+
+        // the first line that may not have been read: following the end doesn't scroll past it
+        private int unreadLine;
+
         private bool followEnd = true;
         private VerticalScrollBar? scrollBar;
 
@@ -80,6 +92,24 @@ namespace ZorkML.UILayout
 
         private int MaxTopLine => Math.Max(0, lines.Count - VisibleLines);
 
+        /// <summary>How many lines there are without the tail's, which are last.</summary>
+        private int AddedLines => lines.Count - (tail?.LineCount ?? 0);
+
+        /// <summary>The top line when following the end: as far as it goes without passing unread text.</summary>
+        private int FollowTopLine => IsPaused ? unreadLine : MaxTopLine;
+
+        /// <summary>
+        /// True while there's more unread text than fits: the view waits for <see cref="Continue"/>, and the tail is
+        /// out of sight.
+        /// </summary>
+        public bool IsPaused => VisibleLines >= MinLinesToPause && unreadLine < AddedLines && unreadLine < MaxTopLine;
+
+        /// <summary>Shown on the view's last line while it's paused.</summary>
+        public string PauseText { get; set; } = "Press a key to continue";
+
+        /// <summary><see cref="PauseText"/>'s colour.</summary>
+        public UIColor PauseColor { get; set; } = Layout.Current.Theme.Accent;
+
         /// <summary>
         /// Adds text at the end, as a paragraph of its own: wrapped at spaces, with line breaks kept. A trailing line
         /// break is dropped; empty text adds an empty line.
@@ -110,7 +140,7 @@ namespace ZorkML.UILayout
 
             if (followEnd)
             {
-                topLine = MaxTopLine;
+                topLine = FollowTopLine;
             }
 
             Changed();
@@ -134,8 +164,33 @@ namespace ZorkML.UILayout
 
             if (followEnd)
             {
-                topLine = MaxTopLine;
+                topLine = FollowTopLine;
             }
+
+            Changed();
+        }
+
+        /// <summary>Everything added so far has been read, as when the player types: it can scroll off.</summary>
+        public void MarkRead() => unreadLine = AddedLines;
+
+        /// <summary>
+        /// Shows the next screenful while paused, or goes back to the current one if the player has scrolled back
+        /// from it.
+        /// </summary>
+        public void Continue()
+        {
+            if (!IsPaused)
+            {
+                return;
+            }
+
+            if (topLine >= unreadLine)
+            {
+                // the last line had the pause text
+                unreadLine += VisibleLines - 1;
+            }
+
+            SetTopLine(FollowTopLine);
 
             Changed();
         }
@@ -210,6 +265,7 @@ namespace ZorkML.UILayout
             WrapTail();
 
             topLine = 0;
+            unreadLine = 0;
             followEnd = true;
 
             Changed();
@@ -228,12 +284,13 @@ namespace ZorkML.UILayout
         {
             base.UpdateContentLayout();
 
-            if (ContentBounds.Width != wrapWidth)
+            // with no width (not laid out yet, or minimized) there's nothing to wrap to
+            if (ContentBounds.Width > 0 && ContentBounds.Width != wrapWidth)
             {
                 WrapAll();
             }
 
-            ScrollTo(followEnd ? MaxTopLine : topLine);
+            SetTopLine(followEnd ? FollowTopLine : topLine);
 
             UpdateScrollBar();
         }
@@ -291,6 +348,15 @@ namespace ZorkML.UILayout
 
             // one line more than fit, partly shown at the bottom (clipped)
             int end = Math.Min(lines.Count, topLine + VisibleLines + 1);
+
+            if (IsPaused)
+            {
+                // the pause text takes the last whole line
+                end = Math.Min(lines.Count, topLine + VisibleLines - 1);
+
+                Layout.Current.GraphicsContext.DrawText(PauseText, TextFont, ContentBounds.X,
+                    ContentBounds.Y + (VisibleLines - 1) * lineHeight, PauseColor);
+            }
 
             for (int i = topLine; i < end; i++)
             {
@@ -372,11 +438,27 @@ namespace ZorkML.UILayout
             }
         }
 
+        /// <summary>Scrolls for the player: what they scroll past counts as read.</summary>
         private void ScrollTo(int line)
+        {
+            bool wasPaused = IsPaused;
+
+            unreadLine = Math.Max(unreadLine, Math.Clamp(line, 0, MaxTopLine));
+
+            SetTopLine(line);
+
+            // the pause text goes, even if the top line is the same
+            if (IsPaused != wasPaused)
+            {
+                Changed();
+            }
+        }
+
+        private void SetTopLine(int line)
         {
             int newTop = Math.Clamp(line, 0, MaxTopLine);
 
-            followEnd = newTop >= MaxTopLine;
+            followEnd = newTop >= FollowTopLine;
 
             if (newTop == topLine)
             {
@@ -434,10 +516,15 @@ namespace ZorkML.UILayout
             lines.RemoveRange(0, Math.Min(removedLines, lines.Count));
 
             topLine = Math.Max(0, topLine - removedLines);
+            unreadLine = Math.Max(0, unreadLine - removedLines);
         }
 
         private void WrapAll()
         {
+            // the first unread line is found again by its text, as its number changes
+            bool allRead = lines.Count > 0 && unreadLine >= AddedLines;
+            Line? unread = (unreadLine < AddedLines) ? lines[unreadLine] : null;
+
             wrapWidth = ContentBounds.Width;
             lines.Clear();
 
@@ -454,6 +541,15 @@ namespace ZorkML.UILayout
             foreach (Paragraph paragraph in paragraphs)
             {
                 Wrap(paragraph);
+            }
+
+            if (allRead)
+            {
+                unreadLine = lines.Count;
+            }
+            else if (unread is Line line)
+            {
+                unreadLine = lines.FindLastIndex(l => l.Paragraph == line.Paragraph && l.Start <= line.Start);
             }
 
             WrapTail();

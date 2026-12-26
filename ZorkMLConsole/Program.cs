@@ -59,14 +59,14 @@ namespace ZorkMLConsole
         }
 
         /// <summary>
-        /// Plays a story file with the LLM in between: the player talks to the model, and the model sends
-        /// commands to the game. A line starting with "!" goes straight to the game.
+        /// Plays a story file with the LLM's help: it answers questions, and suggests a command when the game doesn't
+        /// understand the player's. A line starting with "!" goes straight to the game.
         /// </summary>
         static async Task PlayWithLlmAsync(string storyPath, string? modelName)
         {
             await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
 
-            // the player's own line is already on screen; only a command the model made up is shown
+            // the player's own line is already on screen; only a suggestion they accepted is shown
             session.Agent.CommandExecuted += (command, reply, asTyped) =>
             {
                 if (!asTyped)

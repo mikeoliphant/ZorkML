@@ -8,15 +8,16 @@ namespace ZorkML
     /// </summary>
     public class GameSession : IAsyncDisposable
     {
-        public const string DefaultModelName = "qwen2.5:7b-instruct-q6_K";
+        public const string DefaultModelName = "qwen3.5:9b";
 
         /// <summary>The model's context window in tokens (Ollama's num_ctx).</summary>
-        public const int ContextSize = 8192;
+        public const int ContextSize = 32768;
 
         public static readonly Uri DefaultOllamaUri = new("http://localhost:11434");
 
         private readonly OllamaServer server;
         private readonly OllamaApiClient ollama;
+        private readonly ShadowGame shadow;
         private readonly StreamWriter log;
 
         private GameSession(string storyPath, ZGame game, OllamaServer server, ZText introText, string modelName,
@@ -33,7 +34,8 @@ namespace ZorkML
             log = new StreamWriter(LogPath) { AutoFlush = true };
 
             ollama = new OllamaApiClient(DefaultOllamaUri, ModelName);
-            Agent = new GameAgent(ollama, game, ContextSize, log);
+            shadow = new ShadowGame(storyPath);
+            Agent = new GameAgent(ollama, game, ContextSize, log, shadow);
 
             Agent.Begin(introText.Text);
         }
@@ -110,6 +112,7 @@ namespace ZorkML
         public async ValueTask DisposeAsync()
         {
             await Game.DisposeAsync();
+            await shadow.DisposeAsync();
 
             ollama.Dispose();
             await log.DisposeAsync();

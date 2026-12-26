@@ -10,7 +10,8 @@ namespace ZorkML.UILayout
     /// <remarks>
     /// Typed text comes here (<see cref="HandleTextInput"/>): nothing in the window takes the keyboard focus, so the
     /// layout gives it to the root. The line being typed is the console's tail; while the game or the model is busy,
-    /// or the game wants a single key, the tail says so instead.
+    /// or the game wants a single key, the tail says so instead. When there's more new text than fits, the console
+    /// pauses at each screenful, and the next key only continues.
     /// </remarks>
     public class GameScreen : VerticalStack
     {
@@ -117,7 +118,20 @@ namespace ZorkML.UILayout
         public override bool HandleTextInput(char c)
         {
             // control characters (backspace, enter and so on) come as keys, in HandleEditingKeys
-            if (char.IsControl(c) || runner.IsFinished || runner.IsBusy)
+            if (char.IsControl(c))
+            {
+                return true;
+            }
+
+            // first, whatever the game is doing: its last text can be long too
+            if (console.IsPaused)
+            {
+                console.Continue();
+
+                return true;
+            }
+
+            if (runner.IsFinished || runner.IsBusy)
             {
                 return true;
             }
@@ -125,6 +139,8 @@ namespace ZorkML.UILayout
             // a single key goes at once
             if (runner.WantsKey)
             {
+                console.MarkRead();
+
                 runner.Submit(c.ToString());
 
                 return true;
@@ -138,6 +154,7 @@ namespace ZorkML.UILayout
             input = input.Insert(cursor, c.ToString());
             cursor++;
 
+            console.MarkRead();
             console.ScrollToEnd();
 
             return true;
@@ -147,6 +164,17 @@ namespace ZorkML.UILayout
         // lines entered before, and Enter. Home and End come first: on a Mac they're also Cmd with Left and Right
         private void HandleEditingKeys(InputManager inputManager)
         {
+            if (console.IsPaused)
+            {
+                // Enter (others come as text)
+                if (inputManager.WasPressed("TextEnter"))
+                {
+                    console.Continue();
+                }
+
+                return;
+            }
+
             if (runner.IsFinished || runner.IsBusy)
             {
                 return;
@@ -157,6 +185,8 @@ namespace ZorkML.UILayout
                 // Enter as the key (others come as text)
                 if (inputManager.WasPressed("TextEnter"))
                 {
+                    console.MarkRead();
+
                     runner.Submit("");
                 }
 
@@ -218,6 +248,7 @@ namespace ZorkML.UILayout
             input = text;
             cursor = text.Length;
 
+            console.MarkRead();
             console.ScrollToEnd();
         }
 
@@ -239,6 +270,9 @@ namespace ZorkML.UILayout
 
             // what was typed stays as it was shown, prompt and all
             console.AddText("", gameColor);
+
+            // a long answer pauses with what was typed at the top
+            console.MarkRead();
             console.AddText(Prompt + line, playerColor);
 
             runner.Submit(line);

@@ -138,6 +138,19 @@ namespace ZorkML
         /// </summary>
         public string[] UpperWindow { get; private set; } = [];
 
+        /// <summary>The VM itself, for <see cref="ShadowGame"/> to copy its state.</summary>
+        internal ZMachine Machine => machine;
+
+        /// <summary>
+        /// Decides, for each piece of text as the game prints it, whether it goes into the text that
+        /// <see cref="SendAsync"/> returns. Null, the default, keeps everything.
+        /// </summary>
+        internal Func<string, bool>? KeepText
+        {
+            get => io.KeepText;
+            set => io.KeepText = value;
+        }
+
         /// <summary>
         /// Starts the game, and returns the text it prints before first asking for input.
         /// </summary>

@@ -26,6 +26,11 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// Decides, for each piece of text the game prints to the main window, whether to keep it. Null keeps all.
+        /// </summary>
+        public Func<string, bool>? KeepText { get; set; }
+
+        /// <summary>
         /// Completes when the VM next stops for input, or when the game ends.
         /// </summary>
         public Task<ZGameOutput> NextOutputAsync() => outputReady.Task;
@@ -117,7 +122,10 @@ namespace ZorkML
         {
             if (currentWindow == 0)
             {
-                output.Append(ch);
+                if (KeepText?.Invoke(ch.ToString()) ?? true)
+                {
+                    output.Append(ch);
+                }
             }
             else
             {
@@ -129,7 +137,10 @@ namespace ZorkML
         {
             if (currentWindow == 0)
             {
-                output.Append(str);
+                if (KeepText?.Invoke(str) ?? true)
+                {
+                    output.Append(str);
+                }
             }
             else
             {
@@ -143,8 +154,8 @@ namespace ZorkML
             {
                 foreach (string line in lines)
                 {
-                    output.Append(line);
-                    output.Append('\n');
+                    PutString(line);
+                    PutChar('\n');
                 }
 
                 return;

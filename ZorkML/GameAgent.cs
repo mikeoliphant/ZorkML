@@ -7,68 +7,84 @@ using OllamaSharp.Models;
 namespace ZorkML
 {
     /// <summary>
-    /// Sits between the player and a <see cref="ZGame"/>: takes plain-English requests, and carries them out by
-    /// having the LLM send parser commands to the game, one step at a time.
+    /// Sits between the player and a <see cref="ZGame"/>: passes on the player's commands, and has the LLM answer
+    /// questions and suggest a command when the game didn't understand the player's. The model never sends anything
+    /// to the game itself; only the player does, by typing a command or accepting a suggestion.
     /// </summary>
     /// <remarks>
-    /// Each step, the model answers with JSON (enforced through a response schema): either a command to send to
-    /// the game, whose output is fed back for the next step, or a reply to the player, which ends the request.
-    /// This is more reliable on small local models than tool calling, which they often answer in plain text.
+    /// The model answers with JSON (enforced through a response schema): a command to suggest, a reply to the
+    /// player, or nothing. This is more reliable on small local models than tool calling, which they often answer
+    /// in plain text.
     /// </remarks>
     public class GameAgent
     {
         /// <summary>
-        /// How many commands the model may send for one request, counting ones the game didn't act on (rephrasing
-        /// attempts). Only one of them may be acted on; see <see cref="RespondAsync"/>.
+        /// How many commands the model may come up with for one request, when the game's parser wouldn't understand
+        /// the earlier ones. The player only sees one that it would.
         /// </summary>
-        public const int MaxCommandsPerRequest = 4;
+        public const int MaxSuggestionsPerRequest = 3;
 
-        /// <summary>How many past exchanges are sent to the model with each request.</summary>
-        public const int MaxHistoryTurns = 6;
+        /// <summary>
+        /// Tokens of the context window kept free of history: the system prompt, the current request with the
+        /// room's description, and the model's steps.
+        /// </summary>
+        private const int ReservedTokens = 5000;
+
+        /// <summary>
+        /// Characters per token, for estimating the history's size. English text is nearer 4; this is lower to be
+        /// safe, since Ollama silently cuts a prompt that doesn't fit.
+        /// </summary>
+        private const int CharsPerToken = 3;
 
         private const string SystemPrompt = """
-            You are the player's assistant in a classic Infocom-style text adventure. The player tells you in plain
-            English what they want to do. You carry it out by sending commands to the game's parser, one at a time,
-            and then reply to the player.
+            You are the player's assistant in a classic Infocom-style text adventure. The player does the acting:
+            what they type goes to the game first. You get their questions, and whatever the game didn't
+            understand. You can't send commands to the game, only suggest one to the player.
 
-            Respond with JSON only, in one of two forms:
-              {"action": "command", "text": "<one parser command>"}
-                  Sends a command to the game. The game's response comes back to you in the next message.
+            Respond with JSON only, in one of three forms:
+              {"action": "suggest", "text": "<parser command>"}
+                  Asks the player whether to send this command to the game. If you have a command in mind for what
+                  the player wants done, always suggest it this way; don't describe it in a reply.
               {"action": "reply", "text": "<message to the player>"}
-                  Ends your turn: use it when you're finished, or need to ask the player something.
+                  Tells the player something, such as the answer to a question.
+              {"action": "none", "text": ""}
+                  Adds nothing: the game's own reply already answers the player, or no command does what they asked.
+
+            Each request starts with two facts about the game, always up to date:
+            - The room: where the player is, its exits, and what's in it. Things the player could take are
+              mentioned in its text, sometimes only in passing.
+            - The inventory: what the player already has. Those things are not in the room.
+            Where earlier messages say something different, these two are right. Use the one the player is asking about:
+            - What's here, or what there is to take: the room. Leave out what's in the inventory.
+            - What the player has: the inventory, every item in it.
+            - What the player could do or use: both.
 
             How the parser works:
             - Commands are short imperative phrases: VERB, VERB NOUN, or VERB NOUN PREPOSITION NOUN.
               Examples: "north", "take lamp", "open the door", "put sword in case".
             - Directions: n, s, e, w, ne, nw, se, sw, u, d, in, out.
             - Common commands: look, inventory, examine X, take all, drop X, wait, again.
-            - Use words the game itself has used. If it says it doesn't know a word, rephrase with another word
+            - Several commands can go on one line, separated by periods: "open case. take sword".
+            - Use words the game itself has used. If it says it doesn't know a word, use another word
               from the game's text.
 
             Rules:
-            - The game decides what is possible, not you. Whenever the player's input is something to do in the
-              game, send a command and let the game answer, even if you expect it to fail. Never refuse, or
-              answer on the game's behalf.
-            - If the player's input already looks like a command (such as "read book", "spells", "open eyes",
-              "hint" or "xyzzy"), send it exactly as typed. Every game has its own special commands, and you
-              don't know them all.
+            - The game decides what is possible, not you. If the player asked for something to be done in the
+              game, suggest the command for it, even if you expect it to fail.
+            - Suggest a command that does what the player asked: all of it, and nothing else. If there's no such
+              command, answer with "none"; never suggest doing something different.
             - Turn plain-English requests into commands: "check my stuff" becomes inventory, "look around"
               becomes look, "list my spells" becomes spells.
-            - Questions get a reply and nothing else: never a command. Answer from what the game has
-              already told you (the current room's description, earlier game text). If it hasn't
-              said, tell the player so, and which command would find out (such as inventory or look).
-            - Do only what the player asked. Each request allows one action that the game acts on: once a command
-              has taken effect, your turn ends and the game's text is the answer. Commands the game didn't
-              understand don't count, so you can rephrase those.
-            - If a command fails, don't repeat it. Try at most one rephrasing, then reply.
-            - For questions about the current room, such as its exits, use its most recent description.
+            - Questions get a reply and nothing else. Answer from what the game has
+              already told you (the room, the inventory, earlier game text). If it hasn't said, tell the
+              player so, and which command might find out (such as examining something).
             - Rely only on what the game has told you. Never invent rooms, objects or events. If the game hasn't
               said something, tell the player so.
             - Don't solve puzzles or make choices on the player's behalf.
             - The player sees the game's text directly, so never repeat or summarize it. Replies are one short
-              sentence that adds something, or empty ("text": "") if there's nothing to add. A question's answer
-              is the exception: answer it directly, briefly.
-            - You can't save, restore, restart or quit. The player can type those with a "!" in front, e.g. "!save".
+              sentence that adds something. A question's answer is the exception: answer it directly, briefly.
+            - You can't suggest saving, restoring, restarting or quitting. The player can type those with a "!" in
+              front, e.g. "!save".
             """;
 
         // {0} is the list of allowed actions
@@ -91,22 +107,40 @@ namespace ZorkML
         private readonly IChatClient chatClient;
         private readonly ChatOptions anyStepOptions;
         private readonly ChatOptions replyOnlyOptions;
+        private readonly ChatOptions suggestOnlyOptions;
         private readonly ZGame game;
         private readonly TextWriter? log;
+        private readonly ShadowGame? shadow;
+        private readonly int maxHistoryChars;
+
+        // the first turn is the game's opening text, which is never dropped
         private readonly List<List<ChatMessage>> history = [];
         private readonly GameMap map = new();
         private readonly LearnedWords learnedWords = new();
 
+        // the command the player has been asked about, and what they typed that the game didn't understand
+        private (string Command, string PlayerCommand)? suggestion;
+
+        // whether the model has said something to the player since the last thing sent to the game
+        private bool modelSpokeLast;
+
         /// <param name="contextSize">The model's context window in tokens (Ollama's num_ctx).</param>
         /// <param name="log">Optional transcript of everything exchanged with the model and the game.</param>
-        public GameAgent(IChatClient chatClient, ZGame game, int contextSize, TextWriter? log = null)
+        /// <param name="shadow">Looks up the current room and inventory for the model. Without it, the model gets the
+        /// room's description from when the game last printed it, and no inventory.</param>
+        public GameAgent(IChatClient chatClient, ZGame game, int contextSize, TextWriter? log = null,
+            ShadowGame? shadow = null)
         {
             this.chatClient = chatClient;
             this.game = game;
             this.log = log;
+            this.shadow = shadow;
 
-            anyStepOptions = StepOptions(contextSize, "\"command\", \"reply\"");
+            maxHistoryChars = Math.Max(0, contextSize - ReservedTokens) * CharsPerToken;
+
+            anyStepOptions = StepOptions(contextSize, "\"suggest\", \"reply\", \"none\"");
             replyOnlyOptions = StepOptions(contextSize, "\"reply\"");
+            suggestOnlyOptions = StepOptions(contextSize, "\"suggest\", \"none\"");
         }
 
         /// <summary>
@@ -131,9 +165,10 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Raised for each command sent to the game, by the model or the player, with the game's reply (styled, for
-        /// a front end to show; its plain text is what the model sees). The flag is true when the command is the
-        /// player's input as typed, which a front end has already shown, so it needn't show the command again.
+        /// Raised for each command sent to the game, with the game's reply (styled, for a front end to show; its
+        /// plain text is what the model sees). The flag is true when the command is the player's input as typed,
+        /// which a front end has already shown, so it needn't show the command again. It's false for a suggestion
+        /// the player accepted, or when a learned word was substituted.
         /// </summary>
         public event Action<string, ZText, bool>? CommandExecuted;
 
@@ -153,7 +188,9 @@ namespace ZorkML
         /// </summary>
         public async Task<ZText> SendDirectAsync(string command)
         {
-            (ZText reply, _) = await RunCommandAsync(command, announce: false);
+            suggestion = null;
+
+            (ZText reply, _) = await RunCommandAsync(command);
 
             CommandExecuted?.Invoke(command, reply, true);
 
@@ -172,6 +209,8 @@ namespace ZorkML
         {
             ZText reply = await game.SendAsync(key);
 
+            modelSpokeLast = false;
+
             string name = key switch { "" => "Enter", " " => "Space", _ => key };
 
             Log($"KEY: {name}\n{reply}");
@@ -185,18 +224,46 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Carries out a plain-English request, and returns the model's closing reply to the player.
+        /// Handles a line from the player: a command, a question, or an answer to a suggestion. Returns what the
+        /// assistant has to say, which may be nothing. The game's own text arrives through
+        /// <see cref="CommandExecuted"/>.
         /// </summary>
         public async Task<string> RespondAsync(string playerInput)
         {
             Log($"PLAYER: {playerInput}");
 
-            string? gameAttempt = null;
-            string? attempt = null;
-            ZText? heldReply = null;
+            // a suggestion is only open for the very next line: anything but yes or no is handled as usual
+            if (suggestion is (string suggested, string playerCommand))
+            {
+                suggestion = null;
 
-            // a question gets a reply only, never an action: the answer comes from what the game has already said
+                if (IsAnswer(playerInput, "y", "yes"))
+                {
+                    await AcceptSuggestionAsync(suggested, playerCommand);
+
+                    return "";
+                }
+
+                if (IsAnswer(playerInput, "n", "no"))
+                {
+                    Log($"DECLINED: {suggested}");
+
+                    AddPlayerNote($"I said no to your suggestion \"{suggested}\".");
+
+                    return "";
+                }
+            }
+
+            string? attempt = null;
+            string note;
+
+            // a question gets a reply only: the answer comes from what the game has already said
             bool question = IsQuestion(playerInput);
+
+            if (!question && await ResolvePronounAsync(playerInput) is string resolved)
+            {
+                return resolved;
+            }
 
             // anything but a question goes to the game first, with any learned word substitutions applied. The model
             // only gets it if the game didn't act on it, which shows as no game time passing.
@@ -209,85 +276,85 @@ namespace ZorkML
                     Log($"SUBSTITUTED: {playerInput} → {attempt}");
                 }
 
-                (ZText gameReply, bool acted) = await RunCommandAsync(attempt, announce: false);
+                (ZText gameReply, bool acted) = await RunCommandAsync(attempt);
 
-                if (acted)
+                // the game asking something of its own, such as whether to quit, needs the player's answer and not a
+                // suggestion
+                bool done = acted || (shadow != null && !await shadow.IsAtCommandPromptAsync(game));
+
+                // the model answers a question, so the game's "I don't know the word..." isn't shown for one
+                if (done || !question)
                 {
                     CommandExecuted?.Invoke(attempt, gameReply, attempt == playerInput);
+                }
 
+                if (done)
+                {
                     AddPlayerNote($"I typed this command to the game myself: {attempt}\nThe game replied:\n{gameReply}");
 
                     return "";
                 }
 
-                // the player only sees this if the model doesn't send a command in its place (and for a question the
-                // model answers, so the game's "I don't know the word..." isn't shown)
-                heldReply = question ? null : gameReply;
-
-                gameAttempt = question
-                    ? ""
-                    : $"\n\n(This was sent to the game as the command \"{attempt}\" first. No game time " +
-                      $"passed, so the game didn't act on it. It replied: \"{gameReply}\". If that already " +
-                      "answers the player, reply with empty text. Otherwise translate it into commands the " +
-                      "game understands, or reply if it was meant for you.)";
+                note = $"(This was sent to the game as the command \"{attempt}\" first. No game time passed, so the " +
+                       $"game didn't act on it. It replied: \"{gameReply}\". If that already answers the player, answer " +
+                       "with \"none\". Otherwise suggest a command the game understands, or reply if it was meant for " +
+                       "you.)";
+            }
+            else
+            {
+                note = "";
             }
 
             if (question)
             {
-                gameAttempt += "\n\n(This is a question: answer it with a reply, from what the game has already " +
-                               "told you. You can't send commands for it.)";
+                note = "(This is a question: answer it with a reply, from what the game has already told you. You can't " +
+                       "suggest commands for it.)";
             }
 
-            string request = $"[{DescribeStatus()}]\n{playerInput}{gameAttempt}";
+            (string reply, List<ChatMessage> turn) =
+                await AskModelAsync(playerInput, note, attempt, question ? replyOnlyOptions : anyStepOptions);
 
-            List<ChatMessage> turn = [new(ChatRole.User, request)];
-            int commandsSent = 0;
-            bool gameActed = false;
-            string? reply = null;
+            Log($"REPLY: {reply}");
 
-            // The model gets one action the game acts on: a command that takes effect. That ends the request, with no
-            // reply: the game's text is the answer. Commands the game didn't act on can be rephrased, up to the limit;
-            // after that, the schema only allows a reply, so the model can't carry on by itself.
-            for (int step = 0; step < MaxCommandsPerRequest + 2 && reply == null && !game.IsFinished; step++)
+            AddTurn(turn);
+
+            modelSpokeLast = reply.Length > 0;
+
+            return reply;
+        }
+
+        /// <summary>
+        /// Has the model put the name of the thing in place of a pronoun ("examine it"), when the player may mean
+        /// something they and the model were talking about. The game knows nothing of that: it would complain, perhaps
+        /// at the cost of a turn, or take the pronoun for something else. Returns the suggestion for the player, or
+        /// null if the command should go to the game as usual.
+        /// </summary>
+        private async Task<string?> ResolvePronounAsync(string playerInput)
+        {
+            if (!modelSpokeLast || !HasPronoun(playerInput))
             {
-                bool replyOnly = question || gameActed || commandsSent >= MaxCommandsPerRequest;
-
-                (string action, string text, string raw) = await NextStepAsync(turn, replyOnly);
-
-                turn.Add(new ChatMessage(ChatRole.Assistant, raw));
-
-                if (replyOnly || action == "reply")
-                {
-                    reply = text;
-                    break;
-                }
-
-                (string feedback, bool sent, bool acted) = await TryCommandAsync(text);
-
-                commandsSent += sent ? 1 : 0;
-                gameActed = acted;
-
-                // the model's rephrasing worked where the player's command didn't: learn from the difference
-                if (acted && attempt != null && learnedWords.Learn(attempt, text) is (string word, string replacement))
-                {
-                    Log($"LEARNED: {word} → {replacement}");
-                }
-
-                turn.Add(new ChatMessage(ChatRole.User, feedback));
-
-                // the game's own text answers the request, so the model isn't asked to comment on or summarize it
-                if (gameActed)
-                {
-                    break;
-                }
+                return null;
             }
 
-            reply ??= "";
-
-            // the model didn't replace the player's command, so the game's answer to it stands (as for "score")
-            if (heldReply != null && attempt != null && commandsSent == 0)
+            // an answer to a question of the game's own is for the game
+            if (shadow != null && !await shadow.IsAtCommandPromptAsync(game))
             {
-                CommandExecuted?.Invoke(attempt, heldReply, attempt == playerInput);
+                return null;
+            }
+
+            const string note = "(This hasn't been sent to the game. The player may mean something the two of you were " +
+                                "just talking about, which the game doesn't know. Suggest the player's command with the " +
+                                "name of the thing in place of the pronoun, and nothing else changed. If you can't tell " +
+                                "what they mean, answer with \"none\".)";
+
+            (string reply, List<ChatMessage> turn) =
+                await AskModelAsync(playerInput, note, playerInput, suggestOnlyOptions);
+
+            if (reply.Length == 0)
+            {
+                Log("PRONOUN: not resolved");
+
+                return null;
             }
 
             Log($"REPLY: {reply}");
@@ -296,6 +363,130 @@ namespace ZorkML
 
             return reply;
         }
+
+        /// <summary>
+        /// Asks the model about a line from the player. A command it suggests is checked first, and it gets to try
+        /// again if there's something wrong with it; a good one becomes the open <see cref="suggestion"/>.
+        /// </summary>
+        /// <param name="note">What the model should know about the line, and what's wanted.</param>
+        /// <param name="playerCommand">The player's command, which a suggestion would replace. Null if the line isn't
+        /// one.</param>
+        /// <returns>What to tell the player, which may be nothing, and the exchange, for the history.</returns>
+        private async Task<(string Reply, List<ChatMessage> Turn)> AskModelAsync(string playerInput, string note,
+            string? playerCommand, ChatOptions options)
+        {
+            string state = await DescribeStateAsync();
+
+            if (state.Length > 0)
+            {
+                Log($"STATE:\n{state}");
+            }
+
+            List<ChatMessage> turn = [new(ChatRole.User, $"[{DescribeStatus()}]\n{playerInput}\n\n{note}")];
+
+            for (int step = 0; step < MaxSuggestionsPerRequest; step++)
+            {
+                (string action, string text, string raw) = await NextStepAsync(turn, state, options);
+
+                turn.Add(new ChatMessage(ChatRole.Assistant, raw));
+
+                if (action != "suggest" || playerCommand == null || options == replyOnlyOptions)
+                {
+                    // something that isn't the JSON asked for comes back as a reply, even where only a suggestion will do
+                    bool isReply = action != "none" && options != suggestOnlyOptions;
+
+                    return (isReply ? text : "", turn);
+                }
+
+                string? problem = await FindProblemAsync(text, playerCommand);
+
+                if (problem == null)
+                {
+                    suggestion = (text, playerCommand);
+
+                    return ($"Try \"{text}\"? (y/n)", turn);
+                }
+
+                Log($"REJECTED: {text}: {problem}");
+
+                turn.Add(new ChatMessage(ChatRole.User, $"(The player hasn't seen that suggestion. {problem} " +
+                    "Suggest a different command that does what the player asked, or answer with \"none\".)"));
+            }
+
+            return ("", turn);
+        }
+
+        /// <summary>
+        /// Sends a command the model suggested, now that the player has said yes to it, and learns from it if it
+        /// differs from the player's own command in one word.
+        /// </summary>
+        private async Task AcceptSuggestionAsync(string command, string playerCommand)
+        {
+            Log($"ACCEPTED: {command}");
+
+            (ZText reply, _) = await RunCommandAsync(command);
+
+            CommandExecuted?.Invoke(command, reply, false);
+
+            AddPlayerNote($"I said yes to your suggestion, so this command went to the game: {command}\n" +
+                          $"The game replied:\n{reply}");
+
+            // what "it" stands for changes all the time
+            if (HasPronoun(playerCommand))
+            {
+                return;
+            }
+
+            if (learnedWords.Learn(playerCommand, command) is (string word, string replacement))
+            {
+                Log($"LEARNED: {word} → {replacement}");
+            }
+        }
+
+        /// <summary>
+        /// What's wrong with a command the model wants to suggest, for the model to do better. Null if it can be
+        /// shown to the player.
+        /// </summary>
+        private async Task<string?> FindProblemAsync(string command, string playerCommand)
+        {
+            if (command.Length == 0)
+            {
+                return "It has no command in it.";
+            }
+
+            string verb = command.Split(' ', 2)[0];
+
+            if (BlockedVerbs.Contains(verb))
+            {
+                return $"You can't suggest \"{verb}\". The player can type \"!{command}\" themselves.";
+            }
+
+            if (string.Equals(command, playerCommand, StringComparison.OrdinalIgnoreCase))
+            {
+                return "It's what the player typed.";
+            }
+
+            if (HasPronoun(playerCommand) && HasPronoun(command))
+            {
+                return "It still has a pronoun in it, instead of the name of the thing.";
+            }
+
+            // only what the parser says about the words: what the command would do is for the player to find out
+            ParserCheck? check = shadow == null ? null : await shadow.CheckAsync(game, command);
+
+            return check is { Understood: false }
+                ? $"The game wouldn't understand it: \"{check.Complaint}\""
+                : null;
+        }
+
+        private static bool IsAnswer(string input, params string[] answers) =>
+            answers.Contains(input.Trim().TrimEnd('.', '!'), StringComparer.OrdinalIgnoreCase);
+
+        private static readonly string[] Pronouns = ["it", "them", "him", "her"];
+
+        private static bool HasPronoun(string input) =>
+            input.Split([' ', '.', ',', '!'], StringSplitOptions.RemoveEmptyEntries)
+                 .Any(word => Pronouns.Contains(word, StringComparer.OrdinalIgnoreCase));
 
         private static readonly string[] QuestionWords =
         [
@@ -326,24 +517,17 @@ namespace ZorkML
         }
 
         private async Task<(string Action, string Text, string Raw)> NextStepAsync(List<ChatMessage> turn,
-            bool replyOnly)
+            string state, ChatOptions options)
         {
             List<ChatMessage> messages = [new(ChatRole.System, SystemPrompt)];
             messages.AddRange(history.SelectMany(past => past));
 
-            // the map goes with the current request only, so history doesn't fill up with old copies of it
-            string state = map.Describe(game.Location);
-
-            if (turn.Count == 1 && state.Length > 0)
-            {
-                Log($"STATE:\n{state}");
-            }
-
+            // the state goes with the current request only, so history doesn't fill up with old copies of it
             messages.Add(state.Length > 0 ? new ChatMessage(ChatRole.User, $"{state}\n\n{turn[0].Text}") : turn[0]);
             messages.AddRange(turn.Skip(1));
 
-            ChatResponse response =
-                await chatClient.GetResponseAsync(messages, replyOnly ? replyOnlyOptions : anyStepOptions);
+            ChatResponse response = await chatClient.GetResponseAsync(messages, options);
+
             string raw = response.Text.Trim();
 
             Log($"MODEL: {raw}");
@@ -365,29 +549,6 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Sends a command from the model, unless it's not allowed. Returns the message to feed back, whether the
-        /// command was sent, and whether the game acted on it.
-        /// </summary>
-        private async Task<(string Feedback, bool Sent, bool Acted)> TryCommandAsync(string command)
-        {
-            string verb = command.Split(' ', 2)[0];
-
-            if (BlockedVerbs.Contains(verb))
-            {
-                Log($"BLOCKED: {command}");
-
-                return ($"Refused: you can't use \"{verb}\". The player can type \"!{command}\" themselves.", false,
-                    false);
-            }
-
-            (ZText reply, bool acted) = await RunCommandAsync(command);
-
-            string noTime = acted ? "" : "\n(No game time passed: the game didn't act on this command.)";
-
-            return ($"Game output:\n{reply}{noTime}\n\n[{DescribeStatus()}]", true, acted);
-        }
-
-        /// <summary>
         /// Sends a command to the game, and returns its reply and whether the game acted on it.
         /// </summary>
         /// <remarks>
@@ -395,13 +556,14 @@ namespace ZorkML
         /// couldn't make sense of, such as unknown words or objects that aren't there. Without status values
         /// (V4+), there's no way to tell unless the player moved, so the game is assumed to have acted.
         /// </remarks>
-        /// <param name="announce">Whether to raise <see cref="CommandExecuted"/>; otherwise the caller decides.</param>
-        private async Task<(ZText Reply, bool Acted)> RunCommandAsync(string command, bool announce = true)
+        private async Task<(ZText Reply, bool Acted)> RunCommandAsync(string command)
         {
             ZStatusLine? before = game.Status;
             ZLocation? beforeRoom = game.Location;
 
             ZText reply = await game.SendAsync(command);
+
+            modelSpokeLast = false;
 
             ZStatusLine? after = game.Status;
             ZLocation? afterRoom = game.Location;
@@ -413,12 +575,30 @@ namespace ZorkML
 
             Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
 
-            if (announce)
+            return (game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply, acted);
+        }
+
+        /// <summary>
+        /// What the player could see right now by looking around and checking the inventory, for the model.
+        /// </summary>
+        private async Task<string> DescribeStateAsync()
+        {
+            string? room = shadow == null ? null : await shadow.AskAsync(game, "look");
+            string? inventory = shadow == null ? null : await shadow.AskAsync(game, "inventory");
+
+            // without a fresh description, the last one the game printed has to do
+            string state = room == null
+                ? map.Describe(game.Location)
+                : "The current room, as it is right now. Anything here that the player could take is mentioned in this " +
+                  $"text:\n{room}";
+
+            if (inventory != null)
             {
-                CommandExecuted?.Invoke(command, reply, false);
+                state += "\n\nWhat the player already has, as it is right now. These things are not in the room any " +
+                         $"more:\n{inventory}";
             }
 
-            return (game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply, acted);
+            return state.Trim();
         }
 
         private string DescribeStatus() =>
@@ -426,15 +606,38 @@ namespace ZorkML
 
         private void AddPlayerNote(string text) => AddTurn([new ChatMessage(ChatRole.User, text)]);
 
+        /// <summary>
+        /// Adds an exchange to the history. When the history gets too big for the context window, the oldest
+        /// exchanges after the opening text are dropped.
+        /// </summary>
+        /// <remarks>
+        /// Ollama only has to read what's new as long as the start of the prompt stays the same; dropping anything
+        /// makes it read the whole history again, which can take minutes. So half is dropped at once, to make that rare.
+        /// </remarks>
         private void AddTurn(List<ChatMessage> turn)
         {
             history.Add(turn);
 
-            if (history.Count > MaxHistoryTurns)
+            int size = history.Sum(TurnChars);
+
+            if (size <= maxHistoryChars)
             {
-                history.RemoveAt(0);
+                return;
             }
+
+            int dropped = 0;
+
+            while (size > maxHistoryChars / 2 && history.Count > 2)
+            {
+                size -= TurnChars(history[1]);
+                history.RemoveAt(1);
+                dropped++;
+            }
+
+            Log($"HISTORY: dropped the oldest {dropped} exchanges");
         }
+
+        private static int TurnChars(List<ChatMessage> turn) => turn.Sum(message => message.Text.Length);
 
         private void Log(string text)
         {
