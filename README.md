@@ -1,0 +1,114 @@
+# ZorkML
+
+ZorkML plays Z-machine text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an LLM at your side and a map that draws itself as you explore.
+
+The LLM runs locally, using [Ollama](https://ollama.com). It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
+
+<!-- TODO: screenshot -->
+
+# Features
+
+- Plays Z-machine story files (.z1 to .z8, or a Blorb containing one)
+- Ask questions in plain English: "what am I carrying?", "what was I supposed to do here?"
+- When the game doesn't understand a command, the LLM suggests one that it would
+- Automatic mapping
+- Can also be used as a plain interpreter, with no LLM
+- Runs in a window of its own, or in a console (without the map)
+
+# How the LLM is used
+
+Commands go to the game first, and you see the game's own text. If the game doesn't act on what you typed, the LLM may suggest a command:
+
+```
+Try "open mailbox"? (y/n)
+```
+
+It is only sent to the game if you say yes.
+
+Questions are answered by the LLM. End them with a question mark, so that they never go to the game as a command.
+
+The LLM is told which room you are in and what you are carrying, straight from the game, without using up a turn. It is also told not to solve puzzles for you.
+
+It is a small local model, so it does get things wrong. It is good with the current room, your inventory, and what the game has told you so far. It is not good with directions - use the map for that.
+
+Start a line with "!" to send it straight to the game, bypassing the LLM.
+
+# The map
+
+The map shows the rooms you have been in and the ways you have taken between them. Dotted lines are ways that aren't compass directions, such as up, down, or "enter shack".
+
+- Drag the background to look around, and double-click it to go back to the current room
+- Drag a room to move it. This pins it, and automatic layout will leave it where you put it
+- Double-click a pinned room (or click its pin) to un-pin it
+
+The map tries not to give away more than the game does. Places that look the same, as in a maze, share one box, drawn as a stack.
+
+The map isn't saved yet, so it starts out empty each time you run a game.
+
+# Getting games
+
+No games are included. You need a story file, such as one from a copy of an Infocom game that you own. There are also many freely available games at the [Interactive Fiction Archive](https://www.ifarchive.org) and the [Interactive Fiction Database](https://ifdb.org).
+
+# Setting up the LLM
+
+Install [Ollama](https://ollama.com/download), and download the default model:
+
+```bash
+ollama pull qwen3.5:9b
+```
+
+ZorkML starts Ollama if it isn't already running.
+
+The default model uses about 6.6GB of video memory. On my Radeon RX 6700, most answers take a few seconds. You can use a different Ollama model with `--model`, but qwen3.5:9b is the one I play with.
+
+# Running
+
+There are no packaged downloads yet, so you need to [build from source](#building-from-source). Then, from the ZorkML folder:
+
+```bash
+dotnet run -c Release --project ZorkML.UILayout -- <story file>
+```
+
+Options:
+
+- `--direct`: play without the LLM (Ollama isn't needed)
+- `--model <name>`: the Ollama model to use
+- `--cheat`: start with the whole map filled in. This is one big spoiler, and is meant for testing the map. It only works with Infocom's version 3 games
+
+For the console version, use `--project ZorkMLConsole` instead. It has the same options, except for `--cheat`.
+
+The game's own SAVE and RESTORE commands use a single file next to the story file, with a .qzl extension, so each save replaces the last one.
+
+When playing with the LLM, a transcript of each session is written to a "logs" folder next to the application.
+
+# Platforms
+
+I develop and play on Windows. The code is cross-platform .NET, and should work on Linux and macOS, but I haven't tested it there.
+
+# Building From Source
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+Make sure you clone this github repo recursively:
+
+```bash
+git clone --recurse-submodules https://github.com/mikeoliphant/ZorkML
+cd ZorkML
+```
+
+Then build using Visual Studio, or:
+
+```bash
+dotnet build ZorkML.slnx -c Release
+```
+
+# Built with
+
+- [ZLR](https://github.com/taradinoc/zlr) - the Z-machine interpreter
+- [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
+- [OllamaSharp](https://github.com/awaescher/OllamaSharp) - talking to Ollama
+- [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) - the fonts
+
+# License
+
+ZorkML is licensed under the GNU General Public License, version 3 only (GPL-3.0-only). See [LICENSE](LICENSE). Dependencies keep their own licenses.
