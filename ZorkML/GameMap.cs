@@ -42,8 +42,8 @@ namespace ZorkML
             ["southeast"] = new(1, 1), ["southwest"] = new(-1, 1),
         };
 
-        // How commands start that mean moving, other than the directions. If the player ends up elsewhere after anything
-        // else, something happened to them, such as being captured while waiting, and there's no way between the rooms.
+        // How commands start that mean moving, other than the directions, for games that can't tell whether the command moved
+        // the player (see MoveTracker). A rough stand-in: it's not meant to grow.
         private static readonly string[] MovementWords =
         [
             "go", "walk", "run", "head", "enter", "exit", "leave", "climb", "ascend", "descend", "board", "disembark",
@@ -104,7 +104,7 @@ namespace ZorkML
                 return;
             }
 
-            Record(before, command, game.Location, gameReply);
+            Record(before, command, game.Location, gameReply, game.MovedByCommand);
 
             if (game.WasSaved)
             {
@@ -232,15 +232,19 @@ namespace ZorkML
         /// <summary>
         /// Updates the map after a command, given the player's room before and after it, and the game's reply.
         /// </summary>
-        public void Record(ZLocation? before, string command, ZLocation? after, string gameReply)
+        /// <param name="movedByCommand">Whether the command is what moved the player, if they moved. If not, there's no way
+        /// between the rooms. Null if that isn't known: then it depends on whether the command is about moving.</param>
+        public void Record(ZLocation? before, string command, ZLocation? after, string gameReply,
+            bool? movedByCommand = null)
         {
             lock (sync)
             {
-                RecordMove(before, command, after, gameReply);
+                RecordMove(before, command, after, gameReply, movedByCommand);
             }
         }
 
-        private void RecordMove(ZLocation? before, string command, ZLocation? after, string gameReply)
+        private void RecordMove(ZLocation? before, string command, ZLocation? after, string gameReply,
+            bool? movedByCommand)
         {
             if (after == null)
             {
@@ -292,7 +296,8 @@ namespace ZorkML
                 return;
             }
 
-            if (!MeansMoving(command))
+            // with several commands on one line, there's no telling which of them led where
+            if (HasSeveralCommands(command) || !(movedByCommand ?? MeansMoving(command)))
             {
                 grid.Place(drawnAfter);
                 grid.Tidy(FindPaths());
@@ -633,21 +638,20 @@ namespace ZorkML
             command.Trim().ToLowerInvariant() is "l" or "look" or "look around";
 
         /// <summary>
-        /// Whether a command is about going somewhere. Several commands on one line don't count: there's no telling which of
-        /// them led where.
+        /// Whether a command is about going somewhere.
         /// </summary>
         private static bool MeansMoving(string command)
         {
-            string typed = command.Trim().TrimEnd('.', '!').ToLowerInvariant();
-
-            if (typed.Contains('.') || typed.Contains(" then "))
-            {
-                return false;
-            }
+            string typed = Bare(command);
 
             return ParseDirection(typed) != null ||
                    MovementWords.Any(word => typed == word || typed.StartsWith(word + " "));
         }
+
+        private static bool HasSeveralCommands(string command) =>
+            Bare(command).Contains('.') || Bare(command).Contains(" then ");
+
+        private static string Bare(string command) => command.Trim().TrimEnd('.', '!').ToLowerInvariant();
 
         private static string? ParseDirection(string command) =>
             Directions.GetValueOrDefault(StripMovementVerb(command.Trim().ToLowerInvariant()));

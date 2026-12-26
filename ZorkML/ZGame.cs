@@ -60,6 +60,7 @@ namespace ZorkML
         private readonly byte[] memory;
         private readonly Func<ushort, string> getObjectName;
         private readonly RoomTracker rooms;
+        private readonly MoveTracker? moves;
 
         private Task? runTask;
 
@@ -78,6 +79,11 @@ namespace ZorkML
             getObjectName = GetObjectNameMethod.CreateDelegate<Func<ushort, string>>(machine);
 
             rooms = new RoomTracker(this);
+
+            if (Version <= 3)
+            {
+                moves = new MoveTracker(this, machine.Debug().Events);
+            }
         }
 
         /// <summary>
@@ -122,6 +128,12 @@ namespace ZorkML
                 return room == 0 ? null : new ZLocation(room, GetObjectName(room));
             }
         }
+
+        /// <summary>
+        /// Whether the last line sent is what moved the player to another room, rather than something that happened to
+        /// them (see <see cref="MoveTracker"/>). Null for V4+ games, where there's no telling.
+        /// </summary>
+        public bool? MovedByCommand => moves?.MovedByCommand;
 
         /// <summary>
         /// What the game is waiting for, after the most recent output.
@@ -207,6 +219,8 @@ namespace ZorkML
 
             ushort[] before = rooms.Snapshot();
 
+            moves?.StartTurn();
+
             io.SupplyInput(command);
 
             return await ReceiveAsync(before);
@@ -244,6 +258,8 @@ namespace ZorkML
 
             InputMode = output.InputMode;
             UpperWindow = output.UpperWindow;
+
+            moves?.EndTurn();
 
             ZText text = Clean(output.Text);
 
