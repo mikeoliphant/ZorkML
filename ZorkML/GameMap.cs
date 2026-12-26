@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace ZorkML
 {
@@ -74,6 +75,156 @@ namespace ZorkML
         public record RouteStep(string Command, ushort Room);
 
         public record Route(ushort Destination, string Label, List<RouteStep> Steps, bool Guessed);
+
+        /// <summary>
+        /// The file the map is kept in along with the game's own save (<see cref="RecordTurn"/>). Null, the default, for none.
+        /// </summary>
+        public string? FilePath { get; set; }
+
+        /// <summary>Raised with a message for the player when the map's file can't be written or read.</summary>
+        public event Action<string>? FileProblem;
+
+        /// <summary>The file for a game's map: beside its save file, with the same name.</summary>
+        public static string FilePathFor(ZGame game) => Path.ChangeExtension(game.SavePath, ".map.json");
+
+        /// <summary>
+        /// Updates the map after a command was sent to the game. When that saved the game, the map is saved too, and when it
+        /// restored the game, the map goes back to what it was at the save. Without a saved map, it stays as it is.
+        /// </summary>
+        public void RecordTurn(ZGame game, ZLocation? before, string command, string gameReply)
+        {
+            if (game.WasRestored && TryLoad(game.StoryId))
+            {
+                // the room from before the restore may not be on this map
+                Record(null, command, game.Location, gameReply);
+
+                return;
+            }
+
+            Record(before, command, game.Location, gameReply);
+
+            if (game.WasSaved)
+            {
+                TrySave(game.StoryId);
+            }
+        }
+
+        private void TrySave(string story)
+        {
+            if (FilePath == null)
+            {
+                return;
+            }
+
+            try
+            {
+                ToSaved(story).Write(FilePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // the game itself is saved: no reason to stop playing
+                FileProblem?.Invoke($"The map couldn't be saved: {ex.Message}");
+            }
+        }
+
+        private bool TryLoad(string story)
+        {
+            if (FilePath == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (SavedMap.Read(FilePath, story) is not SavedMap saved)
+                {
+                    return false;
+                }
+
+                Restore(saved);
+
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                FileProblem?.Invoke($"The saved map couldn't be read: {ex.Message}");
+
+                return false;
+            }
+        }
+
+        /// <summary>The whole map, for keeping in a file.</summary>
+        /// <param name="story">See <see cref="ZGame.StoryId"/>.</param>
+        public SavedMap ToSaved(string story)
+        {
+            lock (sync)
+            {
+                List<SavedRoom> rooms = [];
+
+                foreach ((ushort room, string name) in names)
+                {
+                    bool isDrawn = DrawnAs(room) == room;
+                    MapStep? place = isDrawn ? new MapStep(grid[room].X, grid[room].Y) : null;
+
+                    rooms.Add(new SavedRoom(room, name, descriptions.GetValueOrDefault(room), openings.GetValueOrDefault(room),
+                        isDrawn ? null : DrawnAs(room), lookalikes.Contains(room), place, grid.PinnedTo(room)?.ToList()));
+                }
+
+                List<SavedExit> ways = [.. exits.SelectMany(room => room.Value.Select(way => new SavedExit(room.Key, way.Key,
+                    way.Value.Destination, way.Value.Inferred, way.Value.Command)))];
+
+                return new SavedMap(SavedMap.CurrentFormat, story, rooms, ways);
+            }
+        }
+
+        /// <summary>Replaces the whole map with a saved one.</summary>
+        public void Restore(SavedMap saved)
+        {
+            lock (sync)
+            {
+                names.Clear();
+                descriptions.Clear();
+                openings.Clear();
+                drawnAs.Clear();
+                lookalikes.Clear();
+                exits.Clear();
+                grid.Clear();
+
+                foreach (SavedRoom room in saved.Rooms)
+                {
+                    names[room.Id] = room.Name;
+
+                    if (room.Description != null)
+                    {
+                        descriptions[room.Id] = room.Description;
+                    }
+
+                    if (room.Opening != null)
+                    {
+                        openings[room.Id] = room.Opening;
+                    }
+
+                    if (room.HasLookalikes)
+                    {
+                        lookalikes.Add(room.Id);
+                    }
+
+                    if (room.DrawnAs is ushort other)
+                    {
+                        drawnAs[room.Id] = other;
+                    }
+                    else if (room.Place is MapStep place)
+                    {
+                        grid.Restore(room.Id, place.X, place.Y, room.PinnedTo);
+                    }
+                }
+
+                foreach (SavedExit exit in saved.Exits)
+                {
+                    ExitsOf(exit.From)[exit.Way] = new Exit(exit.To, exit.Inferred, exit.Command);
+                }
+            }
+        }
 
         /// <summary>
         /// Updates the map after a command, given the player's room before and after it, and the game's reply.

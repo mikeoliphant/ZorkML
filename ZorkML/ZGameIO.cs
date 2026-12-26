@@ -30,6 +30,10 @@ namespace ZorkML
         /// </summary>
         public Func<string, bool>? KeepText { get; set; }
 
+        /// <summary>Whether the game has written its save file, or read it, since the last input.</summary>
+        public bool WasSaved { get; private set; }
+        public bool WasRestored { get; private set; }
+
         /// <summary>
         /// Completes when the VM next stops for input, or when the game ends.
         /// </summary>
@@ -45,6 +49,8 @@ namespace ZorkML
 
             pendingInput = null;
             outputReady = NewSource<ZGameOutput>();
+            WasSaved = false;
+            WasRestored = false;
 
             input.SetResult(text);
         }
@@ -271,11 +277,28 @@ namespace ZorkML
 
         #region Saving
 
-        public Task<Stream?> OpenSaveFileAsync(int size, CancellationToken cancellationToken = default) =>
-            Task.FromResult<Stream?>(File.Create(savePath));
+        public Task<Stream?> OpenSaveFileAsync(int size, CancellationToken cancellationToken = default)
+        {
+            Stream file = File.Create(savePath);
 
-        public Task<Stream?> OpenRestoreFileAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<Stream?>(File.Exists(savePath) ? File.OpenRead(savePath) : null);
+            WasSaved = true;
+
+            return Task.FromResult<Stream?>(file);
+        }
+
+        public Task<Stream?> OpenRestoreFileAsync(CancellationToken cancellationToken = default)
+        {
+            if (!File.Exists(savePath))
+            {
+                return Task.FromResult<Stream?>(null);
+            }
+
+            Stream file = File.OpenRead(savePath);
+
+            WasRestored = true;
+
+            return Task.FromResult<Stream?>(file);
+        }
 
         public Task<Stream?> OpenAuxiliaryFileAsync(string name, int size, bool writing,
             CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);

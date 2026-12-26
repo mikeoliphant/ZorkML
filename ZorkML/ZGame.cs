@@ -68,7 +68,8 @@ namespace ZorkML
         /// story path with a .qzl extension.</param>
         public ZGame(string storyPath, string? savePath = null)
         {
-            io = new ZGameIO(savePath ?? Path.ChangeExtension(storyPath, ".qzl"));
+            SavePath = savePath ?? Path.ChangeExtension(storyPath, ".qzl");
+            io = new ZGameIO(SavePath);
 
             // ZLR reads the whole story into memory, but wants the stream to stay open for as long as it runs
             machine = new ZMachine(new MemoryStream(File.ReadAllBytes(storyPath)), io);
@@ -137,6 +138,28 @@ namespace ZorkML
         /// <see cref="StartAsync"/> and <see cref="SendAsync"/> return.
         /// </summary>
         public string[] UpperWindow { get; private set; } = [];
+
+        /// <summary>The file the game's SAVE and RESTORE commands write and read.</summary>
+        public string SavePath { get; }
+
+        /// <summary>Whether the last line sent made the game write its save file.</summary>
+        public bool WasSaved => io.WasSaved;
+
+        /// <summary>Whether the last line sent made the game read its save file.</summary>
+        public bool WasRestored => io.WasRestored;
+
+        /// <summary>
+        /// Which story this is: its release number, serial number and checksum, from the header.
+        /// </summary>
+        public string StoryId
+        {
+            get
+            {
+                string serial = string.Concat(Enumerable.Range(0x12, 6).Select(address => (char)ReadByte(address)));
+
+                return $"{ReadWord(0x02)}.{serial}.{ReadWord(0x1C):x4}";
+            }
+        }
 
         /// <summary>The VM itself, for <see cref="ShadowGame"/> to copy its state.</summary>
         internal ZMachine Machine => machine;

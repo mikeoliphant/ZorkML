@@ -36,6 +36,7 @@ namespace ZorkML
             ollama = new OllamaApiClient(DefaultOllamaUri, ModelName);
             shadow = new ShadowGame(storyPath);
             Agent = new GameAgent(ollama, game, ContextSize, log, shadow);
+            Agent.Map.FilePath = GameMap.FilePathFor(game);
 
             Agent.Begin(introText.Text);
         }

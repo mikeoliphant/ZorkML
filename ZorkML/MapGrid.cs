@@ -23,6 +23,27 @@ namespace ZorkML
 
         public bool IsPinned(ushort room) => pins.ContainsKey(room);
 
+        /// <summary>The rooms that keep their distance from a pinned one. Null if it isn't pinned.</summary>
+        public IReadOnlySet<ushort>? PinnedTo(ushort room) => pins.GetValueOrDefault(room);
+
+        /// <summary>Puts a room exactly where it was before, when a map is loaded.</summary>
+        /// <param name="pinnedTo">See <see cref="PinnedTo"/>.</param>
+        public void Restore(ushort room, int x, int y, IEnumerable<ushort>? pinnedTo)
+        {
+            places[room] = (x, y);
+
+            if (pinnedTo != null)
+            {
+                pins[room] = [.. pinnedTo];
+            }
+        }
+
+        public void Clear()
+        {
+            places.Clear();
+            pins.Clear();
+        }
+
         /// <summary>
         /// Moves a room, with others that come along, and pins it. If its new place is taken by a pinned room, it goes to the
         /// nearest free one; any other room there makes way.

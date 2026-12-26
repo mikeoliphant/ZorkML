@@ -159,7 +159,8 @@ namespace ZorkML.UILayout
                 Post(OutputKind.Game, introText);
 
                 // the opening text normally describes the starting room, as a look would
-                GameMap directMap = new();
+                GameMap directMap = new() { FilePath = GameMap.FilePathFor(game) };
+
                 directMap.Record(null, "look", game.Location, introText.Text);
 
                 // no command echo: the line goes to the game as the player typed it, and the screen shows that
@@ -173,7 +174,7 @@ namespace ZorkML.UILayout
                     // a key isn't a way between rooms, even when a scene moves the player
                     if (!isKey)
                     {
-                        directMap.Record(before, line, game.Location, reply.Text);
+                        directMap.RecordTurn(game, before, line, reply.Text);
                     }
 
                     Post(OutputKind.Game, reply);
@@ -251,9 +252,13 @@ namespace ZorkML.UILayout
         private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap)
         {
             gameMap = playedMap;
+            playedMap.FileProblem += message => Post(OutputKind.Info, $"({message})");
 
             if (fillMap)
             {
+                // a file of its own, so that the whole map never ends up in a game played for real
+                playedMap.FilePath = Path.ChangeExtension(game.SavePath, ".cheat.map.json");
+
                 Post(OutputKind.Info, await StoryMap.FillAsync(playedMap, game, storyPath)
                     ? "\n(Cheating: the whole map is filled in.)"
                     : "\n(The map can't be read from this game: only from Infocom's version 3 ones.)");

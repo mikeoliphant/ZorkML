@@ -558,7 +558,8 @@ namespace ZorkML
         /// <remarks>
         /// "Acted" means game time passed or the location changed. Games don't advance time for input their parser
         /// couldn't make sense of, such as unknown words or objects that aren't there. Without status values
-        /// (V4+), there's no way to tell unless the player moved, so the game is assumed to have acted.
+        /// (V4+), there's no way to tell unless the player moved, so the game is assumed to have acted. Saving and restoring
+        /// count too, though they take no time.
         /// </remarks>
         private async Task<(ZText Reply, bool Acted)> RunCommandAsync(string command)
         {
@@ -572,10 +573,10 @@ namespace ZorkML
             ZStatusLine? after = game.Status;
             ZLocation? afterRoom = game.Location;
 
-            bool acted = before == null || after == null || game.IsFinished ||
+            bool acted = before == null || after == null || game.IsFinished || game.WasSaved || game.WasRestored ||
                          after.TurnsOrMinutes != before.TurnsOrMinutes || afterRoom != beforeRoom;
 
-            Map.Record(beforeRoom, command, afterRoom, reply.Text);
+            Map.RecordTurn(game, beforeRoom, command, reply.Text);
 
             Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
 
