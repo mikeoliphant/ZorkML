@@ -42,11 +42,14 @@ namespace ZorkML
             ["southeast"] = new(1, 1), ["southwest"] = new(-1, 1),
         };
 
-        // commands that move the player without there being a way between the rooms, and the answer to "are you sure?"
-        private static readonly HashSet<string> NotWays = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "restore", "restart", "undo", "y", "yes",
-        };
+        // How commands start that mean moving, other than the directions. If the player ends up elsewhere after anything
+        // else, something happened to them, such as being captured while waiting, and there's no way between the rooms.
+        private static readonly string[] MovementWords =
+        [
+            "go", "walk", "run", "head", "enter", "exit", "leave", "climb", "ascend", "descend", "board", "disembark",
+            "crawl", "swim", "jump", "cross", "follow", "return",
+            "get in", "get into", "get on", "get out", "get off", "in", "into", "out", "through", "up", "down",
+        ];
 
         private static readonly string[] MovementVerbs = ["go ", "walk ", "run ", "head "];
 
@@ -289,7 +292,7 @@ namespace ZorkML
                 return;
             }
 
-            if (NotWays.Contains(command.Trim()))
+            if (!MeansMoving(command))
             {
                 grid.Place(drawnAfter);
                 grid.Tidy(FindPaths());
@@ -299,9 +302,8 @@ namespace ZorkML
 
             grid.Place(drawnAfter, drawnBefore, SideOf(direction));
 
-            // Any other command that changed the location is a way between the two rooms. It's keyed by direction when it
-            // is one, but replayed exactly as typed: games differ in which direction words they accept (Enchanter
-            // knows "sw" but not "southwest").
+            // It's a way between the two rooms. It's keyed by direction when it is one, but replayed exactly as typed: games
+            // differ in which direction words they accept (Enchanter knows "sw" but not "southwest").
             string typed = command.Trim().ToLowerInvariant();
             string way = direction ?? typed;
 
@@ -629,6 +631,23 @@ namespace ZorkML
 
         private static bool IsLook(string command) =>
             command.Trim().ToLowerInvariant() is "l" or "look" or "look around";
+
+        /// <summary>
+        /// Whether a command is about going somewhere. Several commands on one line don't count: there's no telling which of
+        /// them led where.
+        /// </summary>
+        private static bool MeansMoving(string command)
+        {
+            string typed = command.Trim().TrimEnd('.', '!').ToLowerInvariant();
+
+            if (typed.Contains('.') || typed.Contains(" then "))
+            {
+                return false;
+            }
+
+            return ParseDirection(typed) != null ||
+                   MovementWords.Any(word => typed == word || typed.StartsWith(word + " "));
+        }
 
         private static string? ParseDirection(string command) =>
             Directions.GetValueOrDefault(StripMovementVerb(command.Trim().ToLowerInvariant()));
