@@ -60,6 +60,8 @@ The map tries not to give away more than the game does. Places that look the sam
 
 When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again.
 
+In a long game, the LLM only remembers the older parts as a summary, so it may have forgotten some details.
+
 # Getting games
 
 No games are included. You need a story file, such as one from a copy of an Infocom game that you own. There are also many freely available games at the [Interactive Fiction Archive](https://www.ifarchive.org) and the [Interactive Fiction Database](https://ifdb.org).

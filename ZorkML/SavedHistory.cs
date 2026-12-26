@@ -11,9 +11,14 @@ namespace ZorkML
     /// <param name="Save">The save file it belongs to (<see cref="IdOf"/>). The game can also be saved without a model
     /// playing along, which leaves the history of an older save.</param>
     /// <param name="Turns">The exchanges, oldest first; the first is the game's opening text.</param>
-    public record SavedHistory(int Format, string Save, List<List<SavedMessage>> Turns)
+    /// <param name="Summary">What happened between the first exchange and the second, if the model has summarized that.</param>
+    /// <param name="PastTurns">The exchanges that aren't among the others any more, as they were. The model doesn't get them:
+    /// they're for making another summary some day.</param>
+    public record SavedHistory(int Format, string Save, List<List<SavedMessage>> Turns, string? Summary = null,
+        List<List<SavedMessage>>? PastTurns = null)
     {
-        public const int CurrentFormat = 1;
+        // 2: with a summary
+        public const int CurrentFormat = 2;
 
         private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
@@ -37,8 +42,14 @@ namespace ZorkML
 
             SavedHistory? history = JsonSerializer.Deserialize<SavedHistory>(File.ReadAllText(path), Options);
 
-            return (history != null && history.Format == CurrentFormat && history.Save == IdOf(savePath)) ? history : null;
+            return (history != null && history.Format <= CurrentFormat && history.Save == IdOf(savePath)) ? history : null;
         }
+
+        public static List<List<SavedMessage>> From(IEnumerable<List<ChatMessage>> turns) =>
+            [.. turns.Select(turn => turn.Select(SavedMessage.From).ToList())];
+
+        public static List<List<ChatMessage>> ToTurns(IEnumerable<List<SavedMessage>> turns) =>
+            [.. turns.Select(turn => turn.Select(message => message.ToChatMessage()).ToList())];
 
         /// <summary>Writes the history to a file. If that fails, the file is still what it was before.</summary>
         public void Write(string path)

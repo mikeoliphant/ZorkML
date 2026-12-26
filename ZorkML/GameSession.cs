@@ -13,6 +13,12 @@ namespace ZorkML
         /// <summary>The model's context window in tokens (Ollama's num_ctx).</summary>
         public const int ContextSize = 32768;
 
+        /// <summary>
+        /// How big a prompt can get, in tokens, before the oldest half of what the model remembers is summarized. A trade
+        /// between speed and detail, which suits a graphics card with 10 GB of memory; a faster one could do with more.
+        /// </summary>
+        public const int SummarizeAtTokens = 15000;
+
         public static readonly Uri DefaultOllamaUri = new("http://localhost:11434");
 
         private readonly OllamaServer server;
@@ -35,7 +41,7 @@ namespace ZorkML
 
             ollama = new OllamaApiClient(DefaultOllamaUri, ModelName);
             shadow = new ShadowGame(storyPath);
-            Agent = new GameAgent(ollama, game, ContextSize, log, shadow);
+            Agent = new GameAgent(ollama, game, ContextSize, log, shadow, SummarizeAtTokens);
             Agent.Map.FilePath = GameMap.FilePathFor(game);
             Agent.HistoryPath = SavedHistory.FilePathFor(game);
 

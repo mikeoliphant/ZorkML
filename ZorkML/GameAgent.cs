@@ -36,6 +36,14 @@ namespace ZorkML
         /// </summary>
         private const int CharsPerToken = 3;
 
+        /// <summary>
+        /// Characters per token as measured in play, and the tokens of a prompt that aren't history, for telling how big a
+        /// prompt really is.
+        /// </summary>
+        private const double MeasuredCharsPerToken = 3.7;
+
+        private const int MeasuredOtherTokens = 2000;
+
         private const string SystemPrompt = """
             You are the player's assistant in a classic Infocom-style text adventure. The player does the acting:
             what they type goes to the game first. You get their questions, and whatever the game didn't
@@ -118,8 +126,21 @@ namespace ZorkML
         private readonly ShadowGame? shadow;
         private readonly int maxHistoryChars;
 
-        // the first turn is the game's opening text, which is never dropped
+        // the first turn is the game's opening text, which is never summarized or dropped
         private readonly List<List<ChatMessage>> history = [];
+
+        // the turns that aren't in the history any more, for making better summaries some day, and what stands in for them
+        private readonly List<List<ChatMessage>> pastTurns = [];
+        private string? summary;
+
+        // the summary being written, of this many turns after the first. Null if none is.
+        private readonly HistorySummarizer summarizer;
+        private Task<string?>? newSummary;
+        private int summarizedTurns;
+
+        // how big the history can get before its oldest half is summarized
+        private readonly int summarizeAtChars;
+        private int nextSummaryChars;
 
         // made for the first line, when the game has started
         private Shortcuts? shortcuts;
@@ -133,15 +154,17 @@ namespace ZorkML
         // whether the model has said something to the player since the last thing sent to the game
         private bool modelSpokeLast;
 
-        // stops the model reading a restored history ahead of time
-        private CancellationTokenSource? readingAhead;
+        // stops what the model is doing in the background: summarizing, or reading ahead
+        private CancellationTokenSource? background;
 
         /// <param name="contextSize">The model's context window in tokens (Ollama's num_ctx).</param>
         /// <param name="log">Optional transcript of everything exchanged with the model and the game.</param>
         /// <param name="shadow">Looks up the current room and inventory for the model. Without it, the model gets the
         /// room's description from when the game last printed it, and no inventory.</param>
+        /// <param name="summarizeAtTokens">How big a prompt can get before the oldest half of the history is summarized. Smaller
+        /// keeps answers fast, bigger keeps details longer. Null for never.</param>
         public GameAgent(IChatClient chatClient, ZGame game, int contextSize, TextWriter? log = null,
-            ShadowGame? shadow = null)
+            ShadowGame? shadow = null, int? summarizeAtTokens = null)
         {
             this.chatClient = chatClient;
             this.game = game;
@@ -149,6 +172,12 @@ namespace ZorkML
             this.shadow = shadow;
 
             maxHistoryChars = Math.Max(0, contextSize - ReservedTokens) * CharsPerToken;
+
+            summarizer = new HistorySummarizer(chatClient, contextSize);
+            summarizeAtChars = summarizeAtTokens is int tokens
+                ? (int)(Math.Max(0, tokens - MeasuredOtherTokens) * MeasuredCharsPerToken)
+                : int.MaxValue;
+            nextSummaryChars = summarizeAtChars;
 
             anyStepOptions = StepOptions(contextSize, "\"suggest\", \"reply\", \"none\"");
             replyOnlyOptions = StepOptions(contextSize, "\"reply\"");
@@ -460,6 +489,14 @@ namespace ZorkML
                 Log($"STATE:\n{state}");
             }
 
+            // while the model is summarizing it can't answer, and with the summary it has less to read
+            if (newSummary != null)
+            {
+                await newSummary;
+
+                TakeNewSummary();
+            }
+
             List<ChatMessage> turn = [new(ChatRole.User, $"[{DescribeStatus()}]\n{playerInput}\n\n{note}")];
 
             for (int step = 0; step < MaxSuggestionsPerRequest; step++)
@@ -585,8 +622,7 @@ namespace ZorkML
         private async Task<(string Action, string Text, string Raw)> NextStepAsync(List<ChatMessage> turn,
             string state, ChatOptions options)
         {
-            List<ChatMessage> messages = [new(ChatRole.System, SystemPrompt)];
-            messages.AddRange(history.SelectMany(past => past));
+            List<ChatMessage> messages = PromptWith(summary, history);
 
             // the state goes with the current request only, so history doesn't fill up with old copies of it
             messages.Add(state.Length > 0 ? new ChatMessage(ChatRole.User, $"{state}\n\n{turn[0].Text}") : turn[0]);
@@ -697,34 +733,151 @@ namespace ZorkML
         private void AddPlayerNote(string text) => AddTurn([new ChatMessage(ChatRole.User, text)]);
 
         /// <summary>
-        /// Adds an exchange to the history. When the history gets too big for the context window, the oldest
-        /// exchanges after the opening text are dropped.
+        /// Adds an exchange to the history. When the history gets long, the model summarizes its oldest half in the
+        /// background. If it gets too big for the context window all the same, the oldest half is dropped.
         /// </summary>
         /// <remarks>
-        /// Ollama only has to read what's new as long as the start of the prompt stays the same; dropping anything
-        /// makes it read the whole history again, which can take minutes. So half is dropped at once, to make that rare.
+        /// Ollama only has to read what's new as long as the start of the prompt stays the same; changing anything there
+        /// makes it read the rest again, which can take a minute. So half is taken at once, to make that rare.
         /// </remarks>
         private void AddTurn(List<ChatMessage> turn)
         {
             history.Add(turn);
 
-            int size = history.Sum(TurnChars);
-
-            if (size <= maxHistoryChars)
+            if (newSummary is { IsCompleted: true })
             {
+                TakeNewSummary();
+            }
+
+            int size = HistoryChars();
+
+            if (size > maxHistoryChars)
+            {
+                StopBackground();
+
+                int dropped = OldestHalf();
+
+                RemoveOldest(dropped);
+
+                Log($"HISTORY: dropped the oldest {dropped} exchanges");
+            }
+            else if (size > nextSummaryChars && newSummary == null)
+            {
+                StartSummary();
+            }
+        }
+
+        /// <summary>The start of every prompt: what the model always gets, and the history.</summary>
+        private static List<ChatMessage> PromptWith(string? summary, IEnumerable<List<ChatMessage>> turns)
+        {
+            List<ChatMessage> messages = [new(ChatRole.System, SystemPrompt), .. turns.First()];
+
+            if (summary != null)
+            {
+                messages.Add(new ChatMessage(ChatRole.User,
+                    $"(What happened after that, in short, up to where the messages below go on:)\n{summary}"));
+            }
+
+            messages.AddRange(turns.Skip(1).SelectMany(past => past));
+
+            return messages;
+        }
+
+        private int HistoryChars() => history.Sum(TurnChars) + (summary?.Length ?? 0);
+
+        /// <summary>How many turns after the first make up the oldest half of the history.</summary>
+        private int OldestHalf()
+        {
+            int half = history.Skip(1).Sum(TurnChars) / 2;
+            int size = 0;
+            int count = 0;
+
+            // the latest turn always stays
+            while (size < half && count < history.Count - 2)
+            {
+                count++;
+                size += TurnChars(history[count]);
+            }
+
+            return count;
+        }
+
+        private void RemoveOldest(int count)
+        {
+            pastTurns.AddRange(history.GetRange(1, count));
+            history.RemoveRange(1, count);
+        }
+
+        private void StartSummary()
+        {
+            StopBackground();
+
+            summarizedTurns = OldestHalf();
+
+            List<List<ChatMessage>> oldest = history.GetRange(1, summarizedTurns);
+            List<List<ChatMessage>> rest = [history[0], .. history.Skip(1 + summarizedTurns)];
+
+            background = new CancellationTokenSource();
+            newSummary = SummarizeAsync(summary, background.Token);
+
+            Log($"HISTORY: summarizing the oldest {summarizedTurns} exchanges");
+
+            async Task<string?> SummarizeAsync(string? earlier, CancellationToken cancellationToken)
+            {
+                try
+                {
+                    string? story = await summarizer.SummarizeAsync(earlier, oldest.SelectMany(past => past), cancellationToken);
+
+                    if (story != null)
+                    {
+                        // what the player does meanwhile only comes after this
+                        _ = ReadAheadAsync(PromptWith(story, rest), cancellationToken);
+                    }
+
+                    return story;
+                }
+                catch (Exception)
+                {
+                    // the history can do without
+                    return null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Puts a summary that has been written in the place of the turns it's about.
+        /// </summary>
+        private void TakeNewSummary()
+        {
+            string? story = newSummary!.Result;
+
+            newSummary = null;
+
+            if (story == null)
+            {
+                // not again at every turn
+                nextSummaryChars = HistoryChars() + summarizeAtChars / 5;
+
+                Log("HISTORY: the summary failed");
+
                 return;
             }
 
-            int dropped = 0;
+            summary = story;
+            RemoveOldest(summarizedTurns);
 
-            while (size > maxHistoryChars / 2 && history.Count > 2)
-            {
-                size -= TurnChars(history[1]);
-                history.RemoveAt(1);
-                dropped++;
-            }
+            // with a long summary or long latest turns, half may not be enough to get below the limit
+            nextSummaryChars = Math.Max(summarizeAtChars, HistoryChars() + summarizeAtChars / 5);
 
-            Log($"HISTORY: dropped the oldest {dropped} exchanges");
+            Log($"HISTORY: summarized {summarizedTurns} exchanges, {HistoryChars()} characters left:\n{story}");
+        }
+
+        /// <summary>Stops the model's work in the background. A summary being written is forgotten.</summary>
+        private void StopBackground()
+        {
+            background?.Cancel();
+            background = null;
+            newSummary = null;
         }
 
         private void TrySaveHistory()
@@ -736,11 +889,10 @@ namespace ZorkML
 
             try
             {
-                List<List<SavedMessage>> turns = [.. history.Select(turn => turn.Select(SavedMessage.From).ToList())];
+                new SavedHistory(SavedHistory.CurrentFormat, SavedHistory.IdOf(game.SavePath), SavedHistory.From(history),
+                    summary, SavedHistory.From(pastTurns)).Write(HistoryPath);
 
-                new SavedHistory(SavedHistory.CurrentFormat, SavedHistory.IdOf(game.SavePath), turns).Write(HistoryPath);
-
-                Log($"HISTORY: saved {turns.Count} exchanges");
+                Log($"HISTORY: saved {history.Count} exchanges");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -769,8 +921,16 @@ namespace ZorkML
                     return false;
                 }
 
+                StopBackground();
+
                 history.Clear();
-                history.AddRange(saved.Turns.Select(turn => turn.Select(message => message.ToChatMessage()).ToList()));
+                history.AddRange(SavedHistory.ToTurns(saved.Turns));
+
+                pastTurns.Clear();
+                pastTurns.AddRange(SavedHistory.ToTurns(saved.PastTurns ?? []));
+
+                summary = saved.Summary;
+                nextSummaryChars = summarizeAtChars;
 
                 Log($"HISTORY: restored {history.Count} exchanges");
 
@@ -790,25 +950,25 @@ namespace ZorkML
         /// </summary>
         private void ReadHistoryAhead()
         {
-            readingAhead?.Cancel();
-            readingAhead = new CancellationTokenSource();
+            StopBackground();
 
+            background = new CancellationTokenSource();
+
+            _ = ReadAheadAsync(PromptWith(summary, history), background.Token);
+        }
+
+        private async Task ReadAheadAsync(List<ChatMessage> messages, CancellationToken cancellationToken)
+        {
             ChatOptions options = replyOnlyOptions.Clone();
             options.MaxOutputTokens = 1;
 
-            _ = ReadAsync([new ChatMessage(ChatRole.System, SystemPrompt), .. history.SelectMany(past => past)],
-                          readingAhead.Token);
-
-            async Task ReadAsync(List<ChatMessage> messages, CancellationToken cancellationToken)
+            try
             {
-                try
-                {
-                    await chatClient.GetResponseAsync(messages, options, cancellationToken);
-                }
-                catch (Exception)
-                {
-                    // only a head start: if something is wrong, the next question will show it
-                }
+                await chatClient.GetResponseAsync(messages, options, cancellationToken);
+            }
+            catch (Exception)
+            {
+                // only a head start: if something is wrong, the next question will show it
             }
         }
 
