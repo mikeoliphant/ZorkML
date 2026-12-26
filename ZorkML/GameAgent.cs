@@ -117,6 +117,12 @@ namespace ZorkML
         private readonly List<List<ChatMessage>> history = [];
         private readonly LearnedWords learnedWords = new();
 
+        // made for the first line, when the game has started
+        private Shortcuts? shortcuts;
+
+        // the last command sent to the game, for "again" and "oops"
+        private string? lastCommand;
+
         // the command the player has been asked about, and what they typed that the game didn't understand
         private (string Command, string PlayerCommand)? suggestion;
 
@@ -230,13 +236,14 @@ namespace ZorkML
         /// <summary>
         /// Handles a line from the player: a command, a question, or an answer to a suggestion. Returns what the
         /// assistant has to say, which may be nothing. The game's own text arrives through
-        /// <see cref="CommandExecuted"/>.
+        /// <see cref="CommandExecuted"/>. The common commands never involve the model (<see cref="Shortcuts"/>).
         /// </summary>
         public async Task<string> RespondAsync(string playerInput)
         {
             Log($"PLAYER: {playerInput}");
 
-            // a suggestion is only open for the very next line: anything but yes or no is handled as usual
+            // a suggestion is only open for the very next line: anything but yes or no is handled as usual. "n" isn't no,
+            // but north.
             if (suggestion is (string suggested, string playerCommand))
             {
                 suggestion = null;
@@ -248,7 +255,7 @@ namespace ZorkML
                     return "";
                 }
 
-                if (IsAnswer(playerInput, "n", "no"))
+                if (IsAnswer(playerInput, "no"))
                 {
                     Log($"DECLINED: {suggested}");
 
@@ -256,6 +263,31 @@ namespace ZorkML
 
                     return "";
                 }
+            }
+
+            // an answer to a question of the game's own, such as whether to quit, is for the game exactly as it is
+            bool isForGame = shadow != null && !await shadow.IsAtCommandPromptAsync(game);
+
+            shortcuts ??= new Shortcuts(new GameDictionary(game));
+
+            if (!isForGame && shortcuts.Find(playerInput, lastCommand) is Shortcuts.Result shortcut)
+            {
+                if (shortcut.Command == null)
+                {
+                    return shortcut.Message;
+                }
+
+                // if the model was the last to speak, only it can tell what "it" is ("x it"), and a yes or no may be for it
+                bool isForModel = modelSpokeLast && (shortcut.IsAnswer || HasPronoun(shortcut.Command));
+
+                if (!isForModel)
+                {
+                    await SendShortcutAsync(shortcut);
+
+                    return "";
+                }
+
+                playerInput = shortcut.IsAnswer ? playerInput : shortcut.Command;
             }
 
             string? attempt = null;
@@ -271,20 +303,28 @@ namespace ZorkML
 
             // anything but a question goes to the game first, with any learned word substitutions applied. The model
             // only gets it if the game didn't act on it, which shows as no game time passing.
-            if (!playerInput.Contains('?'))
+            if (isForGame || !playerInput.Contains('?'))
             {
-                attempt = learnedWords.Apply(playerInput);
+                attempt = isForGame ? playerInput : learnedWords.Apply(playerInput);
 
                 if (attempt != playerInput)
                 {
                     Log($"SUBSTITUTED: {playerInput} → {attempt}");
                 }
 
+                string? commandBefore = lastCommand;
+
                 (ZText gameReply, bool acted) = await RunCommandAsync(attempt);
+
+                // an answer isn't a command to repeat
+                if (isForGame)
+                {
+                    lastCommand = commandBefore;
+                }
 
                 // the game asking something of its own, such as whether to quit, needs the player's answer and not a
                 // suggestion
-                bool done = acted || (shadow != null && !await shadow.IsAtCommandPromptAsync(game));
+                bool done = acted || isForGame || (shadow != null && !await shadow.IsAtCommandPromptAsync(game));
 
                 // the model answers a question, so the game's "I don't know the word..." isn't shown for one
                 if (done || !question)
@@ -325,6 +365,20 @@ namespace ZorkML
             modelSpokeLast = reply.Length > 0;
 
             return reply;
+        }
+
+        /// <summary>
+        /// Sends one of the common commands to the game. Whatever comes of it, the game's reply is all there is to say.
+        /// </summary>
+        private async Task SendShortcutAsync(Shortcuts.Result shortcut)
+        {
+            string command = shortcut.Command!;
+
+            (ZText reply, _) = await RunCommandAsync(command);
+
+            CommandExecuted?.Invoke(command, reply, !shortcut.IsOther);
+
+            AddPlayerNote($"I typed this command to the game myself: {command}\nThe game replied:\n{reply}");
         }
 
         /// <summary>
@@ -408,7 +462,7 @@ namespace ZorkML
                 {
                     suggestion = (text, playerCommand);
 
-                    return ($"Try \"{text}\"? (y/n)", turn);
+                    return ($"Try \"{text}\"? (y for yes)", turn);
                 }
 
                 Log($"REJECTED: {text}: {problem}");
@@ -569,6 +623,7 @@ namespace ZorkML
             ZText reply = await game.SendAsync(command);
 
             modelSpokeLast = false;
+            lastCommand = command;
 
             ZStatusLine? after = game.Status;
             ZLocation? afterRoom = game.Location;

@@ -2,8 +2,8 @@ namespace ZorkML
 {
     /// <summary>
     /// Word substitutions learned during play. When a player's command fails and the model's rephrasing of it
-    /// succeeds, and the two differ in exactly one word, that word is learned ("x lantern" → "examine lantern"
-    /// teaches x → examine) and applied to the player's later input directly, without asking the model.
+    /// succeeds, and the two differ in exactly one word, that word is learned ("grab lantern" → "take lantern"
+    /// teaches grab → take) and applied to the player's later input directly, without asking the model.
     /// </summary>
     public class LearnedWords
     {

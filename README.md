@@ -20,7 +20,7 @@ The LLM runs locally, using [Ollama](https://ollama.com). It answers your questi
 Commands go to the game first, and you see the game's own text. If the game doesn't act on what you typed, the LLM may suggest a command:
 
 ```
-Try "open mailbox"? (y/n)
+Try "open mailbox"? (y for yes)
 ```
 
 It is only sent to the game if you say yes.
@@ -32,6 +32,21 @@ The LLM is told which room you are in and what you are carrying, straight from t
 It is a small local model, so it does get things wrong. It is good with the current room, your inventory, and what the game has told you so far. It is not good with directions - use the map for that.
 
 Start a line with "!" to send it straight to the game, bypassing the LLM.
+
+# Shortcuts
+
+The usual text adventure commands go straight to the game, never to the LLM. The shortcuts work even in early games that don't know them.
+
+- `n`, `s`, `e`, `w`, `ne`, `nw`, `se`, `sw`, `u`, `d`, `in`, `out`: move
+- `x` or `ex`: examine something ("x lamp")
+- `l`: look around
+- `i`: list what you are carrying
+- `z`: wait a turn
+- `g`: repeat the last command
+- `o`: "oops" - replace the word that the game didn't know in the last command ("o lantern")
+- `q`: quit
+
+The same goes for commands about the game itself: `save`, `restore`, `restart`, `undo`, `score`, `version`, `verbose`, `brief`, `superbrief`, and so on. Not every game has all of them. Infocom's early games have no `undo`, for example.
 
 # The map
 
