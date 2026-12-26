@@ -58,7 +58,7 @@ The map shows the rooms you have been in and the ways you have taken between the
 
 The map tries not to give away more than the game does. Places that look the same, as in a maze, share one box, drawn as a stack.
 
-When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again.
+When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again. After a RESTORE, the LLM offers to sum up the story so far, in case it has been a while.
 
 In a long game, the LLM only remembers the older parts as a summary, so it may have forgotten some details.
 

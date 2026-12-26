@@ -78,6 +78,8 @@ namespace ZorkMLConsole
                 Console.WriteLine();
             };
 
+            session.Agent.Notice += message => WriteColored($"({message})\n", ConsoleColor.DarkGray);
+
             WriteGameText(session.IntroText);
             Console.WriteLine();
 

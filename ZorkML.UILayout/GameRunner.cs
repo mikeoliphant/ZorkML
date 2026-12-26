@@ -197,6 +197,7 @@ namespace ZorkML.UILayout
                 await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
 
                 session.Agent.FileProblem += message => Post(OutputKind.Info, $"({message})");
+                session.Agent.Notice += message => Post(OutputKind.Info, $"\n({message})");
 
                 // the player's own line is already on screen; only a suggestion they accepted is shown
                 session.Agent.CommandExecuted += (command, reply, asTyped) =>

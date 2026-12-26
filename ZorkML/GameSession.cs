@@ -1,4 +1,5 @@
 using OllamaSharp;
+using OllamaSharp.Models;
 
 namespace ZorkML
 {
@@ -19,7 +20,8 @@ namespace ZorkML
         /// </summary>
         public const int SummarizeAtTokens = 15000;
 
-        public static readonly Uri DefaultOllamaUri = new("http://localhost:11434");
+        // not "localhost": on Windows, each new connection to that takes .NET 2 seconds
+        public static readonly Uri DefaultOllamaUri = new("http://127.0.0.1:11434");
 
         private readonly OllamaServer server;
         private readonly OllamaApiClient ollama;
@@ -41,7 +43,7 @@ namespace ZorkML
 
             ollama = new OllamaApiClient(DefaultOllamaUri, ModelName);
             shadow = new ShadowGame(storyPath);
-            Agent = new GameAgent(ollama, game, ContextSize, log, shadow, SummarizeAtTokens);
+            Agent = new GameAgent(ollama, game, ContextSize, log, shadow, SummarizeAtTokens, IsModelLoadedAsync);
             Agent.Map.FilePath = GameMap.FilePathFor(game);
             Agent.HistoryPath = SavedHistory.FilePathFor(game);
 
@@ -111,10 +113,34 @@ namespace ZorkML
             {
                 await Agent.SendDirectAsync(input[1..].Trim());
 
-                return "";
+                return Agent.OfferRecap();
             }
 
             return await Agent.RespondAsync(input);
+        }
+
+        /// <summary>
+        /// Whether Ollama has the model in memory. It unloads a model that hasn't been used for a while (5 minutes by
+        /// default), and doesn't list one that is still being loaded.
+        /// </summary>
+        private async Task<bool> IsModelLoadedAsync()
+        {
+            // Ollama lists a model without a tag as "latest"
+            string fullName = ModelName.Contains(':') ? ModelName : ModelName + ":latest";
+
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(3));
+
+            try
+            {
+                IEnumerable<RunningModel> models = await ollama.ListRunningModelsAsync(timeout.Token);
+
+                return models.Any(model => string.Equals(model.Name, fullName, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception)
+            {
+                // it's only for a message: if something is wrong, the request itself will show it
+                return true;
+            }
         }
 
         public async ValueTask DisposeAsync()

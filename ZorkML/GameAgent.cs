@@ -104,6 +104,19 @@ namespace ZorkML
         /// <summary>How many exchanges between the player and the model it still gets to see.</summary>
         private const int MaxRecentTalk = 3;
 
+        private const string RecapOffer = "Would you like a summary of the story so far? (y for yes)";
+
+        // It comes after the same messages as a question does, so that the model doesn't have to read the history again for
+        // either.
+        private const string RecapRequest = """
+            (I'm picking this game up again after a while away. Remind me of the story so far, from the beginning up to
+            this moment. This is the one time to summarize, and the reply is longer than usual: a single paragraph of
+            about 100 words, and never more than 130. Tell it as a story, to me ("you"), in the order it happened: how
+            it began, the few things that mattered most, and last, where I am now and what I just did there. Stop
+            there: say nothing about goals, puzzles, or what to do next. Leave out small steps, failed attempts, and saving
+            or restoring the game. Only tell what the messages above say; never guess.)
+            """;
+
         private const string NoAnswer = """{"action": "none", "text": ""}""";
 
         // {0} is the list of allowed actions
@@ -130,6 +143,7 @@ namespace ZorkML
         private readonly ZGame game;
         private readonly TextWriter? log;
         private readonly ShadowGame? shadow;
+        private readonly Func<Task<bool>>? isModelLoaded;
         private readonly int maxHistoryChars;
 
         // the first turn is the game's opening text, which is never summarized or dropped
@@ -161,6 +175,10 @@ namespace ZorkML
         // the command the player has been asked about
         private string? suggestion;
 
+        // a game with a story to tell was just restored, and the player has been asked whether they want to hear it
+        private bool isRecapDue;
+        private bool isRecapOffered;
+
         // whether the model has said something to the player since the last thing sent to the game
         private bool modelSpokeLast;
 
@@ -176,13 +194,16 @@ namespace ZorkML
         /// room's description from when the game last printed it, and no inventory.</param>
         /// <param name="summarizeAtTokens">How big a prompt can get before the oldest half of the history is summarized. Smaller
         /// keeps answers fast, bigger keeps details longer. Null for never.</param>
+        /// <param name="isModelLoaded">Tells whether the model is in memory, so that the player can be told when an answer has
+        /// to wait for it. Null if there's no telling.</param>
         public GameAgent(IChatClient chatClient, ZGame game, int contextSize, TextWriter? log = null,
-            ShadowGame? shadow = null, int? summarizeAtTokens = null)
+            ShadowGame? shadow = null, int? summarizeAtTokens = null, Func<Task<bool>>? isModelLoaded = null)
         {
             this.chatClient = chatClient;
             this.game = game;
             this.log = log;
             this.shadow = shadow;
+            this.isModelLoaded = isModelLoaded;
 
             maxHistoryChars = Math.Max(0, contextSize - ReservedTokens) * CharsPerToken;
 
@@ -240,6 +261,9 @@ namespace ZorkML
         /// <summary>Raised with a message for the player when the history's file can't be written or read.</summary>
         public event Action<string>? FileProblem;
 
+        /// <summary>Raised with a message for the player when the model is about to do something that takes a while.</summary>
+        public event Action<string>? Notice;
+
         /// <summary>
         /// Records the game's opening text, so the model knows where things start.
         /// </summary>
@@ -259,6 +283,7 @@ namespace ZorkML
         public async Task<ZText> SendDirectAsync(string command)
         {
             suggestion = null;
+            isRecapOffered = false;
 
             (ZText reply, _) = await RunCommandAsync(command);
 
@@ -304,6 +329,69 @@ namespace ZorkML
         {
             Log($"PLAYER: {playerInput}");
 
+            // like a suggestion, the offer is only open for the very next line
+            if (isRecapOffered)
+            {
+                isRecapOffered = false;
+
+                if (IsAnswer(playerInput, "y", "yes"))
+                {
+                    return await TellStorySoFarAsync();
+                }
+
+                if (IsAnswer(playerInput, "no"))
+                {
+                    return "";
+                }
+            }
+
+            string reply = await HandleLineAsync(playerInput);
+
+            return reply.Length > 0 ? reply : OfferRecap();
+        }
+
+        /// <summary>
+        /// Asks the player whether they want a summary of the story so far, if the last command restored a game that has
+        /// one. Returns the question, or nothing. The answer is the next line given to <see cref="RespondAsync"/>.
+        /// </summary>
+        public string OfferRecap()
+        {
+            if (!isRecapDue)
+            {
+                return "";
+            }
+
+            isRecapDue = false;
+            isRecapOffered = true;
+
+            return RecapOffer;
+        }
+
+        /// <summary>
+        /// Has the model sum up the whole game so far in a paragraph, for a player coming back to it.
+        /// </summary>
+        private async Task<string> TellStorySoFarAsync()
+        {
+            await WaitForSummaryAsync();
+            await AnnounceLoadingAsync();
+
+            List<ChatMessage> messages = PromptWith(summary, history);
+            messages.Add(new ChatMessage(ChatRole.User, RecapRequest));
+
+            (_, string story, string raw) = await GetStepAsync(messages, replyOnlyOptions);
+
+            Log($"REPLY: {story}");
+
+            // the player may ask about something in it
+            AddExchange("(I asked for a summary of the story so far.)", raw);
+
+            modelSpokeLast = story.Length > 0;
+
+            return story;
+        }
+
+        private async Task<string> HandleLineAsync(string playerInput)
+        {
             // a suggestion is only open for the very next line: anything but yes or no is handled as usual. "n" isn't no,
             // but north.
             if (suggestion is string suggested)
@@ -529,13 +617,8 @@ namespace ZorkML
 
             Log($"STATE:\n{state}");
 
-            // while the model is summarizing it can't answer, and with the summary it has less to read
-            if (newSummary != null)
-            {
-                await newSummary;
-
-                TakeNewSummary();
-            }
+            await WaitForSummaryAsync();
+            await AnnounceLoadingAsync();
 
             List<ChatMessage> turn = [new(ChatRole.User, $"{playerInput}\n\n{note}")];
 
@@ -570,6 +653,38 @@ namespace ZorkML
 
             // the player saw none of its suggestions, so the history shouldn't say there was one
             return ("", NoAnswer);
+        }
+
+        /// <summary>
+        /// Waits for the summary being written, if any: the model can't answer meanwhile, and with the summary it has less
+        /// to read.
+        /// </summary>
+        private async Task WaitForSummaryAsync()
+        {
+            if (newSummary == null)
+            {
+                return;
+            }
+
+            await newSummary;
+
+            TakeNewSummary();
+        }
+
+        /// <summary>
+        /// Tells the player if the answer has to wait for the model to be loaded: at first, and after Ollama has unloaded it
+        /// for not being used. It also has to read the whole history again then.
+        /// </summary>
+        private async Task AnnounceLoadingAsync()
+        {
+            if (isModelLoaded == null || await isModelLoaded())
+            {
+                return;
+            }
+
+            Log("MODEL: not loaded");
+
+            Notice?.Invoke("The model has to be loaded first. In a long game, this can take a minute.");
         }
 
         /// <summary>
@@ -696,6 +811,12 @@ namespace ZorkML
             messages.Add(new ChatMessage(ChatRole.User, $"{state}\n\nThe player says:\n{turn[0].Text}"));
             messages.AddRange(turn.Skip(1));
 
+            return await GetStepAsync(messages, options);
+        }
+
+        private async Task<(string Action, string Text, string Raw)> GetStepAsync(List<ChatMessage> messages,
+            ChatOptions options)
+        {
             ChatResponse response = await chatClient.GetResponseAsync(messages, options);
 
             string raw = response.Text.Trim();
@@ -764,6 +885,9 @@ namespace ZorkML
 
             if (game.WasRestored && TryLoadHistory())
             {
+                // nothing to tell if only the opening text is there
+                isRecapDue = history.Count > 1 || summary != null;
+
                 ReadHistoryAhead();
             }
 
@@ -909,6 +1033,9 @@ namespace ZorkML
             newSummary = SummarizeAsync(summary, background.Token);
 
             Log($"HISTORY: summarizing the oldest {summarizedTurns} exchanges");
+
+            Notice?.Invoke("The story is getting long, so the model is now summarizing the older part of it. This can take " +
+                           "a minute or so. You can go on playing, but questions have to wait until it's done.");
 
             async Task<string?> SummarizeAsync(string? earlier, CancellationToken cancellationToken)
             {
