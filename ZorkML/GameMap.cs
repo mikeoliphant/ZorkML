@@ -5,8 +5,14 @@ namespace ZorkML
     /// <summary>
     /// A map of the game built from watching play: which command leads from which room to which, and the most
     /// recent description of each room. Rooms are identified by their object number, read from memory, so rooms
-    /// that share a name stay apart.
+    /// that share a name stay apart. Each room also gets a place on a grid, for drawing the map (<see cref="Snapshot"/>).
     /// </summary>
+    /// <remarks>
+    /// The object numbers say more than the game tells the player, which would give away a maze. So the drawn map has a single
+    /// place for rooms that look alike (the same name, and the same first line of description), without the ways between
+    /// them. It's marked the same as a room that leads back to itself while the game describes it anew, as if the player had
+    /// got somewhere: which of the two it is, is for the player to find out.
+    /// </remarks>
     public class GameMap
     {
         private static readonly Dictionary<string, string> Directions = new(StringComparer.OrdinalIgnoreCase)
@@ -27,12 +33,39 @@ namespace ZorkML
             ["up"] = "down", ["down"] = "up", ["in"] = "out", ["out"] = "in",
         };
 
+        // the directions with a place on a flat map
+        private static readonly Dictionary<string, MapStep> Compass = new()
+        {
+            ["north"] = new(0, -1), ["south"] = new(0, 1), ["east"] = new(1, 0), ["west"] = new(-1, 0),
+            ["northeast"] = new(1, -1), ["northwest"] = new(-1, -1),
+            ["southeast"] = new(1, 1), ["southwest"] = new(-1, 1),
+        };
+
+        // commands that move the player without there being a way between the rooms, and the answer to "are you sure?"
+        private static readonly HashSet<string> NotWays = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "restore", "restart", "undo", "y", "yes",
+        };
+
         private static readonly string[] MovementVerbs = ["go ", "walk ", "run ", "head "];
 
         // room -> way out (a direction, or the command used) -> exit, in the order rooms were found
         private readonly Dictionary<ushort, Dictionary<string, Exit>> exits = [];
         private readonly Dictionary<ushort, string> names = [];
         private readonly Dictionary<ushort, string> descriptions = [];
+        private readonly MapGrid grid = new();
+
+        // the first line of each room's description, as first seen
+        private readonly Dictionary<ushort, string> openings = [];
+
+        // for rooms that look like one found earlier: that one, which is drawn for all of them
+        private readonly Dictionary<ushort, ushort> drawnAs = [];
+
+        // the drawn rooms that stand for more than one, or seem to
+        private readonly HashSet<ushort> lookalikes = [];
+
+        // the player can move rooms while the game is recording a move on another thread
+        private readonly Lock sync = new();
 
         /// <param name="Command">What to send to the game to take this exit.</param>
         private record Exit(ushort Destination, bool Inferred, string Command);
@@ -47,6 +80,14 @@ namespace ZorkML
         /// </summary>
         public void Record(ZLocation? before, string command, ZLocation? after, string gameReply)
         {
+            lock (sync)
+            {
+                RecordMove(before, command, after, gameReply);
+            }
+        }
+
+        private void RecordMove(ZLocation? before, string command, ZLocation? after, string gameReply)
+        {
             if (after == null)
             {
                 return;
@@ -60,17 +101,33 @@ namespace ZorkML
                 RecordDescription(after.Id, after.Name, gameReply);
             }
 
+            ushort drawnAfter = DrawnAs(after.Id);
+
             if (before == null)
             {
+                grid.Place(drawnAfter);
+                grid.Tidy(FindPaths());
+
                 return;
             }
 
+            ushort drawnBefore = DrawnAs(before.Id);
+
             names[before.Id] = before.Name;
+            grid.Place(drawnBefore);
 
             string? direction = ParseDirection(command);
 
             if (before.Id == after.Id)
             {
+                // described anew, as if the player had got somewhere: the map mustn't say that they haven't
+                if (direction != null && HeadingLine(after.Name, gameReply.Split('\n')) >= 0)
+                {
+                    lookalikes.Add(drawnAfter);
+
+                    return;
+                }
+
                 // the move failed, so a guessed exit this way was wrong
                 if (direction != null && exits.TryGetValue(before.Id, out Dictionary<string, Exit>? from) &&
                     from.TryGetValue(direction, out Exit? guess) && guess.Inferred)
@@ -81,13 +138,32 @@ namespace ZorkML
                 return;
             }
 
-            // Any command that changed the location is a way between the two rooms. It's keyed by direction when it
+            if (NotWays.Contains(command.Trim()))
+            {
+                grid.Place(drawnAfter);
+                grid.Tidy(FindPaths());
+
+                return;
+            }
+
+            grid.Place(drawnAfter, drawnBefore, SideOf(direction));
+
+            // Any other command that changed the location is a way between the two rooms. It's keyed by direction when it
             // is one, but replayed exactly as typed: games differ in which direction words they accept (Enchanter
             // knows "sw" but not "southwest").
             string typed = command.Trim().ToLowerInvariant();
             string way = direction ?? typed;
 
+            bool isNewWay = drawnBefore != drawnAfter &&
+                            !SidesTaken(drawnBefore, drawnAfter).Contains(SideOf(direction));
+
             ExitsOf(before.Id)[way] = new Exit(after.Id, Inferred: false, Command: typed);
+
+            // walking where the player has been before leaves the map as it is
+            if (isNewWay)
+            {
+                grid.Tidy(FindPaths());
+            }
 
             // guess that the opposite direction leads back, unless that's already known, written the same way as
             // the command that was typed (abbreviated or not)
@@ -100,6 +176,133 @@ namespace ZorkML
                 ExitsOf(after.Id)[back] = new Exit(before.Id, Inferred: true, Command: backCommand);
             }
         }
+
+        /// <summary>
+        /// The rooms the player has been in and the ways they've taken, as they are now. Guessed ways back aren't included.
+        /// Can be called from any thread, as can <see cref="MoveRoom"/> and <see cref="UnpinRoom"/>.
+        /// </summary>
+        public MapSnapshot Snapshot(ZLocation? current)
+        {
+            lock (sync)
+            {
+                return TakeSnapshot(current);
+            }
+        }
+
+        /// <summary>
+        /// Puts a room somewhere else on the grid, for the player, with the rooms that come along
+        /// (<see cref="MapSnapshot.MovesWith"/>), and pins it there. Nothing else moves, but for a room in its way.
+        /// </summary>
+        public void MoveRoom(ushort room, int dx, int dy)
+        {
+            lock (sync)
+            {
+                if (!names.ContainsKey(room))
+                {
+                    return;
+                }
+
+                MapSnapshot now = TakeSnapshot(null);
+
+                grid.Pin(room, dx, dy, now.MovesWith(room), now.NeighborsOf(room));
+            }
+        }
+
+        /// <summary>Goes back to placing a pinned room automatically, and tidies the map.</summary>
+        public void UnpinRoom(ushort room)
+        {
+            lock (sync)
+            {
+                grid.Unpin(room);
+                grid.Tidy(FindPaths());
+            }
+        }
+
+        private MapSnapshot TakeSnapshot(ZLocation? current)
+        {
+            List<MapRoom> rooms = [];
+
+            foreach ((ushort room, string name) in names)
+            {
+                if (DrawnAs(room) != room)
+                {
+                    continue;
+                }
+
+                (int x, int y) = grid[room];
+
+                rooms.Add(new MapRoom(room, name, x, y, grid.IsPinned(room), lookalikes.Contains(room)));
+            }
+
+            // a location the map hasn't seen yet isn't on it
+            ushort? currentRoom = (current != null && names.ContainsKey(current.Id)) ? DrawnAs(current.Id) : null;
+
+            return new MapSnapshot(currentRoom, rooms, FindPaths());
+        }
+
+        /// <summary>
+        /// The ways taken, one for each two rooms: the first way found, and a way back. Games often take several
+        /// directions for one path (Enchanter's Fork has both northeast and east), which would only be drawn as a tangle.
+        /// Lookalikes count as one room.
+        /// </summary>
+        private List<MapPath> FindPaths()
+        {
+            List<MapPath> paths = [];
+
+            foreach (IGrouping<ushort, ushort> drawn in exits.Keys.GroupBy(DrawnAs))
+            {
+                ushort room = drawn.Key;
+
+                IEnumerable<ushort> others = drawn.SelectMany(member => exits[member].Values)
+                                                  .Select(exit => DrawnAs(exit.Destination))
+                                                  .Where(other => other != room)
+                                                  .Distinct();
+
+                foreach (ushort other in others)
+                {
+                    List<MapStep?> there = SidesTaken(room, other);
+                    List<MapStep?> back = SidesTaken(other, room);
+
+                    // seen from the other room, unless nothing leads back
+                    if (there.Count == 0 || (room > other && back.Count > 0))
+                    {
+                        continue;
+                    }
+
+                    // the way back that mirrors the way there, if it was taken
+                    MapStep? from = there[0];
+                    MapStep? to = from?.Opposite();
+
+                    if (back.Count > 0 && !back.Contains(to))
+                    {
+                        to = back[0];
+                    }
+
+                    paths.Add(new MapPath(room, from, other, to));
+                }
+            }
+
+            return paths;
+        }
+
+        /// <summary>
+        /// The compass directions the player has taken from one drawn room to another, with null for a way that isn't one.
+        /// </summary>
+        private List<MapStep?> SidesTaken(ushort from, ushort to)
+        {
+            return exits.Where(room => DrawnAs(room.Key) == from)
+                        .SelectMany(room => room.Value)
+                        .Where(way => DrawnAs(way.Value.Destination) == to && !way.Value.Inferred)
+                        .Select(way => SideOf(way.Key))
+                        .Distinct()
+                        .ToList();
+        }
+
+        /// <summary>The room that's drawn for a room: itself, or the first one found that looks like it.</summary>
+        private ushort DrawnAs(ushort room) => drawnAs.GetValueOrDefault(room, room);
+
+        private static MapStep? SideOf(string? direction) =>
+            direction != null && Compass.TryGetValue(direction, out MapStep side) ? side : null;
 
         /// <summary>
         /// Describes the current room, for the model. Other known rooms aren't listed: given their names, the model
@@ -201,12 +404,14 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// A room's name, with its object number added when another known room has the same name.
+        /// A room's name, with its object number added when another known room has the same name. Not for lookalikes: the
+        /// model could pass on to the player which one they're in.
         /// </summary>
         private string Label(ushort room)
         {
             string name = names.GetValueOrDefault(room, $"room #{room}");
-            bool shared = names.Any(other => other.Key != room && other.Value == name);
+            bool shared = !lookalikes.Contains(DrawnAs(room)) &&
+                          names.Any(other => other.Key != room && other.Value == name);
 
             return shared ? $"{name} (#{room})" : name;
         }
@@ -218,7 +423,7 @@ namespace ZorkML
         private void RecordDescription(ushort room, string name, string gameReply)
         {
             string[] lines = gameReply.Split('\n');
-            int nameLine = Array.FindIndex(lines, line => line.Trim() == name);
+            int nameLine = HeadingLine(name, lines);
 
             if (nameLine < 0 || nameLine == lines.Length - 1)
             {
@@ -226,7 +431,39 @@ namespace ZorkML
             }
 
             descriptions[room] = string.Join('\n', lines[nameLine..]).Trim();
+
+            string opening = lines[nameLine + 1].Trim();
+
+            // only as first seen: a room can change, but that doesn't make the player forget which it is
+            if (opening.Length > 0 && openings.TryAdd(room, opening))
+            {
+                FindLookalike(room, name, opening);
+            }
         }
+
+        /// <summary>Has a room drawn as one found earlier, if there's one that looks the same.</summary>
+        private void FindLookalike(ushort room, string name, string opening)
+        {
+            foreach ((ushort other, string otherOpening) in openings)
+            {
+                if (other == room || otherOpening != opening || names[other] != name)
+                {
+                    continue;
+                }
+
+                drawnAs[room] = DrawnAs(other);
+                lookalikes.Remove(room);
+                lookalikes.Add(DrawnAs(other));
+
+                // it has a place already if the player couldn't see it at first, as in the dark
+                grid.Remove(room);
+
+                return;
+            }
+        }
+
+        /// <summary>Which line of the game's reply is the room's name on its own, or -1.</summary>
+        private static int HeadingLine(string name, string[] lines) => Array.FindIndex(lines, line => line.Trim() == name);
 
         private Dictionary<string, Exit> ExitsOf(ushort room)
         {

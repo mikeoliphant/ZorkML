@@ -12,6 +12,10 @@
       "commandName": "Project",
       "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\sorcerer-r15-s851108.z3\" --direct"
     },
+    "Enchanter (direct, whole map)": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\enchanter-r29-s860820.z3\" --direct --cheat"
+    },
     "Blues (LLM)": {
       "commandName": "Project",
       "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\blues.z5\""

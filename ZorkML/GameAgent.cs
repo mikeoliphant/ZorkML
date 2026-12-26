@@ -115,7 +115,6 @@ namespace ZorkML
 
         // the first turn is the game's opening text, which is never dropped
         private readonly List<List<ChatMessage>> history = [];
-        private readonly GameMap map = new();
         private readonly LearnedWords learnedWords = new();
 
         // the command the player has been asked about, and what they typed that the game didn't understand
@@ -165,6 +164,11 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// The map learned from play so far. It changes with each command, so look at it only between them.
+        /// </summary>
+        public GameMap Map { get; } = new();
+
+        /// <summary>
         /// Raised for each command sent to the game, with the game's reply (styled, for a front end to show; its
         /// plain text is what the model sees). The flag is true when the command is the player's input as typed,
         /// which a front end has already shown, so it needn't show the command again. It's false for a suggestion
@@ -178,7 +182,7 @@ namespace ZorkML
         public void Begin(string introText)
         {
             // the opening text normally describes the starting room, as a look would
-            map.Record(null, "look", game.Location, introText);
+            Map.Record(null, "look", game.Location, introText);
 
             AddPlayerNote($"The game has started. Its opening text:\n{introText}");
         }
@@ -571,7 +575,7 @@ namespace ZorkML
             bool acted = before == null || after == null || game.IsFinished ||
                          after.TurnsOrMinutes != before.TurnsOrMinutes || afterRoom != beforeRoom;
 
-            map.Record(beforeRoom, command, afterRoom, reply.Text);
+            Map.Record(beforeRoom, command, afterRoom, reply.Text);
 
             Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
 
@@ -588,7 +592,7 @@ namespace ZorkML
 
             // without a fresh description, the last one the game printed has to do
             string state = room == null
-                ? map.Describe(game.Location)
+                ? Map.Describe(game.Location)
                 : "The current room, as it is right now. Anything here that the player could take is mentioned in this " +
                   $"text:\n{room}";
 

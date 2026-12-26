@@ -87,6 +87,17 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// What "look" would show if the player were in another room, for version 1-3 games. Null if there's no telling, as
+        /// for <see cref="AskAsync"/>.
+        /// </summary>
+        public async Task<string?> LookInAsync(ZGame game, ushort room)
+        {
+            string? shown = await RunInCopyAsync(game, "look", room);
+
+            return string.IsNullOrEmpty(shown) ? null : shown;
+        }
+
+        /// <summary>
         /// Whether the game's parser would understand a command, without saying what the command would do. Null if
         /// there's no telling, as for <see cref="AskAsync"/>.
         /// </summary>
@@ -141,7 +152,8 @@ namespace ZorkML
         /// <summary>
         /// Runs a command in the copy, and returns its own text, which can be empty. Null if it couldn't be run.
         /// </summary>
-        private async Task<string?> RunInCopyAsync(ZGame game, string command)
+        /// <param name="room">The room to put the player in first, if not the one they're in (version 1-3 games only).</param>
+        private async Task<string?> RunInCopyAsync(ZGame game, string command, ushort? room = null)
         {
             try
             {
@@ -153,6 +165,16 @@ namespace ZorkML
                 }
 
                 CopyState(game, shadow);
+
+                if (room is ushort elsewhere)
+                {
+                    // global 0 is the player's location
+                    byte[] memory = (byte[])MemoryField.GetValue(shadow.Machine)!;
+                    int location = shadow.ReadWord(0x0C);
+
+                    memory[location] = (byte)(elsewhere >> 8);
+                    memory[location + 1] = (byte)elsewhere;
+                }
 
                 waitingFrames = Frames(shadow);
                 keptCall = null;

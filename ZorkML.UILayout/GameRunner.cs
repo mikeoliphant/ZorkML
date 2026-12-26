@@ -40,6 +40,13 @@ namespace ZorkML.UILayout
         private volatile ZLocation? location;
         private volatile bool wantsKey;
         private volatile string[] upperWindow = [];
+        private volatile MapSnapshot map = MapSnapshot.Empty;
+
+        // what the snapshot is taken from, by the game's task and by the UI thread when the player changes the map
+        private readonly Lock mapLock = new();
+        private volatile GameMap? gameMap;
+        private bool fillMap;
+        private string storyPath = "";
 
         /// <summary>True while starting up, or while a line is being handled.</summary>
         public bool IsBusy => isBusy;
@@ -62,10 +69,42 @@ namespace ZorkML.UILayout
         /// <summary>The game's upper window as of the last line handled (see <see cref="ZGame.UpperWindow"/>).</summary>
         public string[] UpperWindow => upperWindow;
 
+        /// <summary>The map learned from play, as of the last line handled.</summary>
+        public MapSnapshot Map => map;
+
+        /// <summary>Moves a room on the map, and pins it there (see <see cref="GameMap.MoveRoom"/>).</summary>
+        public void MoveRoom(ushort room, int dx, int dy)
+        {
+            gameMap?.MoveRoom(room, dx, dy);
+
+            UpdateMap();
+        }
+
+        /// <summary>Un-pins a room on the map (see <see cref="GameMap.UnpinRoom"/>).</summary>
+        public void UnpinRoom(ushort room)
+        {
+            gameMap?.UnpinRoom(room);
+
+            UpdateMap();
+        }
+
+        // locked, so that the latest snapshot taken is the one that stays
+        private void UpdateMap()
+        {
+            lock (mapLock)
+            {
+                map = gameMap?.Snapshot(location) ?? MapSnapshot.Empty;
+            }
+        }
+
         /// <summary>Starts playing, through the LLM or (<paramref name="direct"/>) straight to the game.</summary>
         /// <param name="modelName">The Ollama model to use; null for the default.</param>
-        public void Start(string storyPath, bool direct, string? modelName = null)
+        /// <param name="cheat">Start with the whole map filled in, for testing it (see <see cref="StoryMap"/>).</param>
+        public void Start(string storyPath, bool direct, string? modelName = null, bool cheat = false)
         {
+            fillMap = cheat;
+            this.storyPath = storyPath;
+
             task = Task.Run(() => direct ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath, modelName));
         }
 
@@ -115,12 +154,29 @@ namespace ZorkML.UILayout
             {
                 await using ZGame game = new(storyPath);
 
-                Post(OutputKind.Game, await game.StartAsync());
+                ZText introText = await game.StartAsync();
+
+                Post(OutputKind.Game, introText);
+
+                // the opening text normally describes the starting room, as a look would
+                GameMap directMap = new();
+                directMap.Record(null, "look", game.Location, introText.Text);
 
                 // no command echo: the line goes to the game as the player typed it, and the screen shows that
-                await foreach (string line in ReadLinesAsync(game))
+                await foreach (string line in ReadLinesAsync(game, directMap))
                 {
-                    Post(OutputKind.Game, await game.SendAsync(line));
+                    bool isKey = game.InputMode == ZInputMode.Key;
+                    ZLocation? before = game.Location;
+
+                    ZText reply = await game.SendAsync(line);
+
+                    // a key isn't a way between rooms, even when a scene moves the player
+                    if (!isKey)
+                    {
+                        directMap.Record(before, line, game.Location, reply.Text);
+                    }
+
+                    Post(OutputKind.Game, reply);
                 }
             }
             catch (Exception ex)
@@ -154,7 +210,7 @@ namespace ZorkML.UILayout
                 Post(OutputKind.Info, $"\nPlaying with {session.ModelName}. Start a line with ! to send it straight " +
                                       $"to the game.\nTranscript: {session.LogPath}");
 
-                await foreach (string line in ReadLinesAsync(session.Game))
+                await foreach (string line in ReadLinesAsync(session.Game, session.Agent.Map))
                 {
                     // a key press is for the game alone: there's nothing for the model to interpret
                     if (session.Game.InputMode == ZInputMode.Key)
@@ -192,12 +248,22 @@ namespace ZorkML.UILayout
         /// The player's lines, one at a time, until the game ends or input stops. Busy is cleared while waiting for
         /// a line, and the status is updated before each wait.
         /// </summary>
-        private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game)
+        private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap)
         {
+            gameMap = playedMap;
+
+            if (fillMap)
+            {
+                Post(OutputKind.Info, await StoryMap.FillAsync(playedMap, game, storyPath)
+                    ? "\n(Cheating: the whole map is filled in.)"
+                    : "\n(The map can't be read from this game: only from Infocom's version 3 ones.)");
+            }
+
             while (!game.IsFinished)
             {
                 status = game.Status;
                 location = game.Location;
+                UpdateMap();
                 wantsKey = game.InputMode == ZInputMode.Key;
                 upperWindow = game.UpperWindow;
                 isBusy = false;
@@ -219,6 +285,7 @@ namespace ZorkML.UILayout
 
             status = game.Status;
             location = game.Location;
+            UpdateMap();
             wantsKey = false;
             upperWindow = game.UpperWindow;
         }

@@ -4,8 +4,8 @@ namespace ZorkML.UILayout
 {
     /// <summary>
     /// The window's contents: the game's status line and upper window at the top, and the game's text in a
-    /// <see cref="ConsoleView"/>, which ends with a "> " prompt to type at, as in a traditional console. Each frame it
-    /// takes the <see cref="GameRunner"/>'s new output.
+    /// <see cref="ConsoleView"/>, which ends with a "> " prompt to type at, as in a traditional console, with the map
+    /// beside it. Each frame it takes the <see cref="GameRunner"/>'s new output.
     /// </summary>
     /// <remarks>
     /// Typed text comes here (<see cref="HandleTextInput"/>): nothing in the window takes the keyboard focus, so the
@@ -19,9 +19,13 @@ namespace ZorkML.UILayout
         private const string ThinkingText = "Thinking...";
         private const string KeyText = "Press a key";
 
+        // the console's part of the width, until the divider is dragged
+        private const float ConsoleShare = 0.6f;
+
         private readonly GameRunner runner;
         private readonly UpperWindowView upperWindow;
         private readonly ConsoleView console;
+        private readonly MapView map;
         private readonly CommandHistory history = new();
 
         private readonly UIColor gameColor;
@@ -65,22 +69,68 @@ namespace ZorkML.UILayout
             VerticalAlignment = EVerticalAlignment.Stretch;
             BackgroundColor = theme.Background;
 
+            HorizontalStack top = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                BackgroundColor = theme.Surface,
+            };
+            Children.Add(top);
+
             // the game's status line and upper window, at the top as in any interpreter; hidden while there's none
             upperWindow = new UpperWindowView(layout.GetFont("MonoFont"))
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
-                BackgroundColor = theme.Surface,
+                VerticalAlignment = EVerticalAlignment.Center,
                 Padding = new LayoutPadding(8, 4),
                 Visible = false,
             };
-            Children.Add(upperWindow);
+            top.Children.Add(upperWindow);
+
+            TextToggleButton mapButton = new("Map", "Map")
+            {
+                HorizontalAlignment = EHorizontalAlignment.Right,
+                VerticalAlignment = EVerticalAlignment.Center,
+                Margin = new LayoutPadding(4, 2),
+                ToolTip = "Show or hide the map of where you've been",
+            };
+            mapButton.SetPressed(true);
+            top.Children.Add(mapButton);
 
             HorizontalStack middle = new()
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Stretch,
             };
-            Children.Add(middle);
+
+            map = new MapView
+            {
+                RoomMoved = (room, dx, dy) =>
+                {
+                    runner.MoveRoom(room, dx, dy);
+                    map!.SetMap(runner.Map);
+                },
+                RoomUnpinned = room =>
+                {
+                    runner.UnpinRoom(room);
+                    map!.SetMap(runner.Map);
+                },
+            };
+
+            HorizontalSplitPanel split = new(middle, map)
+            {
+                DefaultShare = ConsoleShare,
+                MinFirstSize = 300,
+                MinSecondSize = 150,
+            };
+            Children.Add(split);
+
+            mapButton.ClickAction = () =>
+            {
+                map.Visible = mapButton.IsPressed;
+
+                split.UpdateContentLayout();
+                split.InvalidateVisual();
+            };
 
             console = new ConsoleView
             {
@@ -107,6 +157,8 @@ namespace ZorkML.UILayout
             {
                 Layout.Current.UpdateLayout();
             }
+
+            map.SetMap(runner.Map);
 
             HandleEditingKeys(inputManager);
 

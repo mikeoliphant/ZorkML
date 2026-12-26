@@ -8,6 +8,7 @@ namespace ZorkML.UILayout
         static void Main(string[] args)
         {
             bool direct = args.Contains("--direct");
+            bool cheat = args.Contains("--cheat");
             int modelArg = Array.IndexOf(args, "--model");
             string? modelName = (modelArg >= 0 && modelArg + 1 < args.Length) ? args[modelArg + 1] : null;
             string? storyPath = args.Where((arg, i) => !arg.StartsWith("--") && (modelArg < 0 || i != modelArg + 1))
@@ -24,15 +25,16 @@ namespace ZorkML.UILayout
 
             if (storyPath == null)
             {
-                runner.Fail("Usage: ZorkML.UILayout <story file> [--direct] [--model <name>]\n" +
+                runner.Fail("Usage: ZorkML.UILayout <story file> [--direct] [--cheat] [--model <name>]\n" +
                             "  --direct        play the game yourself, with no LLM\n" +
+                            "  --cheat         start with the whole map filled in (Infocom's version 3 games only)\n" +
                             $"  --model <name>  the Ollama model to use (default {GameSession.DefaultModelName})");
             }
             else
             {
                 window.Title = $"ZorkML - {Path.GetFileNameWithoutExtension(storyPath)}";
 
-                runner.Start(storyPath, direct, modelName);
+                runner.Start(storyPath, direct, modelName, cheat);
             }
 
             window.Run();
