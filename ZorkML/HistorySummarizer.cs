@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OllamaSharp;
 using OllamaSharp.Models;
@@ -54,12 +53,7 @@ namespace ZorkML
 
             foreach (ChatMessage message in messages)
             {
-                string text = message.Role == ChatRole.Assistant ? DescribeAnswer(message.Text) : message.Text;
-
-                if (text.Length > 0)
-                {
-                    transcript.Append(text).Append("\n\n");
-                }
+                transcript.Append(message.Text).Append("\n\n");
             }
 
             transcript.Append("(End of the transcript. Now write.)");
@@ -70,27 +64,6 @@ namespace ZorkML
             string story = response.Text.Trim();
 
             return story.Length > 0 ? story : null;
-        }
-
-        /// <summary>
-        /// What the model said to the player, out of the JSON it answers with. Empty if it said nothing.
-        /// </summary>
-        private static string DescribeAnswer(string answer)
-        {
-            string text = answer;
-
-            try
-            {
-                using JsonDocument json = JsonDocument.Parse(answer);
-
-                text = json.RootElement.GetProperty("text").GetString() ?? "";
-            }
-            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
-            {
-                // not the JSON asked for: the player got to see it as it is
-            }
-
-            return text.Length > 0 ? $"[assistant: {text}]" : "";
         }
     }
 }

@@ -48,8 +48,12 @@ namespace ZorkML
         public static List<List<SavedMessage>> From(IEnumerable<List<ChatMessage>> turns) =>
             [.. turns.Select(turn => turn.Select(SavedMessage.From).ToList())];
 
+        /// <summary>
+        /// The other way around, but for exchanges with the model, which older files have: it's better off without them.
+        /// </summary>
         public static List<List<ChatMessage>> ToTurns(IEnumerable<List<SavedMessage>> turns) =>
-            [.. turns.Select(turn => turn.Select(message => message.ToChatMessage()).ToList())];
+            [.. turns.Where(turn => !turn.Any(message => message.ByModel))
+                     .Select(turn => turn.Select(message => message.ToChatMessage()).ToList())];
 
         /// <summary>Writes the history to a file. If that fails, the file is still what it was before.</summary>
         public void Write(string path)

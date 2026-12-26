@@ -83,9 +83,12 @@ namespace ZorkML
               command, answer with "none"; never suggest doing something different.
             - Turn plain-English requests into commands: "check my stuff" becomes inventory, "look around"
               becomes look, "list my spells" becomes spells.
+            - "Everything" is "all" to the parser: take all, drop all, take all from box. Don't pick one thing instead.
             - Questions get a reply and nothing else. Answer from what the game has
               already told you (the room, the inventory, earlier game text). If it hasn't said, tell the
               player so, and which command might find out (such as examining something).
+            - What an ordinary word means, you may explain in a few words even if the game hasn't. Not a word the
+              game made up.
             - Rely only on what the game has told you. Never invent rooms, objects or events. If the game hasn't
               said something, tell the player so.
             - Don't solve puzzles or make choices on the player's behalf.
@@ -97,6 +100,9 @@ namespace ZorkML
             In the earlier messages, a line starting with ">" is a command the player typed to the game, and
             the text after it is the game's reply.
             """;
+
+        /// <summary>How many exchanges between the player and the model it still gets to see.</summary>
+        private const int MaxRecentTalk = 3;
 
         private const string NoAnswer = """{"action": "none", "text": ""}""";
 
@@ -129,6 +135,10 @@ namespace ZorkML
         // the first turn is the game's opening text, which is never summarized or dropped
         private readonly List<List<ChatMessage>> history = [];
 
+        // The last things the player and the model said to each other, for "it" and "why". They aren't part of the history: with
+        // its own old answers there, the model repeats them, mistakes included.
+        private readonly List<List<ChatMessage>> recentTalk = [];
+
         // the turns that aren't in the history any more, for making better summaries some day, and what stands in for them
         private readonly List<List<ChatMessage>> pastTurns = [];
         private string? summary;
@@ -153,6 +163,9 @@ namespace ZorkML
 
         // whether the model has said something to the player since the last thing sent to the game
         private bool modelSpokeLast;
+
+        // the last command and the game's reply, also if the game didn't understand it
+        private string lastGameText = "";
 
         // stops what the model is doing in the background: summarizing, or reading ahead
         private CancellationTokenSource? background;
@@ -235,7 +248,9 @@ namespace ZorkML
             // the opening text normally describes the starting room, as a look would
             Map.Record(null, "look", game.Location, introText);
 
-            AddPlayerNote($"The game has started. Its opening text:\n{introText}");
+            lastGameText = $"The game has started. Its opening text:\n{introText}";
+
+            AddPlayerNote(lastGameText);
         }
 
         /// <summary>
@@ -272,7 +287,9 @@ namespace ZorkML
 
             if (reply.Text.Trim().Length > 0)
             {
-                AddPlayerNote($"I pressed {name} when the game asked for a key. The game printed:\n{reply}");
+                lastGameText = $"I pressed {name} when the game asked for a key. The game printed:\n{reply}";
+
+                AddPlayerNote(lastGameText);
             }
 
             return game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply;
@@ -304,9 +321,16 @@ namespace ZorkML
                 {
                     Log($"DECLINED: {suggested}");
 
-                    AddPlayerNote("(I said no.)");
+                    AddTalk([new ChatMessage(ChatRole.User, "(I said no.)")]);
 
                     return "";
+                }
+
+                // Passed over: with it still among the last things said, the model tends to suggest it again for whatever
+                // comes next. The player may ask about it, though.
+                if (!IsQuestion(playerInput))
+                {
+                    recentTalk.RemoveAt(recentTalk.Count - 1);
                 }
             }
 
@@ -323,7 +347,7 @@ namespace ZorkML
                 }
 
                 // if the model was the last to speak, only it can tell what "it" is ("x it"), and a yes or no may be for it
-                bool isForModel = modelSpokeLast && (shortcut.IsAnswer || HasPronoun(shortcut.Command));
+                bool isForModel = modelSpokeLast && (shortcut.IsAnswer || RefersBack(shortcut.Command));
 
                 if (!isForModel)
                 {
@@ -335,7 +359,13 @@ namespace ZorkML
                 playerInput = shortcut.IsAnswer ? playerInput : shortcut.Command;
             }
 
+            if (!isForGame)
+            {
+                playerInput = shortcuts.ReplaceEverything(playerInput);
+            }
+
             string? attempt = null;
+            string attemptReply = "";
             string note;
 
             // what the history keeps of the player's side: not the note, which is only of use for this request
@@ -385,6 +415,7 @@ namespace ZorkML
                 if (!question)
                 {
                     said = DescribeCommand(attempt, gameReply);
+                    attemptReply = gameReply.Text.Trim();
                 }
 
                 note = $"(This was sent to the game as the command \"{attempt}\" first. No game time passed, so the " +
@@ -405,6 +436,12 @@ namespace ZorkML
 
             (string reply, string answer) =
                 await AskModelAsync(playerInput, note, attempt, question ? replyOnlyOptions : anyStepOptions);
+
+            // the player has just seen that
+            if (reply == attemptReply)
+            {
+                reply = "";
+            }
 
             Log($"REPLY: {reply}");
 
@@ -437,7 +474,7 @@ namespace ZorkML
         /// </summary>
         private async Task<string?> ResolvePronounAsync(string playerInput)
         {
-            if (!modelSpokeLast || !HasPronoun(playerInput))
+            if (!modelSpokeLast || !RefersBack(playerInput))
             {
                 return null;
             }
@@ -482,12 +519,15 @@ namespace ZorkML
         private async Task<(string Reply, string Answer)> AskModelAsync(string playerInput, string note,
             string? playerCommand, ChatOptions options)
         {
-            string state = await DescribeStateAsync();
+            string state = $"The game's status line: {DescribeStatus()}\n\n{await DescribeStateAsync()}".Trim();
 
-            if (state.Length > 0)
+            // "what does that mean?" is mostly about this, and what the player and the model said comes after it otherwise
+            if (options == replyOnlyOptions && !modelSpokeLast && lastGameText.Length > 0)
             {
-                Log($"STATE:\n{state}");
+                state += $"\n\nThe last thing that happened in the game, just now:\n{lastGameText}";
             }
+
+            Log($"STATE:\n{state}");
 
             // while the model is summarizing it can't answer, and with the summary it has less to read
             if (newSummary != null)
@@ -497,7 +537,7 @@ namespace ZorkML
                 TakeNewSummary();
             }
 
-            List<ChatMessage> turn = [new(ChatRole.User, $"[{DescribeStatus()}]\n{playerInput}\n\n{note}")];
+            List<ChatMessage> turn = [new(ChatRole.User, $"{playerInput}\n\n{note}")];
 
             for (int step = 0; step < MaxSuggestionsPerRequest; step++)
             {
@@ -564,12 +604,12 @@ namespace ZorkML
                 return $"You can't suggest \"{verb}\". The player can type \"!{command}\" themselves.";
             }
 
-            if (string.Equals(command, playerCommand, StringComparison.OrdinalIgnoreCase))
+            if (WithoutArticles(command) == WithoutArticles(playerCommand))
             {
                 return "It's what the player typed.";
             }
 
-            if (HasPronoun(playerCommand) && HasPronoun(command))
+            if (RefersBack(playerCommand) && RefersBack(command))
             {
                 return "It still has a pronoun in it, instead of the name of the thing.";
             }
@@ -587,9 +627,23 @@ namespace ZorkML
 
         private static readonly string[] Pronouns = ["it", "them", "him", "her"];
 
-        private static bool HasPronoun(string input) =>
-            input.Split([' ', '.', ',', '!'], StringSplitOptions.RemoveEmptyEntries)
-                 .Any(word => Pronouns.Contains(word, StringComparer.OrdinalIgnoreCase));
+        /// <summary>
+        /// Whether a line has a pronoun for something from before. In "take the amulet and examine it", the line itself says
+        /// what it stands for, which the game can tell.
+        /// </summary>
+        private static bool RefersBack(string input)
+        {
+            string firstPart = input.Split([" and ", " then ", ",", "."], StringSplitOptions.RemoveEmptyEntries)
+                                    .FirstOrDefault("");
+
+            return Words(firstPart).Any(word => Pronouns.Contains(word));
+        }
+
+        private static string WithoutArticles(string command) =>
+            string.Join(' ', Words(command).Where(word => word is not ("the" or "a" or "an")));
+
+        private static string[] Words(string input) =>
+            input.ToLowerInvariant().Split([' ', '.', ',', '!'], StringSplitOptions.RemoveEmptyEntries);
 
         private static readonly string[] QuestionWords =
         [
@@ -616,6 +670,13 @@ namespace ZorkML
                 first = first[..^2];
             }
 
+            // "do what the frogs said" and "have a look around" are requests, unlike "do I need it" and "have I been here"
+            if (first.ToLowerInvariant() is "do" or "have" &&
+                Words(input).ElementAtOrDefault(1) is "a" or "an" or "what" or "it" or "that" or "this" or "some")
+            {
+                return false;
+            }
+
             return QuestionWords.Contains(first, StringComparer.OrdinalIgnoreCase);
         }
 
@@ -624,8 +685,15 @@ namespace ZorkML
         {
             List<ChatMessage> messages = PromptWith(summary, history);
 
+            // after the history, so that its changing doesn't make the model read that again
+            if (recentTalk.Count > 0)
+            {
+                messages.Add(new ChatMessage(ChatRole.User, "(The last things you and I said to each other:)"));
+                messages.AddRange(recentTalk.SelectMany(exchange => exchange));
+            }
+
             // the state goes with the current request only, so history doesn't fill up with old copies of it
-            messages.Add(state.Length > 0 ? new ChatMessage(ChatRole.User, $"{state}\n\n{turn[0].Text}") : turn[0]);
+            messages.Add(new ChatMessage(ChatRole.User, $"{state}\n\nThe player says:\n{turn[0].Text}"));
             messages.AddRange(turn.Skip(1));
 
             ChatResponse response = await chatClient.GetResponseAsync(messages, options);
@@ -655,25 +723,35 @@ namespace ZorkML
         /// </summary>
         /// <remarks>
         /// "Acted" means game time passed or the location changed. Games don't advance time for input their parser
-        /// couldn't make sense of, such as unknown words or objects that aren't there. Without status values
-        /// (V4+), there's no way to tell unless the player moved, so the game is assumed to have acted. Saving and restoring
-        /// count too, though they take no time.
+        /// couldn't make sense of, such as unknown words or objects that aren't there. Without status values (V4+), it's
+        /// whether the parser understands the command, tried out in the shadow game first. Saving and restoring count too,
+        /// though they take no time.
         /// </remarks>
         private async Task<(ZText Reply, bool Acted)> RunCommandAsync(string command)
         {
             ZStatusLine? before = game.Status;
             ZLocation? beforeRoom = game.Location;
 
+            bool isUnderstood = true;
+
+            if (before == null && shadow != null && await shadow.CheckAsync(game, command) is ParserCheck check)
+            {
+                isUnderstood = check.Understood;
+            }
+
             ZText reply = await game.SendAsync(command);
 
             modelSpokeLast = false;
             lastCommand = command;
+            lastGameText = DescribeCommand(command, reply);
 
             ZStatusLine? after = game.Status;
             ZLocation? afterRoom = game.Location;
 
-            bool acted = before == null || after == null || game.IsFinished || game.WasSaved || game.WasRestored ||
-                         after.TurnsOrMinutes != before.TurnsOrMinutes || afterRoom != beforeRoom;
+            bool tookTime = (before == null || after == null) ? isUnderstood
+                                                              : after.TurnsOrMinutes != before.TurnsOrMinutes;
+
+            bool acted = tookTime || game.IsFinished || game.WasSaved || game.WasRestored || afterRoom != beforeRoom;
 
             Map.RecordTurn(game, beforeRoom, command, reply.Text);
 
@@ -724,11 +802,21 @@ namespace ZorkML
         private static string DescribeCommand(string command, ZText reply) => $"> {command}\n{reply}";
 
         /// <summary>
-        /// Adds something the model answered to the history: only what the player said and the answer, without the
-        /// instructions and corrections that went with them.
+        /// Remembers for a while what the player said and what the model answered, without the instructions and corrections
+        /// that went with them.
         /// </summary>
         private void AddExchange(string said, string answer) =>
-            AddTurn([new ChatMessage(ChatRole.User, said), new ChatMessage(ChatRole.Assistant, answer)]);
+            AddTalk([new ChatMessage(ChatRole.User, said), new ChatMessage(ChatRole.Assistant, answer)]);
+
+        private void AddTalk(List<ChatMessage> exchange)
+        {
+            recentTalk.Add(exchange);
+
+            if (recentTalk.Count > MaxRecentTalk)
+            {
+                recentTalk.RemoveAt(0);
+            }
+        }
 
         private void AddPlayerNote(string text) => AddTurn([new ChatMessage(ChatRole.User, text)]);
 
@@ -925,6 +1013,8 @@ namespace ZorkML
 
                 history.Clear();
                 history.AddRange(SavedHistory.ToTurns(saved.Turns));
+
+                recentTalk.Clear();
 
                 pastTurns.Clear();
                 pastTurns.AddRange(SavedHistory.ToTurns(saved.PastTurns ?? []));

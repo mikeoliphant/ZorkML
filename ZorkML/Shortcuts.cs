@@ -47,6 +47,9 @@ namespace ZorkML
         private static readonly string[] Again = ["again", "g"];
         private static readonly string[] Oops = ["oops", "o"];
 
+        // the verbs that "everything" is replaced after
+        private static readonly string[] TakesAll = ["take", "get", "drop", "put"];
+
         private readonly GameDictionary dictionary;
 
         /// <param name="Command">What to send to the game, or null if there's nothing to send.</param>
@@ -92,6 +95,11 @@ namespace ZorkML
                 rest = "";
             }
 
+            if (word == "look" && rest.Equals("around", StringComparison.OrdinalIgnoreCase))
+            {
+                rest = "";
+            }
+
             if (rest.ToLowerInvariant() is "on" or "off" && Switches.Contains(word))
             {
                 return new Result($"{word} {rest}");
@@ -130,6 +138,33 @@ namespace ZorkML
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Puts "all" in place of "everything" right after a verb such as "take", for games that only know "all". Any other
+        /// line comes back as it is.
+        /// </summary>
+        public string ReplaceEverything(string input)
+        {
+            string[] parts = input.Trim().Split(' ', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            if (parts.Length < 2 || !TakesAll.Contains(parts[0].ToLowerInvariant()))
+            {
+                return input;
+            }
+
+            string word = parts[1].TrimEnd('.', '!', ',');
+
+            if (!word.Equals("everything", StringComparison.OrdinalIgnoreCase) || dictionary.Knows(word) ||
+                !dictionary.Knows("all"))
+            {
+                return input;
+            }
+
+            // with whatever came after the word
+            parts[1] = "all" + parts[1][word.Length..];
+
+            return string.Join(' ', parts);
         }
 
         /// <summary>The first of some words for the same thing that the game knows, or else the one the player typed.</summary>
