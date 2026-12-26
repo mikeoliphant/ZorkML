@@ -115,7 +115,6 @@ namespace ZorkML
 
         // the first turn is the game's opening text, which is never dropped
         private readonly List<List<ChatMessage>> history = [];
-        private readonly LearnedWords learnedWords = new();
 
         // made for the first line, when the game has started
         private Shortcuts? shortcuts;
@@ -123,8 +122,8 @@ namespace ZorkML
         // the last command sent to the game, for "again" and "oops"
         private string? lastCommand;
 
-        // the command the player has been asked about, and what they typed that the game didn't understand
-        private (string Command, string PlayerCommand)? suggestion;
+        // the command the player has been asked about
+        private string? suggestion;
 
         // whether the model has said something to the player since the last thing sent to the game
         private bool modelSpokeLast;
@@ -178,7 +177,7 @@ namespace ZorkML
         /// Raised for each command sent to the game, with the game's reply (styled, for a front end to show; its
         /// plain text is what the model sees). The flag is true when the command is the player's input as typed,
         /// which a front end has already shown, so it needn't show the command again. It's false for a suggestion
-        /// the player accepted, or when a learned word was substituted.
+        /// the player accepted, or for a command that was repeated or corrected.
         /// </summary>
         public event Action<string, ZText, bool>? CommandExecuted;
 
@@ -244,13 +243,13 @@ namespace ZorkML
 
             // a suggestion is only open for the very next line: anything but yes or no is handled as usual. "n" isn't no,
             // but north.
-            if (suggestion is (string suggested, string playerCommand))
+            if (suggestion is string suggested)
             {
                 suggestion = null;
 
                 if (IsAnswer(playerInput, "y", "yes"))
                 {
-                    await AcceptSuggestionAsync(suggested, playerCommand);
+                    await AcceptSuggestionAsync(suggested);
 
                     return "";
                 }
@@ -301,16 +300,11 @@ namespace ZorkML
                 return resolved;
             }
 
-            // anything but a question goes to the game first, with any learned word substitutions applied. The model
+            // anything but a question goes to the game first. The model
             // only gets it if the game didn't act on it, which shows as no game time passing.
             if (isForGame || !playerInput.Contains('?'))
             {
-                attempt = isForGame ? playerInput : learnedWords.Apply(playerInput);
-
-                if (attempt != playerInput)
-                {
-                    Log($"SUBSTITUTED: {playerInput} → {attempt}");
-                }
+                attempt = playerInput;
 
                 string? commandBefore = lastCommand;
 
@@ -329,7 +323,7 @@ namespace ZorkML
                 // the model answers a question, so the game's "I don't know the word..." isn't shown for one
                 if (done || !question)
                 {
-                    CommandExecuted?.Invoke(attempt, gameReply, attempt == playerInput);
+                    CommandExecuted?.Invoke(attempt, gameReply, true);
                 }
 
                 if (done)
@@ -460,7 +454,7 @@ namespace ZorkML
 
                 if (problem == null)
                 {
-                    suggestion = (text, playerCommand);
+                    suggestion = text;
 
                     return ($"Try \"{text}\"? (y for yes)", turn);
                 }
@@ -475,10 +469,9 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Sends a command the model suggested, now that the player has said yes to it, and learns from it if it
-        /// differs from the player's own command in one word.
+        /// Sends a command the model suggested, now that the player has said yes to it.
         /// </summary>
-        private async Task AcceptSuggestionAsync(string command, string playerCommand)
+        private async Task AcceptSuggestionAsync(string command)
         {
             Log($"ACCEPTED: {command}");
 
@@ -488,17 +481,6 @@ namespace ZorkML
 
             AddPlayerNote($"I said yes to your suggestion, so this command went to the game: {command}\n" +
                           $"The game replied:\n{reply}");
-
-            // what "it" stands for changes all the time
-            if (HasPronoun(playerCommand))
-            {
-                return;
-            }
-
-            if (learnedWords.Learn(playerCommand, command) is (string word, string replacement))
-            {
-                Log($"LEARNED: {word} → {replacement}");
-            }
         }
 
         /// <summary>
