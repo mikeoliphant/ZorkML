@@ -5,3 +5,6 @@
 [submodule "Dependencies/UILayout"]
 	path = Dependencies/UILayout
 	url = https://github.com/mikeoliphant/UILayout
+[submodule "Dependencies/SpeechRecognition"]
+	path = Dependencies/SpeechRecognition
+	url = https://github.com/mikeoliphant/SpeechRecognition
