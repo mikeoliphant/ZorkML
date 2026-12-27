@@ -475,7 +475,7 @@ namespace ZorkML
 
             if (!isForGame)
             {
-                playerInput = shortcuts.ReplaceEverything(playerInput);
+                playerInput = shortcuts.UseKnownWords(playerInput);
             }
 
             string? attempt = null;

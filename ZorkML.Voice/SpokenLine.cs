@@ -105,7 +105,7 @@ namespace ZorkML.Voice
                 return new SpokenLine(SpokenKind.Command, line);
             }
 
-            ParserCheck? check = await shadow.CheckAsync(game, shortcuts.ReplaceEverything(line));
+            ParserCheck? check = await shadow.CheckAsync(game, shortcuts.UseKnownWords(line));
 
             if (check is not { Understood: false })
             {
@@ -118,7 +118,7 @@ namespace ZorkML.Voice
 
             if (withoutCommas != line)
             {
-                ParserCheck? plainCheck = await shadow.CheckAsync(game, shortcuts.ReplaceEverything(withoutCommas));
+                ParserCheck? plainCheck = await shadow.CheckAsync(game, shortcuts.UseKnownWords(withoutCommas));
 
                 if (plainCheck is { Understood: true })
                 {
@@ -128,7 +128,7 @@ namespace ZorkML.Voice
 
             if (words.Correct(line) is string corrected)
             {
-                ParserCheck? correctedCheck = await shadow.CheckAsync(game, shortcuts.ReplaceEverything(corrected));
+                ParserCheck? correctedCheck = await shadow.CheckAsync(game, shortcuts.UseKnownWords(corrected));
 
                 if (correctedCheck is { Understood: true })
                 {

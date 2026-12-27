@@ -140,7 +140,7 @@ namespace ZorkML.Server
         public void Read(string text) => reading = Task.WhenAll(reading, SayAsync(text));
 
         /// <summary>Has the phone say something, after what it's saying already. Returns when it has, or was stopped.</summary>
-        public async Task SayAsync(string text)
+        private async Task SayAsync(string text)
         {
             int startTurn = turn;
 

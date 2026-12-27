@@ -191,10 +191,6 @@ namespace ZorkML.Server
                 return "";
             }
 
-            // silence would seem broken
-            bool isForModel = line.Kind is SpokenKind.Question or SpokenKind.Unclear or SpokenKind.Summary;
-            Task filler = (isForModel && phone != null) ? phone.SayAsync("Let me think.") : Task.CompletedTask;
-
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
             string input = line.Kind == SpokenKind.Incomplete ? "!" + line.Text : line.Text;
 
@@ -210,8 +206,6 @@ namespace ZorkML.Server
 
                 reply = "The model isn't answering.";
             }
-
-            await filler;
 
             isOfferOpen = LineInterpreter.IsOffer(reply);
 

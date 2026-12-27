@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace ZorkML
 {
     /// <summary>
@@ -49,6 +51,9 @@ namespace ZorkML
 
         // the verbs that "everything" is replaced after
         private static readonly string[] TakesAll = ["take", "get", "drop", "put"];
+
+        // between two commands
+        private static readonly Regex AndThen = new(@",?\s+and\s+then,?\s+", RegexOptions.IgnoreCase);
 
         private readonly GameDictionary dictionary;
 
@@ -148,10 +153,14 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Puts "all" in place of "everything" right after a verb such as "take", for games that only know "all". Any other
-        /// line comes back as it is.
+        /// Puts a line in words that the game knows, where there's another one for the same thing: "then" for "and then" between
+        /// commands, and "all" for "everything". Any other line comes back as it is.
         /// </summary>
-        public string ReplaceEverything(string input)
+        public string UseKnownWords(string input) =>
+            ReplaceEverything(dictionary.Knows("then") ? AndThen.Replace(input, " then ") : input);
+
+        /// <summary>Puts "all" in place of "everything" right after a verb such as "take", for games that only know "all".</summary>
+        private string ReplaceEverything(string input)
         {
             const string Everything = "everything";
 
