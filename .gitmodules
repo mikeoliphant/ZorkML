@@ -8,3 +8,6 @@
 [submodule "Dependencies/SpeechRecognition"]
 	path = Dependencies/SpeechRecognition
 	url = https://github.com/mikeoliphant/SpeechRecognition
+[submodule "Dependencies/audio.cpp"]
+	path = Dependencies/audio.cpp
+	url = https://github.com/0xShug0/audio.cpp
