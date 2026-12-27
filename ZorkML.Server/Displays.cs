@@ -18,6 +18,8 @@ namespace ZorkML.Server
         private readonly List<DisplayLink> links = [];
         private readonly Queue<(VoiceText Kind, ZText Text)> recentTexts = new();
         private byte[] map = MapMessage.Write(MapSnapshot.Empty);
+        private VoiceState state = VoiceState.NoPhone;
+        private string upperWindow = "";
 
         /// <summary>A client has connected: it gets all there is to show, now and from then on.</summary>
         public void Add(VoiceConnection connection)
@@ -33,6 +35,8 @@ namespace ZorkML.Server
                     link.Show(kind, text);
                 }
 
+                link.ShowUpperWindow(upperWindow);
+                link.ShowState(state);
                 link.ShowMap(map);
 
                 links.Add(link);
@@ -57,6 +61,44 @@ namespace ZorkML.Server
                 foreach (DisplayLink link in links)
                 {
                     link.Show(kind, text);
+                }
+            }
+        }
+
+        /// <summary>Shows the lines at the top of the game's screen, if they're any different.</summary>
+        public void ShowUpperWindow(string lines)
+        {
+            lock (displaysLock)
+            {
+                if (lines == upperWindow)
+                {
+                    return;
+                }
+
+                upperWindow = lines;
+
+                foreach (DisplayLink link in links)
+                {
+                    link.ShowUpperWindow(lines);
+                }
+            }
+        }
+
+        /// <summary>Shows whether the player can say something now, if that has changed.</summary>
+        public void ShowState(VoiceState newState)
+        {
+            lock (displaysLock)
+            {
+                if (newState == state)
+                {
+                    return;
+                }
+
+                state = newState;
+
+                foreach (DisplayLink link in links)
+                {
+                    link.ShowState(newState);
                 }
             }
         }

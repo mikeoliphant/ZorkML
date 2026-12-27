@@ -107,7 +107,10 @@ namespace ZorkML
         private static readonly string[] SummaryRequests =
             ["summary", "recap", "summarize", "give me a summary", "summarize the story", "the story so far", "story so far"];
 
-        private const string RecapOffer = "Would you like a summary of the story so far? (y for yes)";
+        private const string RecapOffer = "Would you like a summary of the story so far?";
+
+        /// <summary>For after an offer (<see cref="IsOfferOpen"/>), where the player has a keyboard to answer with.</summary>
+        public const string OfferHint = " (y for yes)";
 
         // It comes after the same messages as a question does, so that the model doesn't have to read the history again for
         // either.
@@ -257,6 +260,9 @@ namespace ZorkML
         /// read when the game is restored. Null, the default, for none.
         /// </summary>
         public string? HistoryPath { get; set; }
+
+        /// <summary>Whether the player has just been offered something, and can say yes to it with the next line.</summary>
+        public bool IsOfferOpen => suggestion != null || isRecapOffered;
 
         /// <summary>Everything in the game so far, oldest first, including what the model only has a summary of.</summary>
         public IReadOnlyList<string> HistoryTexts => [.. pastTurns.Concat(history).SelectMany(turn => turn).Select(message => message.Text)];
@@ -648,6 +654,7 @@ namespace ZorkML
             AnnounceLoading();
 
             List<ChatMessage> turn = [new(ChatRole.User, $"{playerInput}\n\n{note}")];
+            bool hasAsked = false;
 
             for (int step = 0; step < MaxSuggestionsPerRequest; step++)
             {
@@ -674,6 +681,21 @@ namespace ZorkML
 
                 turn.Add(new ChatMessage(ChatRole.Assistant, raw));
 
+                // "Did you mean the lamp?" can't be answered with yes, which a suggestion can. If it insists, so be it.
+                if (action == "reply" && playerCommand != null && options == anyStepOptions && !hasAsked &&
+                    step < MaxSuggestionsPerRequest - 1 && text.TrimEnd().EndsWith('?'))
+                {
+                    hasAsked = true;
+
+                    Log($"ASKED: {text}");
+
+                    turn.Add(new ChatMessage(ChatRole.User, "(The player hasn't seen that, and can't answer a question of " +
+                        "yours. If you can tell which command they meant, suggest that whole command. Otherwise reply " +
+                        "without asking anything.)"));
+
+                    continue;
+                }
+
                 if (action != "suggest" || playerCommand == null || options == replyOnlyOptions)
                 {
                     // something that isn't the JSON asked for comes back as a reply, even where only a suggestion will do
@@ -688,7 +710,7 @@ namespace ZorkML
                 {
                     suggestion = text;
 
-                    return ($"Try \"{text}\"? (y for yes)", raw);
+                    return ($"Try \"{text}\"?", raw);
                 }
 
                 Log($"REJECTED: {text}: {problem}");

@@ -33,9 +33,6 @@ namespace ZorkML.Voice
         public Task<SpokenLine> InterpretAsync(string heard, bool isOfferOpen) =>
             SpokenLine.FromAsync(heard, isOfferOpen, game, shadow, shortcuts, words);
 
-        /// <summary>Whether a reply of the model's ends with an offer.</summary>
-        public static bool IsOffer(string reply) => reply.EndsWith(SpeechText.OfferEnd);
-
         public ValueTask DisposeAsync() => shadow.DisposeAsync();
     }
 }

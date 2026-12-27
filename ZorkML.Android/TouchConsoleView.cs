@@ -11,6 +11,22 @@ namespace ZorkML.Android
 
         private float lastY;
 
+        // null before the first time
+        private bool? hasPrompt;
+
+        /// <summary>Shows a ">" after the text, or not: it's for when the player can say something.</summary>
+        public void ShowPrompt(bool isShown)
+        {
+            if (isShown == hasPrompt)
+            {
+                return;
+            }
+
+            hasPrompt = isShown;
+
+            SetTail([StoryText.Prompt(isShown)]);
+        }
+
         public override bool HandleTouch(in Touch touch)
         {
             switch (touch.TouchState)

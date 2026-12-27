@@ -34,6 +34,7 @@ namespace ZorkML.Android
         private volatile (VoiceModel Model, string Name)[] narrators = [];
         private volatile bool isMuted;
         private volatile MapSnapshot map = MapSnapshot.Empty;
+        private volatile string[] upperWindow = [];
 
         // the game that was connected to last
         private string? gameId;
@@ -70,6 +71,10 @@ namespace ZorkML.Android
         /// <summary>What the PC is doing.</summary>
         public VoiceState State => state;
 
+        /// <summary>Whether the player can say something now, here or to the phone. Also while something is being read, as they can
+        /// talk over that.</summary>
+        public bool IsWaitingForSpeech => IsConnected && !IsMuted && State is VoiceState.Listening or VoiceState.Hearing;
+
         /// <summary>Why there's no connection, if there isn't one.</summary>
         public string Problem => problem;
 
@@ -78,6 +83,10 @@ namespace ZorkML.Android
 
         /// <summary>The map. It stays when the connection is lost.</summary>
         public MapSnapshot Map => map;
+
+        /// <summary>The lines at the top of the game's screen, such as its status line. They stay when the connection is
+        /// lost.</summary>
+        public string[] UpperWindow => upperWindow;
 
         /// <summary>How to read. A change is heard from the next sentence on, or the next text if it's another voice.</summary>
         public VoiceSettings Settings
@@ -290,7 +299,8 @@ namespace ZorkML.Android
             {
             }
 
-            state = VoiceState.Listening;
+            // a display is told
+            state = parts.HasFlag(ClientParts.Microphone) ? VoiceState.Listening : VoiceState.NoPhone;
             problem = "Lost the connection";
             connection = talking;
 
@@ -332,6 +342,12 @@ namespace ZorkML.Android
                     map = MapMessage.Read(content);
                     break;
 
+                case VoiceMessage.UpperWindow:
+                    string lines = VoiceConnection.TextOf(content);
+
+                    upperWindow = lines.Length > 0 ? lines.Split('\n') : [];
+                    break;
+
                 case VoiceMessage.ClearText:
                     texts.Enqueue((VoiceText.Info, null));
                     break;
@@ -344,6 +360,7 @@ namespace ZorkML.Android
                         texts.Enqueue((VoiceText.Info, null));
 
                         map = MapSnapshot.Empty;
+                        upperWindow = [];
                     }
 
                     gameId = id;

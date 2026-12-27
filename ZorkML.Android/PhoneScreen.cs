@@ -27,6 +27,7 @@ namespace ZorkML.Android
         private readonly FittedTextBlock status;
         private readonly Func<bool, float?> getMapShare;
         private readonly Action<bool, float?> setMapShare;
+        private readonly UpperWindowView upperWindow;
         private readonly TouchConsoleView console;
         private readonly MapView map;
         private readonly TextButton stopButton;
@@ -88,6 +89,16 @@ namespace ZorkML.Android
             };
 
             map = new MapView();
+
+            // the game's status line; hidden while there's none
+            upperWindow = new UpperWindowView(layout.GetFont("MonoFont"), layout.GetFont("SmallMonoFont"))
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                Padding = new LayoutPadding(8, 4),
+                BackgroundColor = theme.Surface,
+                Visible = false,
+            };
+            Children.Add(upperWindow);
 
             split = CreateSplit();
             Children.Add(split);
@@ -182,7 +193,16 @@ namespace ZorkML.Android
                 ShowText(text.Kind, text.Text);
             }
 
+            console.ShowPrompt(client.IsWaitingForSpeech);
+
             map.SetMap(client.Map);
+
+            // a change in its height moves everything below it
+            if (upperWindow.SetLines(client.UpperWindow))
+            {
+                UpdateContentLayout();
+                InvalidateVisual();
+            }
 
             bool isSpeaking = client.IsSpeaking;
 

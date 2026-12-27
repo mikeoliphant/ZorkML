@@ -20,7 +20,6 @@ namespace ZorkML.Server
         private ZText printed = ZText.Empty;
 
         private ZText lastSaid;
-        private bool isOfferOpen;
         private bool hasBegun;
 
         private VoiceGame(GameSession session, string storyPath, WhisperRecognizer recognizer, Vocabulary vocabulary)
@@ -35,6 +34,7 @@ namespace ZorkML.Server
 
             Displays.Show(VoiceText.Game, lastSaid);
             Displays.ShowMap(Map);
+            Displays.ShowUpperWindow(UpperWindow);
 
             session.Agent.CommandExecuted += (_, reply, _) =>
             {
@@ -57,6 +57,9 @@ namespace ZorkML.Server
 
         public string LogPath => session.LogPath;
 
+        // the status line, and what else the game shows at the top
+        private string UpperWindow => string.Join("\n", session.Game.UpperWindow);
+
         private MapSnapshot Map => session.Agent.Map.Snapshot(session.Game.Location);
 
         public static async Task<VoiceGame> StartAsync(string storyPath, LlamaServer server, WhisperRecognizer recognizer,
@@ -74,6 +77,7 @@ namespace ZorkML.Server
 
             await phone.ShowAsync(VoiceText.Game, lastSaid);
             await phone.ShowMapAsync(Map);
+            await phone.ShowUpperWindowAsync(UpperWindow);
 
             // read only once: after a lost connection, the player knows where they were
             NoteRoom();
@@ -101,7 +105,7 @@ namespace ZorkML.Server
         {
             string heard = await recognizer.RecognizeAsync(utterance.Samples, interpreter.Prompt);
 
-            return (heard, await interpreter.InterpretAsync(heard, isOfferOpen));
+            return (heard, await interpreter.InterpretAsync(heard, session.Agent.IsOfferOpen));
         }
 
         /// <summary>Notes something that was heard, also if it's ignored: it's the only way to find out later what goes wrong.</summary>
@@ -142,6 +146,7 @@ namespace ZorkML.Server
 
             NoteRoom();
             await ShowMapAsync();
+            await ShowUpperWindowAsync();
 
             ZText text = printed.Append($"\n{reply}").Trim();
 
@@ -194,22 +199,16 @@ namespace ZorkML.Server
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
             string input = line.Kind == SpokenKind.Incomplete ? "!" + line.Text : line.Text;
 
-            string reply;
-
             try
             {
-                reply = await session.RespondAsync(input);
+                return await session.RespondAsync(input);
             }
             catch (HttpRequestException ex)
             {
                 Console.WriteLine($"The model failed: {ex.Message}");
 
-                reply = "The model isn't answering.";
+                return "The model isn't answering.";
             }
-
-            isOfferOpen = LineInterpreter.IsOffer(reply);
-
-            return reply;
         }
 
         private static bool IsSame(string heard, string line) =>
@@ -232,6 +231,18 @@ namespace ZorkML.Server
             if (phone != null)
             {
                 await phone.ShowMapAsync(map);
+            }
+        }
+
+        private async Task ShowUpperWindowAsync()
+        {
+            string lines = UpperWindow;
+
+            Displays.ShowUpperWindow(lines);
+
+            if (phone != null)
+            {
+                await phone.ShowUpperWindowAsync(lines);
             }
         }
 

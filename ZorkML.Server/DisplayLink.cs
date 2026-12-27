@@ -1,3 +1,4 @@
+using System.Text;
 using System.Threading.Channels;
 using ZorkML.Voice;
 
@@ -37,6 +38,10 @@ namespace ZorkML.Server
         public void Clear() => Add(VoiceMessage.ClearText, []);
 
         public void Show(VoiceText kind, ZText text) => Add(VoiceMessage.Text, TextMessage.Write(kind, text));
+
+        public void ShowUpperWindow(string lines) => Add(VoiceMessage.UpperWindow, Encoding.UTF8.GetBytes(lines));
+
+        public void ShowState(VoiceState state) => Add(VoiceMessage.State, [(byte)state]);
 
         /// <param name="map">The content of a <see cref="VoiceMessage.Map"/>.</param>
         public void ShowMap(byte[] map)

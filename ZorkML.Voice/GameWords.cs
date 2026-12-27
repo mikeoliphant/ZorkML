@@ -7,7 +7,7 @@ namespace ZorkML.Voice
     public class GameWords
     {
         private const string Examples =
-            "Playing a text adventure. North. Take the lamp. Examine it. Go southwest. Open the door. Inventory. Where am I?";
+            "Playing a text adventure. North. Take the lamp. Examine it. Go southwest. Open the door. Inventory. Save. Restore. Where am I?";
 
         // more than this doesn't fit in the prompt, where a made-up name takes more room than other words
         private const int MaxNames = 30;

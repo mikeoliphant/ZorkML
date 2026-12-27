@@ -133,7 +133,9 @@ namespace ZorkMLConsole
 
                 if (!string.IsNullOrWhiteSpace(reply))
                 {
-                    WriteColored($"Assistant: {reply}\n", ConsoleColor.Yellow);
+                    string hint = session.Agent.IsOfferOpen ? GameAgent.OfferHint : "";
+
+                    WriteColored($"Assistant: {reply}{hint}\n", ConsoleColor.Yellow);
                 }
             }
         }

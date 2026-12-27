@@ -36,6 +36,7 @@
     <ImageFont Include="Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
     <ImageFont Include="Fonts\Inter-Italic.ttf" Name="GameFontItalic" Size="14" />
     <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="MonoFont" Size="13" />
+    <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="SmallMonoFont" Size="10" />
     <ImageSource Include="Icons\*.svg" NamePrefix="Icon" ForceWhite="true" Size="24" />
   </ItemGroup>
 

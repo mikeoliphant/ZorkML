@@ -1,12 +1,8 @@
-using System.Text.RegularExpressions;
-
 namespace ZorkML.Voice
 {
     /// <summary>Makes text for reading aloud out of text to look at.</summary>
     public class SpeechText
     {
-        internal const string OfferEnd = "(y for yes)";
-
         /// <summary>At the end of a paragraph's last line: Unicode's paragraph separator, as an empty line means a heading.</summary>
         internal const char ParagraphEnd = '\u2029';
 
@@ -17,12 +13,10 @@ namespace ZorkML.Voice
 
         /// <summary>
         /// A text as it should be read: each line ends a sentence, a room's name has an empty line after it, which makes it a
-        /// heading, a paragraph ends with <see cref="ParagraphEnd"/>, and there are no keys to press.
+        /// heading, and a paragraph ends with <see cref="ParagraphEnd"/>.
         /// </summary>
         public string Format(string text)
         {
-            text = Regex.Replace(text, @"\s*" + Regex.Escape(OfferEnd), "");
-
             List<string> lines = [];
             bool isAfterHeading = false;
 

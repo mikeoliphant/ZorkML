@@ -66,7 +66,6 @@ namespace ZorkML.UILayout
         private LineInterpreter? interpreter;
         private volatile string speechPrompt = "";
         private string lastSaid = "";
-        private bool isOfferOpen;
 
         /// <summary>Something for the game's task to handle.</summary>
         /// <param name="Understood">For something that was said: called if it was a line for the game.</param>
@@ -311,11 +310,9 @@ namespace ZorkML.UILayout
 
                     string reply = await session.RespondAsync(line);
 
-                    isOfferOpen = LineInterpreter.IsOffer(reply);
-
                     if (!string.IsNullOrWhiteSpace(reply))
                     {
-                        PostSpoken(OutputKind.Reply, ZText.Plain(reply));
+                        PostSpoken(OutputKind.Reply, ZText.Plain(reply), session.Agent.IsOfferOpen ? GameAgent.OfferHint : "");
                     }
                 }
             }
@@ -430,7 +427,7 @@ namespace ZorkML.UILayout
                 return null;
             }
 
-            SpokenLine line = await interpreter.InterpretAsync(said.Text, isOfferOpen);
+            SpokenLine line = await interpreter.InterpretAsync(said.Text, session?.Agent.IsOfferOpen == true);
 
             // also what was rejected: it's the only way to find out later what goes wrong
             session?.Agent.Log($"HEARD: {said.Text} ({line.Kind}{(said.IsOverVoice ? ", over the voice" : "")})");
@@ -499,13 +496,14 @@ namespace ZorkML.UILayout
         }
 
         /// <summary>Posts something that's also read aloud, and can be repeated.</summary>
-        private void PostSpoken(OutputKind kind, ZText text)
+        /// <param name="hint">Only shown, after the text.</param>
+        private void PostSpoken(OutputKind kind, ZText text, string hint = "")
         {
             string speech = speechText.Format(text.Text);
 
             lastSaid = $"{lastSaid}\n{speech}".Trim();
 
-            Post(kind, text, speech);
+            Post(kind, text.Append(hint), speech);
         }
 
         private void Post(OutputKind kind, ZText text, string speech = "") => output.Enqueue(new OutputEntry(kind, text, speech));

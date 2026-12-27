@@ -180,7 +180,7 @@ namespace ZorkML.UILayout
             bar.Children.Add(new UIElement { HorizontalAlignment = EHorizontalAlignment.Stretch });
 
             // the game's status line and upper window, at the top as in any interpreter; hidden while there's none
-            upperWindow = new UpperWindowView(layout.GetFont("MonoFont"))
+            upperWindow = new UpperWindowView(layout.GetFont("MonoFont"), layout.GetFont("SmallMonoFont"))
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 Padding = new LayoutPadding(8, 4),

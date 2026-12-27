@@ -60,13 +60,15 @@ namespace ZorkML.Server
             }
             finally
             {
+                game.Displays.ShowState(VoiceState.NoPhone);
+
                 finished.TrySetResult();
             }
         }
 
         private async Task PlayUntilGoneAsync(VoiceGame game)
         {
-            Task receiving = ReceiveAsync();
+            Task receiving = ReceiveAsync(game);
 
             await SendAsync(connection.SendAsync(VoiceMessage.Game, game.Id));
 
@@ -107,7 +109,7 @@ namespace ZorkML.Server
 
             // over the voice, it may well be nothing: the phone isn't told before that's known
             isThinking = !utterance.WhileSpeaking;
-            await ShowStateAsync();
+            await ShowStateAsync(game);
 
             (string heardText, SpokenLine line) = await game.RecognizeAsync(utterance);
 
@@ -122,7 +124,7 @@ namespace ZorkML.Server
                 StopReading();
 
                 isThinking = true;
-                await ShowStateAsync();
+                await ShowStateAsync(game);
 
                 await game.HandleAsync(line);
 
@@ -133,7 +135,7 @@ namespace ZorkML.Server
             }
 
             isThinking = false;
-            await ShowStateAsync();
+            await ShowStateAsync(game);
         }
 
         /// <summary>Has the phone read something, after what it's reading already, and doesn't wait for it.</summary>
@@ -174,6 +176,8 @@ namespace ZorkML.Server
             SendAsync(connection.SendAsync(VoiceMessage.Text, TextMessage.Write(kind, text)));
 
         public Task ShowMapAsync(MapSnapshot map) => SendAsync(connection.SendAsync(VoiceMessage.Map, MapMessage.Write(map)));
+
+        public Task ShowUpperWindowAsync(string lines) => SendAsync(connection.SendAsync(VoiceMessage.UpperWindow, lines));
 
         /// <summary>Loads the PC's voice that the player wants, if it's another one, and tells them if it can't be.</summary>
         private async Task LoadVoiceAsync()
@@ -245,7 +249,7 @@ namespace ZorkML.Server
 
         void ISpeaker.StopSpeaking() => _ = SendAsync(connection.SendAsync(VoiceMessage.StopSpeaking, ""));
 
-        private async Task ReceiveAsync()
+        private async Task ReceiveAsync(VoiceGame game)
         {
             while (await connection.ReceiveAsync() is (VoiceMessage type, byte[] content))
             {
@@ -254,7 +258,7 @@ namespace ZorkML.Server
                     case VoiceMessage.Audio:
                         Listen(content);
 
-                        await ShowStateAsync();
+                        await ShowStateAsync(game);
                         break;
 
                     case VoiceMessage.Voice when VoiceSettings.Parse(VoiceConnection.TextOf(content)) is VoiceSettings changed:
@@ -292,8 +296,8 @@ namespace ZorkML.Server
             talk.Listen(samples);
         }
 
-        /// <summary>Tells the phone what's going on, if that has changed.</summary>
-        private async Task ShowStateAsync()
+        /// <summary>Tells the phone and the displays what's going on, if that has changed.</summary>
+        private async Task ShowStateAsync(VoiceGame game)
         {
             VoiceState state = isThinking ? VoiceState.Thinking
                              : talk.IsHearing ? VoiceState.Hearing
@@ -305,6 +309,8 @@ namespace ZorkML.Server
             }
 
             shownState = state;
+
+            game.Displays.ShowState(state);
 
             await SendAsync(connection.SendAsync(VoiceMessage.State, new[] { (byte)state }));
         }

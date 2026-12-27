@@ -38,6 +38,7 @@
     <Compile Include="..\ZorkML\ZText.cs" Link="ZText.cs" />
     <Compile Include="..\ZorkML.UILayout\ConsoleView.cs" Link="ConsoleView.cs" />
     <Compile Include="..\ZorkML.UILayout\MapView.cs" Link="MapView.cs" />
+    <Compile Include="..\ZorkML.UILayout\UpperWindowView.cs" Link="UpperWindowView.cs" />
     <Compile Include="..\ZorkML.UILayout\GameColors.cs" Link="GameColors.cs" />
     <Compile Include="..\ZorkML.UILayout\ThemeColors.cs" Link="ThemeColors.cs" />
   </ItemGroup>
@@ -49,6 +50,8 @@
 
   <ItemGroup>
     <ImageFont Include="..\ZorkML.UILayout\Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
+    <ImageFont Include="..\ZorkML.UILayout\Fonts\JetBrainsMono-Bold.ttf" Name="MonoFont" Size="13" />
+    <ImageFont Include="..\ZorkML.UILayout\Fonts\JetBrainsMono-Bold.ttf" Name="SmallMonoFont" Size="10" />
   </ItemGroup>
 
   <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />

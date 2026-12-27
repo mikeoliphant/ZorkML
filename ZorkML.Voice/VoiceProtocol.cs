@@ -37,7 +37,7 @@ namespace ZorkML.Voice
         /// <summary>From the PC: stop talking.</summary>
         StopSpeaking = 11,
 
-        /// <summary>From the PC: what it's doing, as a <see cref="VoiceState"/>.</summary>
+        /// <summary>From the PC, to a phone and to displays: what it's doing, as a <see cref="VoiceState"/>.</summary>
         State = 12,
 
         /// <summary>From the PC: text to show (see <see cref="TextMessage"/>).</summary>
@@ -73,6 +73,10 @@ namespace ZorkML.Voice
         /// <summary>From the PC, to a phone, before anything to show: an id of the game being played, as text. With another one than
         /// the last time, what the phone still shows is from another game. Apps from before this ignore it.</summary>
         Game = 21,
+
+        /// <summary>From the PC: the lines at the top of the game's screen, such as its status line, as text. Apps from before this
+        /// ignore it.</summary>
+        UpperWindow = 22,
     }
 
     /// <summary>What a client is for the game. The PC takes those with all of these, one at a time, and any number of those
@@ -143,6 +147,9 @@ namespace ZorkML.Voice
 
         /// <summary>Working out what was said, or what to answer.</summary>
         Thinking,
+
+        /// <summary>Only for displays: there's no phone to talk to.</summary>
+        NoPhone,
     }
 
     public enum VoiceText : byte
