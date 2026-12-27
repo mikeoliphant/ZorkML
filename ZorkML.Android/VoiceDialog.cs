@@ -50,10 +50,6 @@ namespace ZorkML.Android
             processor.HighlightOn = false;
             processor.DesiredWidth = ProcessorWidth;
 
-            // only Pocket TTS needs it
-            TextToggleButton warmUp = CreateToggle("On", "Off", settings.IsWarmedUp,
-                isOn => Change(settings => settings with { IsWarmedUp = isOn }));
-
             DropDown<VoiceModel> models = new() { DesiredWidth = NarratorWidth };
 
             models.SetItems(VoiceProtocol.Models, VoiceProtocol.Models.ToList().FindIndex(item => item.Model == settings.Model));
@@ -69,7 +65,6 @@ namespace ZorkML.Android
             rows.Children.Add(CreateRow("Model:", models));
             rows.Children.Add(CreateRow("Runs on:", processor));
             rows.Children.Add(CreateRow("Narrator:", narrators));
-            rows.Children.Add(CreateRow("Warm up:", warmUp));
 
             rows.Children.Add(CreateRow("Join sentences:", CreateToggle("On", "Off", settings.IsJoined,
                 isOn => Change(settings => settings with { IsJoined = isOn }))));
@@ -83,8 +78,6 @@ namespace ZorkML.Android
 
                 narrators.NoSelectionText = names.Count > 0 ? "Default" : client.IsConnected ? "None on the PC" : "Not connected";
                 narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(client.Settings.Narrator));
-
-                warmUp.Enabled = models.Value == VoiceModel.PocketTts;
             }
         }
 

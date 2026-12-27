@@ -45,7 +45,8 @@ namespace ZorkML.Voice
         /// Changes to the model that the settings ask for, if it's another one, from the next sentence on. If that fails, the
         /// one before stays.
         /// </summary>
-        public void Load(VoiceSettings settings)
+        /// <param name="onChanged">Called when the next sentence is the new one's. The old one may still be speaking.</param>
+        public void Load(VoiceSettings settings, Action? onChanged = null)
         {
             lock (loadLock)
             {
@@ -58,25 +59,26 @@ namespace ZorkML.Voice
 
                 IVoice next = Load(wanted.Model, wanted.IsOnGraphicsCard);
 
-                IVoice? last;
+                IVoice? last = voice;
 
-                lock (voiceLock)
-                {
-                    last = voice;
-                    voice = next;
-                }
-
+                voice = next;
                 loaded = wanted;
 
-                last?.Dispose();
+                onChanged?.Invoke();
+
+                // once it has finished what it's saying
+                lock (voiceLock)
+                {
+                    last?.Dispose();
+                }
             }
         }
 
-        public void Speak(string sentence, string narrator, bool isWarmedUp, Func<ReadOnlySpan<float>, bool> onAudio)
+        public void Speak(string sentence, string narrator, Func<ReadOnlySpan<float>, bool> onAudio)
         {
             lock (voiceLock)
             {
-                voice?.Speak(sentence, narrator, isWarmedUp, onAudio);
+                voice?.Speak(sentence, narrator, onAudio);
             }
         }
 

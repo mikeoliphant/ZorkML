@@ -36,9 +36,6 @@ namespace ZorkML
         /// <summary>Whose voice to read with; null for a default.</summary>
         public string? Narrator { get; set; }
 
-        /// <summary>Whether the voice says something before each sentence that isn't heard, for a better start.</summary>
-        public bool IsVoiceWarmedUp { get; set; }
-
         /// <summary>Whether several sentences are read in one go.</summary>
         public bool AreSentencesJoined { get; set; }
 

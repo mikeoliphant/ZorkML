@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 
 namespace ZorkML.Voice
 {
@@ -12,21 +11,8 @@ namespace ZorkML.Voice
         // what the microphone still gives of the voice after it has ended
         private static readonly TimeSpan EchoTail = TimeSpan.FromMilliseconds(300);
 
-        // A heading, such as a room's name, stands out by these: the voice can't be told to emphasize something
-        private const float HeadingGain = 1.4f;
-        private const float PauseBeforeHeading = 0.4f;
-        private const float PauseAfterHeading = 0.8f;
-
-        // besides what the voice itself leaves after a sentence
-        private const float PauseAfterParagraph = 0.4f;
-
-        // How long before the sound runs out the next has to be there
-        private const double SpareSeconds = 0.3;
-
-        // the voice's speed is measured with texts of at least this length: short ones take longer for each letter
-        private const int MinMeasuredLength = 40;
-
         private readonly ISpeaker speaker;
+        private readonly SpeechMaker maker;
         private readonly Segmenter segmenter = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource> beingSaid = new();
 
@@ -34,20 +20,17 @@ namespace ZorkML.Voice
         private readonly SemaphoreSlim speaking = new(1);
 
         private volatile StopListener? stopListener;
-        private volatile VoiceSettings settings;
         private volatile CancellationTokenSource? stopping;
         private volatile bool isClosed;
         private long spokeUntil;
         private int lastNumber;
 
-        // how long the voice takes before the first sound, for each letter of a text; 0 until it's known
-        private double secondsPerLetter;
-
         /// <param name="settings">How the player wants the text to be read.</param>
         public VoiceLink(ISpeaker speaker, VoiceSettings settings)
         {
             this.speaker = speaker;
-            this.settings = settings;
+
+            maker = new SpeechMaker(speaker) { Settings = settings };
 
             speaker.Ended += number =>
             {
@@ -73,12 +56,15 @@ namespace ZorkML.Voice
         /// <summary>Whether to listen for "stop" while something is being said.</summary>
         public bool CanStopByVoice { get; set; }
 
-        /// <summary>How to read. A change counts from the next sentence.</summary>
+        /// <summary>How to read. Another narrator is heard from the next sentence on.</summary>
         public VoiceSettings Settings
         {
-            get => settings;
-            set => settings = value;
+            get => maker.Settings;
+            set => maker.Settings = value;
         }
+
+        /// <summary>Says that <see cref="Voice"/> speaks with another model now, to have it heard from the next sentence on.</summary>
+        public void ChangeVoice() => maker.ChangeVoice();
 
         public bool IsSpeaking => !beingSaid.IsEmpty;
 
@@ -146,9 +132,9 @@ namespace ZorkML.Voice
 
                 if (!stop.IsCancellationRequested)
                 {
-                    if (Voice is IVoice voice && settings.Source == VoiceSource.PC)
+                    if (Voice is IVoice voice && Settings.Source == VoiceSource.PC)
                     {
-                        speech = Task.Run(() => Speak(voice, number, text,
+                        speech = Task.Run(() => maker.Speak(voice, number, text,
                             () => stop.IsCancellationRequested || said.Task.IsCompleted));
                     }
                     else
@@ -195,115 +181,6 @@ namespace ZorkML.Voice
             foreach (TaskCompletionSource said in beingSaid.Values)
             {
                 said.TrySetResult();
-            }
-        }
-
-        /// <summary>Speaks, playing it while it's being made.</summary>
-        private void Speak(IVoice voice, int number, string text, Func<bool> isOver)
-        {
-            // when what's been made so far will have been played
-            Stopwatch clock = Stopwatch.StartNew();
-            double soundEnd = 0;
-
-            try
-            {
-                bool isFirst = true;
-                bool isNewParagraph = false;
-
-                foreach (SpokenPart part in SentenceSplitter.Split(text, settings.IsJoined))
-                {
-                    if (part.IsHeading && !isFirst)
-                    {
-                        Play(new float[(int)(PauseBeforeHeading * voice.SampleRate)], 1);
-                    }
-                    else if (isNewParagraph)
-                    {
-                        Play(new float[(int)(PauseAfterParagraph * voice.SampleRate)], 1);
-                    }
-
-                    if (isOver())
-                    {
-                        break;
-                    }
-
-                    string rest = part.Text;
-
-                    while (rest.Length > 0 && !isOver())
-                    {
-                        string next = rest;
-                        double untilSilence = soundEnd - clock.Elapsed.TotalSeconds - SpareSeconds;
-
-                        rest = "";
-
-                        // It would be silent in the middle of the text: better a part of the sentence in time
-                        if (!isFirst && !part.IsHeading && secondsPerLetter > 0 && next.Length * secondsPerLetter > untilSilence)
-                        {
-                            (next, rest) = SentenceSplitter.Cut(next, (int)(Math.Max(0, untilSilence) / secondsPerLetter));
-                        }
-
-                        SpeakPart(next, part.IsHeading ? HeadingGain : 1);
-                    }
-
-                    if (part.IsHeading)
-                    {
-                        Play(new float[(int)(PauseAfterHeading * voice.SampleRate)], 1);
-                    }
-
-                    isFirst = false;
-                    isNewParagraph = part.EndsParagraph;
-                }
-            }
-            finally
-            {
-                speaker.Complete(number);
-            }
-
-            void SpeakPart(string spoken, float gain)
-            {
-                // for each part, so that a change is heard at once
-                VoiceSettings current = settings;
-                Stopwatch making = Stopwatch.StartNew();
-                bool hasSound = false;
-
-                voice.Speak(spoken, current.Narrator, current.IsWarmedUp, samples =>
-                {
-                    if (!hasSound && spoken.Length >= MinMeasuredLength)
-                    {
-                        secondsPerLetter = making.Elapsed.TotalSeconds / spoken.Length;
-                    }
-
-                    hasSound = true;
-
-                    return Play(samples, gain);
-                });
-            }
-
-            bool Play(ReadOnlySpan<float> samples, float gain)
-            {
-                if (isOver())
-                {
-                    return false;
-                }
-
-                soundEnd = Math.Max(soundEnd, clock.Elapsed.TotalSeconds) + (double)samples.Length / voice.SampleRate;
-
-                if (gain == 1)
-                {
-                    speaker.Play(number, voice.SampleRate, samples);
-
-                    return true;
-                }
-
-                float[] louder = new float[samples.Length];
-
-                for (int i = 0; i < louder.Length; i++)
-                {
-                    louder[i] = Math.Clamp(samples[i] * gain, -1f, 1f);
-                }
-
-                speaker.Play(number, voice.SampleRate, louder);
-
-                return true;
             }
         }
     }

@@ -17,6 +17,10 @@ namespace ZorkML.Server
         private readonly Channel<Utterance> heard = Channel.CreateUnbounded<Utterance>();
         private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        // how long the phone gets to answer
+        private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(5);
+
+        private volatile TaskCompletionSource<int>? dropping;
         private volatile bool isThinking;
         private VoiceState? shownState;
 
@@ -118,7 +122,7 @@ namespace ZorkML.Server
 
             try
             {
-                await Task.Run(() => voice.Load(talk.Settings));
+                await Task.Run(() => voice.Load(talk.Settings, talk.ChangeVoice));
             }
             catch (Exception ex)
             {
@@ -157,6 +161,20 @@ namespace ZorkML.Server
             SendAsync(connection.SendAsync(VoiceMessage.Speech, message)).Wait();
         }
 
+        void ISpeaker.MarkPlace(int number, int place) =>
+            SendAsync(connection.SendAsync(VoiceMessage.Place, number, $"{place}")).Wait();
+
+        int ISpeaker.DropFromNextPlace(int number)
+        {
+            TaskCompletionSource<int> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            dropping = answer;
+
+            SendAsync(connection.SendAsync(VoiceMessage.DropSpeech, number)).Wait();
+
+            return answer.Task.Wait(MaxWait) ? answer.Task.Result : -1;
+        }
+
         // the phone says when it has played it all
         void ISpeaker.Complete(int number) => SendAsync(connection.SendAsync(VoiceMessage.SpeechComplete, number)).Wait();
 
@@ -179,6 +197,10 @@ namespace ZorkML.Server
 
                         // not waited for: the microphone's sound keeps coming
                         _ = LoadVoiceAsync();
+                        break;
+
+                    case VoiceMessage.SpeechDropped:
+                        dropping?.TrySetResult(VoiceConnection.NumberedTextOf(content).Number);
                         break;
 
                     case VoiceMessage.SpeechEnded:

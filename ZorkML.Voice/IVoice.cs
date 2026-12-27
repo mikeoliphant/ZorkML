@@ -13,8 +13,7 @@ namespace ZorkML.Voice
         /// when it was told to stop. A second caller waits for the first.
         /// </summary>
         /// <param name="narrator">One of <see cref="Narrators"/>. For anything else, a default.</param>
-        /// <param name="isWarmedUp">Whether to say something first that isn't handed over, for a better start.</param>
         /// <param name="onAudio">Takes mono samples from -1 to 1. False stops.</param>
-        void Speak(string sentence, string narrator, bool isWarmedUp, Func<ReadOnlySpan<float>, bool> onAudio);
+        void Speak(string sentence, string narrator, Func<ReadOnlySpan<float>, bool> onAudio);
     }
 }

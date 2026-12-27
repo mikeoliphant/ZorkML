@@ -52,7 +52,7 @@ namespace ZorkML.Voice
             model = new SpeechModel(file, "kokoro_tts", "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
 
             // the first time takes longer, which the player shouldn't have to wait for
-            Speak("Ready.", DefaultNarrator, false, _ => true);
+            Speak("Ready.", DefaultNarrator, _ => true);
         }
 
         public static IReadOnlyList<string> AllNarrators { get; } = [.. IdsByNarrator.Keys];
@@ -61,8 +61,7 @@ namespace ZorkML.Voice
 
         public IReadOnlyList<string> Narrators => AllNarrators;
 
-        /// <param name="isWarmedUp">Does nothing: its sentences start well.</param>
-        public void Speak(string sentence, string narrator, bool isWarmedUp, Func<ReadOnlySpan<float>, bool> onAudio)
+        public void Speak(string sentence, string narrator, Func<ReadOnlySpan<float>, bool> onAudio)
         {
             string voiceId = IdsByNarrator.GetValueOrDefault(narrator) ?? IdsByNarrator[DefaultNarrator];
 

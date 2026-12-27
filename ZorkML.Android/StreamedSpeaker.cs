@@ -11,6 +11,8 @@ namespace ZorkML.Android
         // how long the end of a text can take to be heard after it was all handed over
         private static readonly TimeSpan MaxTail = TimeSpan.FromSeconds(2);
 
+        private const int NoPlace = -1;
+
         private readonly Lock speechLock = new();
 
         private Speech? current;
@@ -64,8 +66,44 @@ namespace ZorkML.Android
                     new Thread(() => Play(speech)) { Name = "Speech", IsBackground = true }.Start();
                 }
 
-                current.Waiting.Enqueue(samples);
+                current.Waiting.AddLast((samples, NoPlace));
                 current.Changed.Set();
+            }
+        }
+
+        /// <summary>Marks a place between the samples of a text. Before the first of them, there's nothing to mark.</summary>
+        public void MarkPlace(int number, int place)
+        {
+            lock (speechLock)
+            {
+                if (current?.Number == number)
+                {
+                    current.Waiting.AddLast(([], place));
+                }
+            }
+        }
+
+        /// <summary>Drops the samples that are waiting, from the first place among them.</summary>
+        /// <returns>The place, or -1 if there's none.</returns>
+        public int DropFromNextPlace(int number)
+        {
+            lock (speechLock)
+            {
+                if (current?.Number != number || current.Waiting.All(item => item.Place == NoPlace))
+                {
+                    return NoPlace;
+                }
+
+                int next = current.Waiting.First(item => item.Place != NoPlace).Place;
+
+                while (current.Waiting.Last!.Value.Place != next)
+                {
+                    current.Waiting.RemoveLast();
+                }
+
+                current.Waiting.RemoveLast();
+
+                return next;
             }
         }
 
@@ -177,14 +215,19 @@ namespace ZorkML.Android
 
             while (!speech.IsOver)
             {
-                byte[]? samples;
+                byte[]? samples = null;
                 bool isComplete;
 
                 lock (speechLock)
                 {
                     isComplete = speech.IsComplete;
 
-                    speech.Waiting.TryDequeue(out samples);
+                    if (speech.Waiting.First != null)
+                    {
+                        samples = speech.Waiting.First.Value.Samples;
+
+                        speech.Waiting.RemoveFirst();
+                    }
                 }
 
                 if (samples != null)
@@ -253,7 +296,8 @@ namespace ZorkML.Android
 
             public int SampleRate { get; } = sampleRate;
 
-            public Queue<byte[]> Waiting { get; } = new();
+            /// <summary>What's to be played, with the places marked in between, which have no samples.</summary>
+            public LinkedList<(byte[] Samples, int Place)> Waiting { get; } = new();
 
             /// <summary>Set when there's something new for the thread that plays it.</summary>
             public AutoResetEvent Changed { get; } = new(false);

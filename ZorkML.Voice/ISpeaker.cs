@@ -13,6 +13,14 @@ namespace ZorkML.Voice
         /// <param name="samples">Mono, from -1 to 1.</param>
         void Play(int number, int sampleRate, ReadOnlySpan<float> samples);
 
+        /// <summary>Marks where a text has got to, between two calls of <see cref="Play"/>.</summary>
+        /// <param name="place">Counts up from 0. It's used again after it was dropped.</param>
+        void MarkPlace(int number, int place);
+
+        /// <summary>Drops what hasn't been played yet of a text, from the first place that hasn't been reached.</summary>
+        /// <returns>That place, or -1 if there's none and nothing was dropped.</returns>
+        int DropFromNextPlace(int number);
+
         /// <summary>That was all of a text: it ends when it has been played.</summary>
         void Complete(int number);
 

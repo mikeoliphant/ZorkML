@@ -182,7 +182,7 @@ namespace ZorkML.UILayout
         }
 
         private static VoiceSettings VoiceSettingsOf(AppSettings settings) =>
-            new(VoiceSource.PC, settings.Narrator ?? "", settings.IsVoiceWarmedUp, settings.AreSentencesJoined, ModelOf(settings),
+            new(VoiceSource.PC, settings.Narrator ?? "", settings.AreSentencesJoined, ModelOf(settings),
                 settings.IsVoiceOnGraphicsCard);
 
         /// <summary>Loads the models and opens the device, as needed for what's on now.</summary>
@@ -197,7 +197,7 @@ namespace ZorkML.UILayout
                     if (isReading && !voice.IsFor(talk.Settings))
                     {
                         // if it fails, there may still be the one before
-                        isReading &= TryLoad("the voice", () => voice.Load(talk.Settings)) || voice.IsLoaded;
+                        isReading &= TryLoad("the voice", () => voice.Load(talk.Settings, talk.ChangeVoice)) || voice.IsLoaded;
                     }
 
                     if (isListening && recognizer == null)

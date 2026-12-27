@@ -36,6 +36,12 @@ namespace ZorkML.UILayout
         private int current;
         private volatile int lastEnded;
 
+        // where the places marked in the current text are in the ring, by position
+        private readonly List<(int Place, long Position)> places = [];
+
+        // A place has to be this far ahead to drop what comes after it, as the audio thread may be about to play it
+        private const float MinSecondsAhead = 0.1f;
+
         private CancellationTokenSource? listening;
 
         public event Action<int>? Ended;
@@ -137,6 +143,42 @@ namespace ZorkML.UILayout
                         Volatile.Write(ref written, written + 1);
                     }
                 }
+            }
+        }
+
+        public void MarkPlace(int number, int place)
+        {
+            lock (speechLock)
+            {
+                if (number != current)
+                {
+                    current = number;
+
+                    places.Clear();
+                }
+
+                places.Add((place, written));
+            }
+        }
+
+        public int DropFromNextPlace(int number)
+        {
+            lock (speechLock)
+            {
+                long earliest = Volatile.Read(ref played) + (long)(MinSecondsAhead * deviceRate);
+                int index = number <= lastEnded ? -1 : places.FindIndex(place => place.Position >= earliest);
+
+                if (index < 0)
+                {
+                    return -1;
+                }
+
+                (int next, long position) = places[index];
+
+                Volatile.Write(ref written, position);
+                places.RemoveRange(index, places.Count - index);
+
+                return next;
             }
         }
 

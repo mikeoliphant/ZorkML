@@ -22,6 +22,10 @@ namespace ZorkML.Voice
         /// <see cref="VoiceSettings"/>.</summary>
         Voice = 4,
 
+        /// <summary>From the phone, always after <see cref="DropSpeech"/>: the place it dropped the speech from, or -1 if it didn't
+        /// drop any.</summary>
+        SpeechDropped = 5,
+
         /// <summary>From the PC: say this, with the phone's own voice. A number, then the text. A heading has an empty line after
         /// it.</summary>
         Say = 10,
@@ -46,6 +50,14 @@ namespace ZorkML.Voice
         /// <summary>From the PC, once at the start: who its voice can speak as, a line for each. That's the
         /// <see cref="VoiceModel"/>, a tab, and the narrator's name. A model that isn't on the PC has none.</summary>
         Narrators = 16,
+
+        /// <summary>From the PC, between the parts of its <see cref="Speech"/>: a place where that can be dropped from. The
+        /// speech's number, then the place's, as text.</summary>
+        Place = 17,
+
+        /// <summary>From the PC: drop the speech with this number that hasn't been played, from the next <see cref="Place"/> on. Other
+        /// speech follows instead.</summary>
+        DropSpeech = 18,
     }
 
     public enum VoiceSource : byte
@@ -66,33 +78,25 @@ namespace ZorkML.Voice
 
     /// <summary>How the player wants the text to be read.</summary>
     /// <param name="Narrator">For the PC's voice: who it speaks as. Empty for its default.</param>
-    /// <param name="IsWarmedUp">For the PC's voice: whether it says something before each sentence that isn't heard, as the
-    /// first word often comes out wrong.</param>
     /// <param name="IsJoined">For the PC's voice: whether it reads several sentences in one go, but for the first.</param>
     /// <param name="Model">For the PC's voice: the speech model.</param>
     /// <param name="IsOnGraphicsCard">For the PC's voice: whether it runs on the graphics card, and not on the CPU.</param>
-    public record VoiceSettings(VoiceSource Source = VoiceSource.PC, string Narrator = "", bool IsWarmedUp = false, bool IsJoined = false,
+    public record VoiceSettings(VoiceSource Source = VoiceSource.PC, string Narrator = "", bool IsJoined = false,
                                 VoiceModel Model = VoiceModel.PocketTts, bool IsOnGraphicsCard = false)
     {
-        public override string ToString() => $"{Source}\n{Narrator}\n{IsWarmedUp}\n{IsJoined}\n{Model}\n{IsOnGraphicsCard}";
+        public override string ToString() => $"{Source}\n{Narrator}\n{IsJoined}\n{Model}\n{IsOnGraphicsCard}";
 
-        /// <summary>From <see cref="ToString"/>, or null if it's something else. What the phone saved before there was a choice
-        /// of models doesn't have the last two.</summary>
+        /// <summary>From <see cref="ToString"/>, or null if it's something else.</summary>
         public static VoiceSettings? Parse(string text)
         {
-            if (text.Split('\n') is not [string source, string narrator, string isWarmedUp, string isJoined, .. string[] rest] ||
-                !Enum.TryParse(source, out VoiceSource whose) || !bool.TryParse(isWarmedUp, out bool warmedUp) ||
-                !bool.TryParse(isJoined, out bool joined))
+            if (text.Split('\n') is not [string source, string narrator, string isJoined, string model, string isOnGraphicsCard] ||
+                !Enum.TryParse(source, out VoiceSource whose) || !bool.TryParse(isJoined, out bool joined) ||
+                !Enum.TryParse(model, out VoiceModel which) || !bool.TryParse(isOnGraphicsCard, out bool onGraphicsCard))
             {
                 return null;
             }
 
-            VoiceSettings settings = new(whose, narrator, warmedUp, joined);
-
-            return rest is [string model, string isOnGraphicsCard] && Enum.TryParse(model, out VoiceModel which) &&
-                bool.TryParse(isOnGraphicsCard, out bool onGraphicsCard)
-                ? settings with { Model = which, IsOnGraphicsCard = onGraphicsCard }
-                : settings;
+            return new VoiceSettings(whose, narrator, joined, which, onGraphicsCard);
         }
     }
 
@@ -117,7 +121,7 @@ namespace ZorkML.Voice
 
     public static class VoiceProtocol
     {
-        public const string Version = "4";
+        public const string Version = "5";
 
         public const int DefaultPort = 27480;
 

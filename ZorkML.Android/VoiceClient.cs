@@ -245,6 +245,18 @@ namespace ZorkML.Android
                         BinaryPrimitives.ReadInt32LittleEndian(content.AsSpan(sizeof(int))), content[HeaderSize..]);
                     break;
 
+                case VoiceMessage.Place:
+                    (int markedNumber, string place) = VoiceConnection.NumberedTextOf(content);
+
+                    pcSpeaker.MarkPlace(markedNumber, int.Parse(place));
+                    break;
+
+                case VoiceMessage.DropSpeech:
+                    int dropped = pcSpeaker.DropFromNextPlace(VoiceConnection.NumberedTextOf(content).Number);
+
+                    _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechDropped, dropped));
+                    break;
+
                 case VoiceMessage.SpeechComplete:
                     pcSpeaker.Complete(VoiceConnection.NumberedTextOf(content).Number);
                     break;

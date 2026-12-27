@@ -81,10 +81,6 @@ namespace ZorkML.UILayout
             processor.SetPressed(settings.IsVoiceOnGraphicsCard);
             processor.ClickAction = () => ChangeVoice(() => settings.IsVoiceOnGraphicsCard = processor.IsPressed);
 
-            TextToggleButton warmUp = CreateToggle(settings.IsVoiceWarmedUp,
-                "For Pocket TTS: say something before each sentence that isn't heard, as the first word can come out wrong",
-                isOn => ChangeVoice(() => settings.IsVoiceWarmedUp = isOn));
-
             DropDown<VoiceModel> models = new() { DesiredWidth = NarratorWidth };
 
             models.SetItems(VoiceProtocol.Models, VoiceProtocol.Models.ToList().FindIndex(item => item.Model == VoiceControl.ModelOf(settings)));
@@ -100,7 +96,6 @@ namespace ZorkML.UILayout
             rows.Children.Add(CreateRow("Voice:", models));
             rows.Children.Add(CreateRow("Voice runs on:", processor));
             rows.Children.Add(CreateRow("Narrator:", narrators));
-            rows.Children.Add(CreateRow("Warm up voice:", warmUp));
 
             rows.Children.Add(CreateRow("Join sentences:", CreateToggle(settings.AreSentencesJoined,
                 "Read several sentences in one go",
@@ -119,8 +114,6 @@ namespace ZorkML.UILayout
                 List<string> names = [.. voice.NarratorsOf(models.Value)];
 
                 narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(settings.Narrator ?? ""));
-
-                warmUp.Enabled = models.Value == VoiceModel.PocketTts;
             }
 
             void ChangeVoice(Action change)

@@ -115,19 +115,17 @@ It needs some models, which you download yourself. For listening:
 - [ggml-small.en.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.en.bin) for Whisper, which works out what you said. Put it in a "whisper" folder in `%LOCALAPPDATA%` (on Linux, `~/.local/share`), or, for the server, say where it is with `--whisper`
 - [vosk-model-small-en-us-0.15](https://alphacephei.com/vosk/models) for Vosk, which listens for "stop". Unzip it in `%LOCALAPPDATA%\vosk` (on Linux, `~/.cache/vosk`). It is optional: without it, there is still a key or a button for that
 
-For reading, one of these, or both to choose between:
+For reading, one of these, or both to choose between. They need audio.cpp, which you [build first](#the-voices). The models are in its format:
 
-- [Pocket TTS](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2), as packed for sherpa-onnx. Unpack it, and put its files in `%LOCALAPPDATA%\pocket-tts` (on Linux, `~/.local/share/pocket-tts`), or, for the server, say where they are with `--voice`
-- One or more recordings of voices to read with, 10 seconds long, such as [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero). Put them in a `narrators` folder in that one, named as you want to see them in the app (`Stuart Bell.wav`)
-- [Kokoro](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Kokoro-82M-GGUF): `kokoro-82m-bf16.gguf`, in the format of audio.cpp. Put it in `%LOCALAPPDATA%\kokoro`, or, for the server, say where its folder is with `--kokoro`. It has narrators of its own. It needs audio.cpp, which you [build first](#kokoro)
+- [Pocket TTS](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/PocketTTS-GGUF/english): `pocket-tts-english-bf16.gguf`. Put it in `%LOCALAPPDATA%\pocket-tts`, or, for the server, say where its folder is with `--voice`. It speaks with the voices of recordings, which go in a `narrators` folder in that one: one or more, up to 10 seconds long, such as [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero), named as you want to see them in the app (`Stuart Bell.wav`)
+- [Kokoro](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Kokoro-82M-GGUF): `kokoro-82m-bf16.gguf`. Put it in `%LOCALAPPDATA%\kokoro`, or, for the server, say where its folder is with `--kokoro`. It has narrators of its own
 
 The voice has some options, which you can change during a game:
 
 - Voice: Pocket TTS or Kokoro
-- Voice runs on: the CPU or the graphics card, for Kokoro. Pocket TTS always runs on the CPU
+- Voice runs on: the CPU or the graphics card
 - Narrator: who to sound like. With Pocket TTS, these are your recordings, and some work better than others
-- Warm up: with Pocket TTS, the first word of a sentence often comes out garbled. This has the voice say something before it, which you don't hear. It takes a little longer to start
-- Join sentences: read several sentences in one go, so there are fewer first words
+- Join sentences: read several sentences in one go
 
 What you can say, besides what you would type (pause after each command):
 
@@ -188,9 +186,9 @@ dotnet build ZorkML.slnx -c Release
 
 The solution includes the Android app, which needs .NET's Android workload (`dotnet workload install android`). Without it, build the project you want instead, such as `ZorkML.UILayout`.
 
-## Kokoro
+## The voices
 
-The Kokoro voice needs [audio.cpp](https://github.com/0xShug0/audio.cpp). Without it, everything else works. To build it on Windows, you need Visual Studio with C++, CMake, Ninja and the [Vulkan SDK](https://vulkan.lunarg.com/). Do this before building ZorkML:
+The voices need [audio.cpp](https://github.com/0xShug0/audio.cpp). Without it, everything else works. To build it on Windows, you need Visual Studio with C++, CMake, Ninja and the [Vulkan SDK](https://vulkan.lunarg.com/). Do this before building ZorkML:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
@@ -202,10 +200,11 @@ powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
 - [OllamaSharp](https://github.com/awaescher/OllamaSharp) - talking to Ollama
 - [Whisper.net](https://github.com/sandrohanea/whisper.net), [Vosk](https://alphacephei.com/vosk/) and [SpeechRecognition](https://github.com/mikeoliphant/SpeechRecognition) - speech recognition
-- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (its model is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) - the voice that reads
-- [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad and [audio.cpp](https://github.com/0xShug0/audio.cpp), with [espeak-ng](https://github.com/espeak-ng/espeak-ng) - the other voice
+- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (its model is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) - one of the voices
+- [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad, with [espeak-ng](https://github.com/espeak-ng/espeak-ng) - the other voice
+- [audio.cpp](https://github.com/0xShug0/audio.cpp) - running the voices
 - [AudioCpp-Bindings](https://github.com/christopherthompson81/AudioCpp-Bindings) by christopherthompson81 - using audio.cpp from C# (its `AudioCpp` project is copied to `Dependencies/AudioCpp`, with its license)
-- [AudioDecode](https://github.com/mikeoliphant/AudioDecode) - reading the narrator's recording
+- [AudioDecode](https://github.com/mikeoliphant/AudioDecode) - reading the narrators' recordings
 - [AudioIOSharp](https://github.com/mikeoliphant/AudioIOSharp) and [AudioDsp](https://github.com/mikeoliphant/AudioDsp) - sound in the window
 - [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) - the fonts
 

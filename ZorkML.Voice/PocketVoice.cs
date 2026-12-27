@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using AudioCpp;
 using AudioDecode;
 using AudioDsp;
@@ -6,29 +5,15 @@ using AudioDsp;
 namespace ZorkML.Voice
 {
     /// <summary>
-    /// Kyutai's Pocket TTS, run by audio.cpp on the CPU or the graphics card. It speaks with the voice of a recording, and reads a sentence a
-    /// little differently each time. The first word often comes out wrong, for some narrators more than others.
+    /// Kyutai's Pocket TTS, run by audio.cpp on the CPU or the graphics card. It speaks with the voice of
+    /// a recording, and reads a sentence a little differently each time.
     /// </summary>
     public class PocketVoice : IVoice
     {
         // twice as many are hardly faster
         private const int DefaultThreads = 4;
 
-        // of those tried, the one whose sentences start best
         private const string DefaultNarrator = "Stuart Bell";
-
-        // Said before a sentence when warming up, and cut off at the pause after it. The pause has to be where one is likely:
-        // anything else may be in the middle of the sentence.
-        private const string WarmUp = "Okay. ";
-        private const float MinWarmUpSeconds = 0.2f;
-        private const float MaxWarmUpSeconds = 1.4f;
-        private const float MinPauseSeconds = 0.12f;
-
-        // of the pause, what's kept before the sentence
-        private const float KeptPauseSeconds = 0.05f;
-
-        // quiet is less than this, of the loudest
-        private const float PauseLevel = 0.06f;
 
         // Sometimes the model doesn't notice that a sentence is over, and goes on for up to 40 seconds. This is more than the
         // slowest narrator needs.
@@ -67,7 +52,7 @@ namespace ZorkML.Voice
             model = new SpeechModel(file, "pocket_tts", "streaming", isOnGraphicsCard, threads, options);
 
             // the recording is only analyzed the first time, which the player shouldn't have to wait for
-            Speak("Ready.", DefaultNarrator, false, _ => true);
+            Speak("Ready.", DefaultNarrator, _ => true);
         }
 
         /// <summary>The narrators there are recordings of, without loading the model.</summary>
@@ -86,7 +71,7 @@ namespace ZorkML.Voice
 
         public IReadOnlyList<string> Narrators => [.. narrators.Keys];
 
-        public void Speak(string sentence, string narrator, bool isWarmedUp, Func<ReadOnlySpan<float>, bool> onAudio)
+        public void Speak(string sentence, string narrator, Func<ReadOnlySpan<float>, bool> onAudio)
         {
             float[] recording = narrators.GetValueOrDefault(narrator)
                 ?? narrators.GetValueOrDefault(DefaultNarrator)
@@ -94,83 +79,8 @@ namespace ZorkML.Voice
 
             lock (speechLock)
             {
-                if (!isWarmedUp || !SpeakWarmedUp(sentence, recording, onAudio))
-                {
-                    Generate(sentence, recording, onAudio);
-                }
+                Generate(sentence, recording, onAudio);
             }
-        }
-
-        /// <summary>Speaks with something before the sentence, which isn't handed over.</summary>
-        /// <returns>False if it's not clear where the sentence starts. Nothing was handed over then.</returns>
-        private bool SpeakWarmedUp(string sentence, float[] recording, Func<ReadOnlySpan<float>, bool> onAudio)
-        {
-            List<float> held = [];
-            bool hasStarted = false;
-
-            Generate(WarmUp + sentence, recording, samples =>
-            {
-                if (hasStarted)
-                {
-                    return onAudio(samples);
-                }
-
-                held.AddRange(samples);
-
-                int start = FindSentence(CollectionsMarshal.AsSpan(held));
-
-                if (start >= 0)
-                {
-                    hasStarted = true;
-
-                    return onAudio(CollectionsMarshal.AsSpan(held)[start..]);
-                }
-
-                // it would have been found by now
-                return held.Count < MaxWarmUpSeconds * SampleRate;
-            });
-
-            return hasStarted;
-        }
-
-        /// <summary>Where the sentence starts after the warm-up, or -1.</summary>
-        private int FindSentence(ReadOnlySpan<float> samples)
-        {
-            int blockSize = SampleRate / 100;
-            float quiet = PauseLevel * PeakOf(samples);
-            int pauseStart = 0;
-            int spoken = 0;
-
-            for (int at = 0; at + blockSize <= samples.Length && at < MaxWarmUpSeconds * SampleRate; at += blockSize)
-            {
-                if (PeakOf(samples.Slice(at, blockSize)) < quiet)
-                {
-                    continue;
-                }
-
-                // there can be silence before the warm-up too
-                if (spoken >= MinWarmUpSeconds * SampleRate && at - pauseStart >= MinPauseSeconds * SampleRate)
-                {
-                    return at - (int)(KeptPauseSeconds * SampleRate);
-                }
-
-                pauseStart = at + blockSize;
-                spoken += blockSize;
-            }
-
-            return -1;
-        }
-
-        private static float PeakOf(ReadOnlySpan<float> samples)
-        {
-            float peak = 0;
-
-            foreach (float sample in samples)
-            {
-                peak = Math.Max(peak, Math.Abs(sample));
-            }
-
-            return peak;
         }
 
         private void Generate(string text, float[] recording, Func<ReadOnlySpan<float>, bool> onAudio)
