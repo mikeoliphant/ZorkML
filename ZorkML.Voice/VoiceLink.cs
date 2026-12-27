@@ -22,6 +22,7 @@ namespace ZorkML.Voice
         private volatile StopListener? stopListener;
         private volatile CancellationTokenSource? stopping;
         private volatile bool isClosed;
+        private volatile string spokenText = "";
         private long spokeUntil;
         private int lastNumber;
 
@@ -67,6 +68,9 @@ namespace ZorkML.Voice
         public void ChangeVoice() => maker.ChangeVoice();
 
         public bool IsSpeaking => !beingSaid.IsEmpty;
+
+        /// <summary>The text that's being said, or was last, and the one before it.</summary>
+        public string SpokenText => spokenText;
 
         /// <summary>True while the player is saying something.</summary>
         public bool IsHearing => segmenter.IsHearing;
@@ -116,6 +120,9 @@ namespace ZorkML.Voice
                         StoppedByVoice?.Invoke();
                     };
                 }
+
+                // the one before may still be in what the microphone is hearing
+                spokenText = $"{spokenText.Split('\0')[^1]}\0{text}";
 
                 beingSaid[number] = said;
                 stopping = stop;

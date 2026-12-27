@@ -2,7 +2,7 @@
 
   <!--
     Playing by voice from the couch: an Android app that is only the microphone, the speaker and the screen for a game
-    running on a PC (ZorkML.Server). Needs .NET's Android workload.
+    running on a PC (ZorkML.Server), or on a TV only a screen with the map. Needs .NET's Android workload.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0-android</TargetFramework>
@@ -10,6 +10,8 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- many TVs are 32-bit (android-arm), which isn't among the defaults -->
+    <RuntimeIdentifiers>android-arm;android-arm64;android-x64</RuntimeIdentifiers>
     <ApplicationId>com.mikeoliphant.ZorkML</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
@@ -19,15 +21,25 @@
     <AndroidPackageFormat>apk</AndroidPackageFormat>
   </PropertyGroup>
 
-  <!-- The package, not the submodule: that builds for Android only when told to -->
+  <!--
+    The submodule, for OpenGL ES 2 (older TVs), until UILayout's next package has it. Then the packages UILayout.OpenGL and
+    UILayout.ImageSheetProcessor (PrivateAssets="all") again, without Directory.Build.props and the import below.
+  -->
   <ItemGroup>
-    <PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.3" />
-    <PackageReference Include="UILayout.ImageSheetProcessor" Version="0.2.0-preview.3" PrivateAssets="all" />
+    <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\ZorkML.Voice\VoiceProtocol.cs" Link="VoiceProtocol.cs" />
+    <Compile Include="..\ZorkML.Voice\MapMessage.cs" Link="MapMessage.cs" />
+    <Compile Include="..\ZorkML.Voice\TextMessage.cs" Link="TextMessage.cs" />
+    <Compile Include="..\ZorkML.Voice\ServerSearch.cs" Link="ServerSearch.cs" />
+    <Compile Include="..\ZorkML\MapSnapshot.cs" Link="MapSnapshot.cs" />
+    <Compile Include="..\ZorkML\ZText.cs" Link="ZText.cs" />
     <Compile Include="..\ZorkML.UILayout\ConsoleView.cs" Link="ConsoleView.cs" />
+    <Compile Include="..\ZorkML.UILayout\MapView.cs" Link="MapView.cs" />
+    <Compile Include="..\ZorkML.UILayout\GameColors.cs" Link="GameColors.cs" />
+    <Compile Include="..\ZorkML.UILayout\ThemeColors.cs" Link="ThemeColors.cs" />
   </ItemGroup>
 
   <!-- UILayout's images and our font, in sheets embedded here. The font's license is beside it, in ZorkML.UILayout/Fonts. -->
@@ -38,5 +50,7 @@
   <ItemGroup>
     <ImageFont Include="..\ZorkML.UILayout\Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
   </ItemGroup>
+
+  <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />
 
 </Project>

@@ -1,0 +1,11 @@
+<Project>
+
+  <!--
+    Has the UILayout submodule build for Android too, which ZorkML.Android uses for now (see there). It has to be here: NuGet
+    doesn't see it on a project reference. Without .NET's Android workload, build with -p:UILayoutAndroid=false.
+  -->
+  <PropertyGroup>
+    <UILayoutAndroid Condition="'$(UILayoutAndroid)' == ''">true</UILayoutAndroid>
+  </PropertyGroup>
+
+</Project>

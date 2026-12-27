@@ -7,7 +7,8 @@ namespace ZorkML.Server
 {
     /// <summary>
     /// Runs a game for the phone app: waits for a phone to connect, and plays with it. One phone at a time; a new one takes
-    /// over from the old, whose connection may have been lost without a sign.
+    /// over from the old, whose connection may have been lost without a sign. Besides it, any number of devices can show the
+    /// game (<see cref="Displays"/>).
     /// </summary>
     internal class Program
     {
@@ -102,7 +103,16 @@ namespace ZorkML.Server
                               (port == VoiceProtocol.DefaultPort ? "" : $", port {port}"));
             Console.WriteLine($"Transcript: {game.LogPath}\nCtrl+C stops.\n");
 
-            await ServeAsync(listener, game, voice, stopModelPath);
+            using SearchAnswerer answerer = new(port, Path.GetFileNameWithoutExtension(storyPath));
+
+            try
+            {
+                await ServeAsync(listener, game, voice, stopModelPath);
+            }
+            finally
+            {
+                await game.Displays.CloseAsync();
+            }
 
             return 0;
         }
@@ -136,9 +146,16 @@ namespace ZorkML.Server
 
                 VoiceConnection connection = new(await accepting);
 
-                if (await GreetAsync(connection) is not VoiceSettings settings)
+                if (await GreetAsync(connection) is not (ClientParts parts, VoiceSettings settings))
                 {
                     connection.Dispose();
+
+                    continue;
+                }
+
+                if (parts == ClientParts.Display)
+                {
+                    game.Displays.Add(connection);
 
                     continue;
                 }
@@ -158,9 +175,10 @@ namespace ZorkML.Server
         }
 
         /// <summary>
-        /// How the phone wants the text to be read, or null if the other end isn't a ZorkML phone app that this can talk to.
+        /// What a client is for, and how it wants the text to be read if it's the one to do that. Null if the other end isn't a
+        /// ZorkML app that this can talk to.
         /// </summary>
-        private static async Task<VoiceSettings?> GreetAsync(VoiceConnection connection)
+        private static async Task<(ClientParts Parts, VoiceSettings Settings)?> GreetAsync(VoiceConnection connection)
         {
             using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
 
@@ -177,17 +195,38 @@ namespace ZorkML.Server
 
                 if (version != VoiceProtocol.Version)
                 {
-                    Console.WriteLine($"The phone app is version {version} and this is {VoiceProtocol.Version}: update both.");
+                    Console.WriteLine($"The app is version {version} and this is {VoiceProtocol.Version}: update both.");
 
                     return null;
                 }
 
-                if (await connection.ReceiveAsync(timeout.Token) is not (VoiceMessage.Voice, byte[] settings))
+                if (await connection.ReceiveAsync(timeout.Token) is not (VoiceMessage.Parts, [byte partsNumber]))
                 {
                     return null;
                 }
 
-                return VoiceSettings.Parse(VoiceConnection.TextOf(settings));
+                ClientParts parts = (ClientParts)partsNumber;
+
+                if (parts == ClientParts.Display)
+                {
+                    return (parts, new VoiceSettings());
+                }
+
+                // a microphone here and a speaker there: maybe later
+                if (parts != ClientParts.All)
+                {
+                    Console.WriteLine($"A client wants to be only this, which isn't possible yet: {parts}.");
+
+                    return null;
+                }
+
+                if (await connection.ReceiveAsync(timeout.Token) is not (VoiceMessage.Voice, byte[] voice) ||
+                    VoiceSettings.Parse(VoiceConnection.TextOf(voice)) is not VoiceSettings settings)
+                {
+                    return null;
+                }
+
+                return (parts, settings);
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException)
             {

@@ -18,13 +18,17 @@ namespace ZorkML.Voice
         /// <summary>From the phone: it has finished saying something, or was stopped. The number it had.</summary>
         SpeechEnded = 3,
 
-        /// <summary>From the phone, right after its <see cref="Hello"/> and when the player changes something: how to read, as
-        /// <see cref="VoiceSettings"/>.</summary>
+        /// <summary>From a <see cref="ClientParts.Speaker"/>, right after its <see cref="Parts"/> and when the player changes
+        /// something: how to read, as <see cref="VoiceSettings"/>.</summary>
         Voice = 4,
 
         /// <summary>From the phone, always after <see cref="DropSpeech"/>: the place it dropped the speech from, or -1 if it didn't
         /// drop any.</summary>
         SpeechDropped = 5,
+
+        /// <summary>From the phone, or another client, right after its <see cref="Hello"/>: what it's for, as
+        /// <see cref="ClientParts"/>.</summary>
+        Parts = 6,
 
         /// <summary>From the PC: say this, with the phone's own voice. A number, then the text. A heading has an empty line after
         /// it.</summary>
@@ -36,7 +40,7 @@ namespace ZorkML.Voice
         /// <summary>From the PC: what it's doing, as a <see cref="VoiceState"/>.</summary>
         State = 12,
 
-        /// <summary>From the PC: text to show. A <see cref="VoiceText"/>, then the text.</summary>
+        /// <summary>From the PC: text to show (see <see cref="TextMessage"/>).</summary>
         Text = 13,
 
         /// <summary>From the PC: some of what its own voice says, to play after what came before. A number, the sample rate, then
@@ -58,6 +62,32 @@ namespace ZorkML.Voice
         /// <summary>From the PC: drop the speech with this number that hasn't been played, from the next <see cref="Place"/> on. Other
         /// speech follows instead.</summary>
         DropSpeech = 18,
+
+        /// <summary>From the PC, to a <see cref="ClientParts.Display"/>: the map as it is now (see <see cref="MapMessage"/>).</summary>
+        Map = 19,
+
+        /// <summary>From the PC, to a client that's only a <see cref="ClientParts.Display"/>, when it has connected: forget the
+        /// text shown so far, as the latest follows.</summary>
+        ClearText = 20,
+    }
+
+    /// <summary>What a client is for the game. The PC takes those with all of these, one at a time, and any number of those
+    /// that are only a display.</summary>
+    [Flags]
+    public enum ClientParts : byte
+    {
+        None = 0,
+
+        /// <summary>It sends what the player says.</summary>
+        Microphone = 1,
+
+        /// <summary>It reads the text aloud.</summary>
+        Speaker = 2,
+
+        /// <summary>It shows the game.</summary>
+        Display = 4,
+
+        All = Microphone | Speaker | Display,
     }
 
     public enum VoiceSource : byte
@@ -121,7 +151,7 @@ namespace ZorkML.Voice
 
     public static class VoiceProtocol
     {
-        public const string Version = "5";
+        public const string Version = "7";
 
         public const int DefaultPort = 27480;
 
@@ -145,12 +175,24 @@ namespace ZorkML.Voice
         private readonly NetworkStream stream;
         private readonly SemaphoreSlim sending = new(1);
 
+        // How long the other end can be gone without a sign, such as a PC gone to sleep. Seconds: until it's asked, and between
+        // the times it's asked again.
+        private const int KeepAliveTime = 10;
+        private const int KeepAliveInterval = 5;
+        private const int KeepAliveRetries = 3;
+
         public VoiceConnection(TcpClient client)
         {
             this.client = client;
 
             // small messages, wanted at once
             client.NoDelay = true;
+
+            // a client that only shows the game would never notice otherwise, as it sends nothing
+            client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, KeepAliveTime);
+            client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, KeepAliveInterval);
+            client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, KeepAliveRetries);
 
             stream = client.GetStream();
         }
@@ -178,15 +220,7 @@ namespace ZorkML.Voice
 
         public Task SendAsync(VoiceMessage type, string text) => SendAsync(type, Encoding.UTF8.GetBytes(text));
 
-        public Task SendAsync(VoiceMessage type, int number, string text = "")
-        {
-            byte[] content = new byte[4 + Encoding.UTF8.GetByteCount(text)];
-
-            BinaryPrimitives.WriteInt32LittleEndian(content, number);
-            Encoding.UTF8.GetBytes(text, content.AsSpan(4));
-
-            return SendAsync(type, content);
-        }
+        public Task SendAsync(VoiceMessage type, int number, string text = "") => SendAsync(type, NumberedContent(number, text));
 
         /// <summary>The next message, or null when the other end is gone.</summary>
         public async Task<(VoiceMessage Type, byte[] Content)?> ReceiveAsync(CancellationToken cancellationToken = default)
@@ -217,6 +251,17 @@ namespace ZorkML.Voice
         }
 
         public static string TextOf(byte[] content) => Encoding.UTF8.GetString(content);
+
+        /// <summary>The content of a message with a number and a text, for <see cref="NumberedTextOf"/>.</summary>
+        public static byte[] NumberedContent(int number, string text)
+        {
+            byte[] content = new byte[4 + Encoding.UTF8.GetByteCount(text)];
+
+            BinaryPrimitives.WriteInt32LittleEndian(content, number);
+            Encoding.UTF8.GetBytes(text, content.AsSpan(4));
+
+            return content;
+        }
 
         public static (int Number, string Text) NumberedTextOf(byte[] content) =>
             (BinaryPrimitives.ReadInt32LittleEndian(content), Encoding.UTF8.GetString(content.AsSpan(4)));

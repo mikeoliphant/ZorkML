@@ -68,6 +68,19 @@ namespace ZorkML
             return new ZText(Text + text, [.. runs, new ZTextRun(Text.Length, text.Length, ZTextStyle.Roman)]);
         }
 
+        /// <summary>A copy with other text added at the end, each in its own styles.</summary>
+        public ZText Append(ZText other) =>
+            new(Text + other.Text, [.. runs, .. other.runs.Select(run => run with { Start = run.Start + Text.Length })]);
+
+        /// <summary>A copy without the white space at the start and the end.</summary>
+        public ZText Trim()
+        {
+            int start = Text.Length - Text.TrimStart().Length;
+            string trimmed = Text.Trim();
+
+            return FromCharStyles(trimmed, trimmed.Length > 0 ? CharStyles()[start..(start + trimmed.Length)] : []);
+        }
+
         public override string ToString() => Text;
 
         /// <summary>The style of each character.</summary>

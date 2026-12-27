@@ -14,7 +14,7 @@ namespace ZorkML.Server
         private readonly VoiceConnection connection;
         private readonly SwitchableVoice voice;
         private readonly VoiceLink talk;
-        private readonly Channel<Utterance> heard = Channel.CreateUnbounded<Utterance>();
+        private readonly Channel<HeardSpeech> heard = Channel.CreateUnbounded<HeardSpeech>();
         private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // how long the phone gets to answer
@@ -23,6 +23,17 @@ namespace ZorkML.Server
         private volatile TaskCompletionSource<int>? dropping;
         private volatile bool isThinking;
         private VoiceState? shownState;
+
+        // Vosk heard "stop", in what's still being cut into an utterance
+        private volatile bool hasHeardStop;
+
+        // everything that's still being read, and a number that goes up when that's to end
+        private Task reading = Task.CompletedTask;
+        private volatile int turn;
+
+        /// <param name="SpokenText">What was being said meanwhile, if it was.</param>
+        /// <param name="HasStop">Whether Vosk heard "stop" in it.</param>
+        private record HeardSpeech(Utterance Utterance, string SpokenText, bool HasStop);
 
         /// <param name="settings">How the player wants the text to be read. They can change it later.</param>
         /// <param name="voice">The PC's voice. If what the player wants can't be loaded, the phone uses its own.</param>
@@ -36,7 +47,8 @@ namespace ZorkML.Server
             {
                 StopModelPath = stopModelPath,
             };
-            talk.Heard += utterance => heard.Writer.TryWrite(utterance);
+            talk.StoppedByVoice += () => hasHeardStop = true;
+            talk.Heard += OnHeard;
         }
 
         public event Action<int>? Ended;
@@ -49,6 +61,8 @@ namespace ZorkML.Server
         /// </summary>
         public async Task PlayAsync(VoiceGame game)
         {
+            using KeepAwake awake = new("A phone is playing");
+
             try
             {
                 await PlayUntilGoneAsync(game);
@@ -70,30 +84,15 @@ namespace ZorkML.Server
 
             await game.WelcomeAsync(this);
 
-            await foreach (Utterance utterance in heard.Reader.ReadAllAsync())
+            await foreach (HeardSpeech speech in heard.Reader.ReadAllAsync())
             {
-                // the app's own voice, or "stop"
-                if (utterance.WhileSpeaking)
-                {
-                    continue;
-                }
-
-                isThinking = true;
-                await ShowStateAsync();
-
-                SpokenLine line = await game.HandleAsync(utterance);
-
-                if (line.Kind != SpokenKind.Rejected)
-                {
-                    talk.LearnVoice(utterance);
-                }
-
-                isThinking = false;
-                await ShowStateAsync();
+                await AnswerAsync(game, speech);
 
                 if (game.IsFinished)
                 {
-                    await ShowAsync(VoiceText.Info, "The game has ended.");
+                    await reading;
+
+                    await game.ShowAsync(VoiceText.Info, ZText.Plain("The game has ended."));
 
                     break;
                 }
@@ -102,13 +101,96 @@ namespace ZorkML.Server
             connection.Dispose();
 
             await receiving;
+            await reading;
         }
 
-        /// <summary>Has the phone say something, after what it's saying already. Returns when it has, or was stopped.</summary>
-        public Task SayAsync(string text) => talk.SayAsync(text);
+        private void OnHeard(Utterance utterance)
+        {
+            bool hasStop = hasHeardStop && utterance.WhileSpeaking;
 
-        public Task ShowAsync(VoiceText kind, string text) =>
-            SendAsync(connection.SendAsync(VoiceMessage.Text, (int)kind, text));
+            hasHeardStop = false;
+
+            heard.Writer.TryWrite(new HeardSpeech(utterance, talk.SpokenText, hasStop));
+        }
+
+        /// <summary>
+        /// Handles something that was heard. The answer is still being read after this. Whatever the player says over that ends the
+        /// reading, and is handled as always.
+        /// </summary>
+        private async Task AnswerAsync(VoiceGame game, HeardSpeech speech)
+        {
+            Utterance utterance = speech.Utterance;
+
+            // over the voice, it may well be nothing: the phone isn't told before that's known
+            isThinking = !utterance.WhileSpeaking;
+            await ShowStateAsync();
+
+            (string heardText, SpokenLine line) = await game.RecognizeAsync(utterance);
+
+            string? whyIgnored = line.Kind == SpokenKind.Rejected && (utterance.WhileSpeaking || !reading.IsCompleted) ? "nothing for the game"
+                               : utterance.WhileSpeaking && OwnVoice.IsHeardIn(heardText, speech.SpokenText) ? "it's what was being read"
+                               : speech.HasStop && line.Kind == SpokenKind.Unclear ? "it was \"stop\""
+                               : null;
+
+            game.NoteHeard(heardText, line, utterance, whyIgnored);
+
+            if (whyIgnored == null)
+            {
+                StopReading();
+
+                isThinking = true;
+                await ShowStateAsync();
+
+                await game.HandleAsync(line);
+
+                if (line.Kind != SpokenKind.Rejected)
+                {
+                    talk.LearnVoice(utterance);
+                }
+            }
+
+            isThinking = false;
+            await ShowStateAsync();
+        }
+
+        /// <summary>Has the phone read something, after what it's reading already, and doesn't wait for it.</summary>
+        public void Read(string text) => reading = Task.WhenAll(reading, SayAsync(text));
+
+        /// <summary>Has the phone say something, after what it's saying already. Returns when it has, or was stopped.</summary>
+        public async Task SayAsync(string text)
+        {
+            int startTurn = turn;
+
+            try
+            {
+                await talk.SayAsync(text, () => startTurn == turn);
+            }
+            catch (Exception ex)
+            {
+                // whatever it was, the game can go on without a voice
+                Console.WriteLine($"The voice failed: {ex.Message}");
+
+                await ShowAsync(VoiceText.Info, ZText.Plain($"The voice failed: {ex.Message}"));
+            }
+        }
+
+        /// <summary>Ends what's being read, and what was to be read after it.</summary>
+        private void StopReading()
+        {
+            if (reading.IsCompleted)
+            {
+                return;
+            }
+
+            turn++;
+
+            talk.StopSpeaking();
+        }
+
+        public Task ShowAsync(VoiceText kind, ZText text) =>
+            SendAsync(connection.SendAsync(VoiceMessage.Text, TextMessage.Write(kind, text)));
+
+        public Task ShowMapAsync(MapSnapshot map) => SendAsync(connection.SendAsync(VoiceMessage.Map, MapMessage.Write(map)));
 
         /// <summary>Loads the PC's voice that the player wants, if it's another one, and tells them if it can't be.</summary>
         private async Task LoadVoiceAsync()
@@ -135,8 +217,8 @@ namespace ZorkML.Server
             {
                 Console.WriteLine(problem);
 
-                await ShowAsync(VoiceText.Info, voice.IsLoaded ? $"The voice couldn't be changed. {problem}"
-                                                               : $"This is the phone's own voice. {problem}");
+                await ShowAsync(VoiceText.Info, ZText.Plain(voice.IsLoaded ? $"The voice couldn't be changed. {problem}"
+                                                                           : $"This is the phone's own voice. {problem}"));
             }
         }
 

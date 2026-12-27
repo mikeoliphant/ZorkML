@@ -104,6 +104,9 @@ namespace ZorkML
         /// <summary>How many exchanges between the player and the model it still gets to see.</summary>
         private const int MaxRecentTalk = 3;
 
+        private static readonly string[] SummaryRequests =
+            ["summary", "recap", "summarize", "give me a summary", "summarize the story", "the story so far", "story so far"];
+
         private const string RecapOffer = "Would you like a summary of the story so far? (y for yes)";
 
         // It comes after the same messages as a question does, so that the model doesn't have to read the history again for
@@ -370,7 +373,7 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Has the model sum up the whole game so far in a paragraph, for a player coming back to it.
+        /// Has the model sum up the whole game so far in a paragraph, for a player coming back to it, or who asks for it.
         /// </summary>
         private async Task<string> TellStorySoFarAsync()
         {
@@ -403,6 +406,10 @@ namespace ZorkML
 
             return story;
         }
+
+        /// <summary>Whether a line asks for a summary of the whole game so far: "summary".</summary>
+        public static bool IsSummaryRequest(string input) =>
+            SummaryRequests.Contains(input.Trim().TrimEnd('.', '!', '?'), StringComparer.OrdinalIgnoreCase);
 
         private async Task<string> HandleLineAsync(string playerInput)
         {
@@ -438,6 +445,11 @@ namespace ZorkML
 
             // an answer to a question of the game's own, such as whether to quit, is for the game exactly as it is
             bool isForGame = shadow != null && !await shadow.IsAtCommandPromptAsync(game);
+
+            if (!isForGame && IsSummaryRequest(playerInput))
+            {
+                return await TellStorySoFarAsync();
+            }
 
             shortcuts ??= new Shortcuts(new GameDictionary(game));
 

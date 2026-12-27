@@ -19,9 +19,10 @@ namespace ZorkML.Android
         // blocks of audio kept while the network is slow: 2 seconds. Older ones are dropped.
         private const int MaxWaitingAudio = 50;
 
-        private readonly Speaker speaker;
-        private readonly StreamedSpeaker pcSpeaker;
-        private readonly ConcurrentQueue<(VoiceText Kind, string Text)> texts = new();
+        private readonly ClientParts parts;
+        private readonly Speaker? speaker;
+        private readonly StreamedSpeaker? pcSpeaker;
+        private readonly ConcurrentQueue<(VoiceText Kind, ZText? Text)> texts = new();
         private readonly Channel<byte[]> audio =
             Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxWaitingAudio) { FullMode = BoundedChannelFullMode.DropOldest });
 
@@ -32,17 +33,34 @@ namespace ZorkML.Android
         private volatile VoiceSettings settings = new();
         private volatile (VoiceModel Model, string Name)[] narrators = [];
         private volatile bool isMuted;
+        private volatile MapSnapshot map = MapSnapshot.Empty;
 
+        /// <summary>A client that only shows the game.</summary>
+        public VoiceClient()
+        {
+            parts = ClientParts.Display;
+        }
+
+        /// <summary>A client to play with.</summary>
         /// <param name="speaker">The phone's own voice.</param>
         /// <param name="pcSpeaker">Plays the PC's.</param>
         public VoiceClient(Speaker speaker, StreamedSpeaker pcSpeaker)
         {
+            parts = ClientParts.All;
+
             this.speaker = speaker;
             this.pcSpeaker = pcSpeaker;
 
             speaker.Ended += number => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
             pcSpeaker.Ended += number => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
         }
+
+        /// <summary>Raised when there's a connection, with the address. On any thread.</summary>
+        public event Action<string>? Connected;
+
+        /// <summary>Raised when a search finds several servers, and it's for the player to choose one, with
+        /// <see cref="Connect"/>. It's raised again for each search until then. On any thread.</summary>
+        public event Action<IReadOnlyList<FoundServer>>? SeveralFound;
 
         public bool IsConnected => connection != null;
 
@@ -53,7 +71,10 @@ namespace ZorkML.Android
         public string Problem => problem;
 
         /// <summary>Whether something is being read, with either voice.</summary>
-        public bool IsSpeaking => speaker.IsSpeaking || pcSpeaker.IsSpeaking;
+        public bool IsSpeaking => speaker?.IsSpeaking == true || pcSpeaker?.IsSpeaking == true;
+
+        /// <summary>The map. It stays when the connection is lost.</summary>
+        public MapSnapshot Map => map;
 
         /// <summary>How to read. A change is heard from the next sentence on, or the next text if it's another voice.</summary>
         public VoiceSettings Settings
@@ -79,26 +100,28 @@ namespace ZorkML.Android
             set => isMuted = value;
         }
 
-        public bool TryTakeText(out (VoiceText Kind, string Text) text) => texts.TryDequeue(out text);
+        /// <param name="text">What to show next. Without a text, it's to forget what was shown before.</param>
+        public bool TryTakeText(out (VoiceText Kind, ZText? Text) text) => texts.TryDequeue(out text);
 
         /// <summary>Shows a text of the app's own.</summary>
-        public void Show(string text) => texts.Enqueue((VoiceText.Info, text));
+        public void Show(string text) => texts.Enqueue((VoiceText.Info, ZText.Plain(text)));
 
-        /// <summary>Connects to a PC, and again whenever the connection is lost, until <see cref="Disconnect"/>.</summary>
-        /// <param name="address">Its name or address, with ":" and the port if it isn't the usual one.</param>
+        /// <summary>
+        /// Connects to a PC, and again whenever the connection is lost, until <see cref="Disconnect"/>. If the PC isn't there, it
+        /// looks for a server on the network.
+        /// </summary>
+        /// <param name="address">Its name or address, with ":" and the port if it isn't the usual one. Empty to look for
+        /// one.</param>
         public void Connect(string address)
         {
             Disconnect();
-
-            string[] parts = address.Split(':');
-            int port = parts.Length > 1 && int.TryParse(parts[1], out int number) ? number : VoiceProtocol.DefaultPort;
 
             problem = "";
             connecting = new CancellationTokenSource();
 
             CancellationToken cancellationToken = connecting.Token;
 
-            _ = Task.Run(() => KeepConnectedAsync(parts[0].Trim(), port, cancellationToken));
+            _ = Task.Run(() => KeepConnectedAsync(address, cancellationToken));
         }
 
         public void Disconnect()
@@ -114,8 +137,8 @@ namespace ZorkML.Android
         /// <summary>Stops the voice, as saying "stop" does.</summary>
         public void Stop()
         {
-            speaker.StopSpeaking();
-            pcSpeaker.StopSpeaking();
+            speaker?.StopSpeaking();
+            pcSpeaker?.StopSpeaking();
         }
 
         /// <summary>Passes on what the microphone hears.</summary>
@@ -129,25 +152,22 @@ namespace ZorkML.Android
             audio.Writer.TryWrite(isMuted ? new byte[samples.Length * sizeof(short)] : MemoryMarshal.AsBytes(samples.AsSpan()).ToArray());
         }
 
-        private async Task KeepConnectedAsync(string host, int port, CancellationToken cancellationToken)
+        private async Task KeepConnectedAsync(string address, CancellationToken cancellationToken)
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                try
-                {
-                    await TalkAsync(host, port, cancellationToken);
-                }
-                catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException or ObjectDisposedException)
-                {
-                    problem = ex is OperationCanceledException ? "The PC doesn't answer" : "Can't reach the PC";
-                }
-
-                connection = null;
-
-                Stop();
+                bool wasConnected = address.Length > 0 && await TryTalkAsync(address, cancellationToken);
 
                 try
                 {
+                    // one that was there just now is probably coming back
+                    if (!wasConnected && await SearchAsync(address, cancellationToken) is string found && found != address)
+                    {
+                        address = found;
+
+                        continue;
+                    }
+
                     await Task.Delay(RetryTime, cancellationToken);
                 }
                 catch (OperationCanceledException)
@@ -156,9 +176,78 @@ namespace ZorkML.Android
             }
         }
 
-        /// <summary>Connects, and stays until the connection is lost.</summary>
-        private async Task TalkAsync(string host, int port, CancellationToken cancellationToken)
+        /// <summary>Looks for a server on the network.</summary>
+        /// <param name="address">The one that was tried, if any.</param>
+        /// <returns>The address of the one to connect to, or null if there's none, or the player has to choose.</returns>
+        private async Task<string?> SearchAsync(string address, CancellationToken cancellationToken)
         {
+            IReadOnlyList<FoundServer> servers;
+
+            try
+            {
+                servers = await ServerSearch.FindAsync(cancellationToken);
+            }
+            catch (SocketException)
+            {
+                servers = [];
+            }
+
+            List<FoundServer> usable = [.. servers.Where(server => server.Version == VoiceProtocol.Version)];
+
+            // it's only busy, as when it starts
+            if (usable.Any(server => server.Address == address))
+            {
+                return address;
+            }
+
+            if (usable.Count > 1)
+            {
+                problem = "Found several games";
+
+                SeveralFound?.Invoke(usable);
+
+                return null;
+            }
+
+            // one with another version is of use too, to tell the player
+            FoundServer? found = usable.FirstOrDefault() ?? servers.FirstOrDefault();
+
+            if (found == null && address.Length == 0)
+            {
+                problem = "Can't find ZorkML.Server on the network";
+            }
+
+            return found?.Address;
+        }
+
+        /// <summary>Connects, and stays until the connection is lost.</summary>
+        /// <returns>Whether there was a connection.</returns>
+        private async Task<bool> TryTalkAsync(string address, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await TalkAsync(address, cancellationToken);
+            }
+            catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                problem = ex is OperationCanceledException ? "The PC doesn't answer" : "Can't reach the PC";
+            }
+
+            bool wasConnected = connection != null;
+
+            connection = null;
+
+            Stop();
+
+            return wasConnected;
+        }
+
+        private async Task TalkAsync(string address, CancellationToken cancellationToken)
+        {
+            string[] addressParts = address.Split(':');
+            string host = addressParts[0].Trim();
+            int port = addressParts.Length > 1 && int.TryParse(addressParts[1], out int number) ? number : VoiceProtocol.DefaultPort;
+
             using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(ConnectTimeout);
 
@@ -184,9 +273,14 @@ namespace ZorkML.Android
                 return;
             }
 
-            await SendSettingsAsync(talking);
+            await talking.SendAsync(VoiceMessage.Parts, new[] { (byte)parts });
 
-            pcSpeaker.Reset();
+            if (parts.HasFlag(ClientParts.Speaker))
+            {
+                await SendSettingsAsync(talking);
+            }
+
+            pcSpeaker?.Reset();
 
             // from before there was anyone to hear it
             while (audio.Reader.TryRead(out _))
@@ -196,6 +290,8 @@ namespace ZorkML.Android
             state = VoiceState.Listening;
             problem = "Lost the connection";
             connection = talking;
+
+            Connected?.Invoke(address);
 
             using CancellationTokenSource ended = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -220,15 +316,21 @@ namespace ZorkML.Android
                     break;
 
                 case VoiceMessage.Text:
-                    (int kind, string shown) = VoiceConnection.NumberedTextOf(content);
-
-                    texts.Enqueue(((VoiceText)kind, shown));
+                    texts.Enqueue(TextMessage.Read(content));
                     break;
 
                 case VoiceMessage.Say:
                     (int number, string said) = VoiceConnection.NumberedTextOf(content);
 
-                    speaker.Say(number, said);
+                    speaker?.Say(number, said);
+                    break;
+
+                case VoiceMessage.Map:
+                    map = MapMessage.Read(content);
+                    break;
+
+                case VoiceMessage.ClearText:
+                    texts.Enqueue((VoiceText.Info, null));
                     break;
 
                 case VoiceMessage.Narrators:
@@ -241,24 +343,24 @@ namespace ZorkML.Android
                 case VoiceMessage.Speech:
                     const int HeaderSize = 2 * sizeof(int);
 
-                    pcSpeaker.Add(BinaryPrimitives.ReadInt32LittleEndian(content),
+                    pcSpeaker?.Add(BinaryPrimitives.ReadInt32LittleEndian(content),
                         BinaryPrimitives.ReadInt32LittleEndian(content.AsSpan(sizeof(int))), content[HeaderSize..]);
                     break;
 
                 case VoiceMessage.Place:
                     (int markedNumber, string place) = VoiceConnection.NumberedTextOf(content);
 
-                    pcSpeaker.MarkPlace(markedNumber, int.Parse(place));
+                    pcSpeaker?.MarkPlace(markedNumber, int.Parse(place));
                     break;
 
                 case VoiceMessage.DropSpeech:
-                    int dropped = pcSpeaker.DropFromNextPlace(VoiceConnection.NumberedTextOf(content).Number);
+                    int dropped = pcSpeaker?.DropFromNextPlace(VoiceConnection.NumberedTextOf(content).Number) ?? -1;
 
                     _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechDropped, dropped));
                     break;
 
                 case VoiceMessage.SpeechComplete:
-                    pcSpeaker.Complete(VoiceConnection.NumberedTextOf(content).Number);
+                    pcSpeaker?.Complete(VoiceConnection.NumberedTextOf(content).Number);
                     break;
 
                 case VoiceMessage.StopSpeaking:

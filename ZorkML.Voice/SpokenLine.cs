@@ -22,6 +22,9 @@ namespace ZorkML.Voice
         /// <summary>A question for the model.</summary>
         Question,
 
+        /// <summary>Tell the whole story so far, which the model does.</summary>
+        Summary,
+
         /// <summary>An answer to a question of the game's own, or a key.</summary>
         GameAnswer,
 
@@ -84,6 +87,11 @@ namespace ZorkML.Voice
                 return isOfferOpen
                     ? new SpokenLine(SpokenKind.OfferAnswer, Yes.Contains(line) ? "yes" : "no")
                     : new SpokenLine(SpokenKind.Rejected, line);
+            }
+
+            if (GameAgent.IsSummaryRequest(line))
+            {
+                return new SpokenLine(SpokenKind.Summary, line);
             }
 
             if (GameAgent.IsQuestion(line))

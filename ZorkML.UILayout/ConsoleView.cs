@@ -102,7 +102,11 @@ namespace ZorkML.UILayout
         /// True while there's more unread text than fits: the view waits for <see cref="Continue"/>, and the tail is
         /// out of sight.
         /// </summary>
-        public bool IsPaused => VisibleLines >= MinLinesToPause && unreadLine < AddedLines && unreadLine < MaxTopLine;
+        public bool IsPaused => PausesForUnread && VisibleLines >= MinLinesToPause && unreadLine < AddedLines && unreadLine < MaxTopLine;
+
+        /// <summary>Whether it waits when there's more unread text than fits (<see cref="IsPaused"/>). Without that, it always
+        /// goes on to the end, for a view that nobody is at.</summary>
+        public bool PausesForUnread { get; set; } = true;
 
         /// <summary>Shown on the view's last line while it's paused.</summary>
         public string PauseText { get; set; } = "Press a key to continue";

@@ -9,7 +9,7 @@ namespace ZorkML
     }
 
     /// <summary>A room the player has been in, and its place on the map's grid.</summary>
-    /// <param name="IsPinned">The player has put it there (<see cref="GameMap.MoveRoom"/>).</param>
+    /// <param name="IsPinned">The player has put it there (<c>GameMap.MoveRoom</c>).</param>
     /// <param name="HasLookalikes">It stands for every place that looks like this, or for one that seems to go on: the game
     /// doesn't tell the player which, so nor does the map.</param>
     public record MapRoom(ushort Id, string Name, int X, int Y, bool IsPinned = false, bool HasLookalikes = false);
@@ -42,7 +42,7 @@ namespace ZorkML
     }
 
     /// <summary>
-    /// What a <see cref="GameMap"/> knows at one moment, for a front end to draw. It doesn't change, so it can be handed to
+    /// What a <c>GameMap</c> knows at one moment, for a front end to draw. It doesn't change, so it can be handed to
     /// another thread.
     /// </summary>
     /// <param name="Current">The player's room, or null if it isn't known.</param>

@@ -5,34 +5,52 @@ using ZorkML.Voice;
 namespace ZorkML.Android
 {
     /// <summary>
-    /// The app's screen: what's going on at the top, the story so far under it, and big buttons at the bottom for when
-    /// talking won't do.
+    /// The app's screen: what's going on at the top, the map and the story so far under it, and big buttons at the bottom for
+    /// when talking won't do. The map is above the story, or beside it when the phone is held sideways.
     /// </summary>
     public class PhoneScreen : VerticalStack
     {
         // for a thumb, in the dark
         private const float BigButtonHeight = 64;
 
+        // the strip between the map and the story, to drag with a finger
+        private const float DividerSize = 24;
+
+        // the map's part of the height, or of the width
+        private const float MapShareAbove = 0.35f;
+        private const float MapShareBeside = 0.45f;
+
         private readonly VoiceClient client;
         private readonly Func<string> getAddress;
-        private readonly Action<string> setAddress;
         private readonly Action<VoiceSettings> setVoice;
 
         private readonly FittedTextBlock status;
+        private readonly Func<bool, float?> getMapShare;
+        private readonly Action<bool, float?> setMapShare;
         private readonly TouchConsoleView console;
+        private readonly MapView map;
         private readonly TextButton stopButton;
 
+        private SplitPanel split;
+        private bool isMapBeside;
+
         // the last thing shown, if it's the game's
-        private string? lastGameText;
+        private ZText? lastGameText;
 
         /// <param name="getAddress">The PC's address, or nothing if it isn't known yet.</param>
-        /// <param name="setAddress">Remembers a new address, and connects to it.</param>
+        /// <param name="askConnection">Asks for the PC's address, and what the device is for.</param>
         /// <param name="setVoice">Remembers how to read, and changes to it.</param>
-        public PhoneScreen(VoiceClient client, Func<string> getAddress, Action<string> setAddress, Action<VoiceSettings> setVoice)
+        /// <param name="getMapShare">How much of the room the player gave the map, or null if they left it: beside the story (true),
+        /// or above it.</param>
+        /// <param name="setMapShare">Remembers that.</param>
+        public PhoneScreen(VoiceClient client, Func<string> getAddress, Action askConnection, Action<VoiceSettings> setVoice,
+            Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
         {
+            this.getMapShare = getMapShare;
+            this.setMapShare = setMapShare;
+
             this.client = client;
             this.getAddress = getAddress;
-            this.setAddress = setAddress;
             this.setVoice = setVoice;
 
             Layout layout = Layout.Current;
@@ -61,14 +79,18 @@ namespace ZorkML.Android
 
             top.Children.Add(new TextButton("Voice...", ShowVoiceDialog) { HorizontalAlignment = EHorizontalAlignment.Right });
 
-            top.Children.Add(new TextButton("PC...", AskAddress) { HorizontalAlignment = EHorizontalAlignment.Right });
+            top.Children.Add(new TextButton("PC...", askConnection) { HorizontalAlignment = EHorizontalAlignment.Right });
 
             console = new TouchConsoleView
             {
                 TextFont = layout.GetFont("GameFont"),
                 PauseText = "Swipe up for more",
             };
-            Children.Add(console);
+
+            map = new MapView();
+
+            split = CreateSplit();
+            Children.Add(split);
 
             HorizontalStack bottom = new()
             {
@@ -95,20 +117,49 @@ namespace ZorkML.Android
 
             if (getAddress().Length == 0)
             {
-                console.AddText("Start ZorkML.Server on your PC with a game. Then press \"PC...\", and enter the address it shows.",
+                console.AddText("Start ZorkML.Server on your PC with a game. If it isn't found, press \"PC...\", and enter the address it shows.",
                     theme.MutedText);
             }
         }
 
-        /// <summary>Asks the player for the PC's address.</summary>
-        public void AskAddress() =>
-            Layout.Current.ShowTextInputPopup("The PC's address, as ZorkML.Server shows it:", getAddress(), address =>
+        private SplitPanel CreateSplit()
+        {
+            // reading goes from left to right, and from the map to the story below it
+            SplitPanel panel = isMapBeside ? new HorizontalSplitPanel(console, map) : new VerticalSplitPanel(map, console);
+            bool isBeside = isMapBeside;
+
+            // the panel counts from the left, where the story is
+            float? toPanel(float? share) => isBeside ? 1 - share : share;
+
+            panel.DividerSize = DividerSize;
+            panel.ShowGrip = true;
+            panel.DefaultShare = toPanel(isBeside ? MapShareBeside : MapShareAbove);
+            panel.Share = toPanel(getMapShare(isBeside));
+            panel.ShareChanged = () => setMapShare(isBeside, toPanel(panel.Share));
+
+            return panel;
+        }
+
+        /// <summary>Puts the map where there's room for it, when the phone was turned.</summary>
+        private void PlaceMap()
+        {
+            bool isWide = LayoutBounds.Width > LayoutBounds.Height;
+
+            if (isWide == isMapBeside)
             {
-                if (!string.IsNullOrWhiteSpace(address))
-                {
-                    setAddress(address.Trim());
-                }
-            });
+                return;
+            }
+
+            isMapBeside = isWide;
+
+            int index = Children.IndexOf(split);
+
+            split = CreateSplit();
+            Children[index] = split;
+
+            UpdateContentLayout();
+            InvalidateVisual();
+        }
 
         private void ShowVoiceDialog() => Layout.Current.ShowPopup(new VoiceDialog(client, setVoice));
 
@@ -116,10 +167,17 @@ namespace ZorkML.Android
         {
             base.HandleInput(inputManager);
 
-            while (client.TryTakeText(out (VoiceText Kind, string Text) text))
+            PlaceMap();
+
+            while (client.TryTakeText(out (VoiceText Kind, ZText? Text) text))
             {
-                ShowText(text.Kind, text.Text);
+                if (text.Text != null)
+                {
+                    ShowText(text.Kind, text.Text);
+                }
             }
+
+            map.SetMap(client.Map);
 
             bool isSpeaking = client.IsSpeaking;
 
@@ -143,23 +201,17 @@ namespace ZorkML.Android
 
             if (!client.IsConnected)
             {
-                if (getAddress().Length == 0)
-                {
-                    return ("Not connected", theme.MutedText);
-                }
-
-                return client.Problem.Length > 0 ? ($"{client.Problem}. Trying again...", theme.Warning)
-                                                 : ("Connecting...", theme.MutedText);
-            }
-
-            if (isSpeaking)
-            {
-                return ("Say \"stop\" to interrupt", theme.MutedText);
+                return ConnectionProblem.Describe(client, getAddress());
             }
 
             if (client.IsMuted)
             {
                 return ("Muted", theme.Warning);
+            }
+
+            if (isSpeaking && client.State != VoiceState.Hearing)
+            {
+                return ("Say a command, or \"stop\"", theme.MutedText);
             }
 
             return client.State switch
@@ -170,12 +222,10 @@ namespace ZorkML.Android
             };
         }
 
-        private void ShowText(VoiceText kind, string text)
+        private void ShowText(VoiceText kind, ZText text)
         {
-            UITheme theme = Layout.Current.Theme;
-
             // the PC sends it again after a lost connection, for an app that has just started
-            if (kind == VoiceText.Game && text == lastGameText)
+            if (kind == VoiceText.Game && text.Text == lastGameText?.Text)
             {
                 return;
             }
@@ -186,18 +236,9 @@ namespace ZorkML.Android
             {
                 // what came before has been heard: a long answer starts at the top
                 console.MarkRead();
-
-                console.AddText($"\n> {text}", theme.Accent);
-
-                return;
             }
 
-            console.AddText(text, kind switch
-            {
-                VoiceText.Game => theme.Text,
-                VoiceText.Reply => theme.Warning,
-                _ => theme.MutedText,
-            });
+            StoryText.Add(console, kind, text);
         }
     }
 }

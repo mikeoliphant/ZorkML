@@ -17,9 +17,9 @@ namespace ZorkML.Server
         private PhoneLink? phone;
 
         // what the game printed for the line being handled
-        private string printed = "";
+        private ZText printed = ZText.Empty;
 
-        private string lastSaid;
+        private ZText lastSaid;
         private bool isOfferOpen;
         private bool hasBegun;
 
@@ -31,11 +31,14 @@ namespace ZorkML.Server
             interpreter = new LineInterpreter(session.Game, storyPath, vocabulary);
             interpreter.Add(session.IntroText.Text);
 
-            lastSaid = session.IntroText.Text;
+            lastSaid = session.IntroText;
+
+            Displays.Show(VoiceText.Game, lastSaid);
+            Displays.ShowMap(Map);
 
             session.Agent.CommandExecuted += (_, reply, _) =>
             {
-                printed += reply.Text.Trim() + "\n";
+                printed = printed.Append(reply.Trim()).Append("\n");
 
                 // for each: a line can have commands for several rooms
                 NoteRoom();
@@ -44,9 +47,14 @@ namespace ZorkML.Server
             session.Agent.FileProblem += message => _ = TellAsync(message);
         }
 
+        /// <summary>The clients that only show the game.</summary>
+        public Displays Displays { get; } = new();
+
         public bool IsFinished => session.Game.IsFinished;
 
         public string LogPath => session.LogPath;
+
+        private MapSnapshot Map => session.Agent.Map.Snapshot(session.Game.Location);
 
         public static async Task<VoiceGame> StartAsync(string storyPath, LlamaServer server, WhisperRecognizer recognizer,
             Vocabulary vocabulary)
@@ -56,43 +64,65 @@ namespace ZorkML.Server
             return new VoiceGame(session, storyPath, recognizer, vocabulary);
         }
 
-        /// <summary>A phone has connected: it's told where the game is.</summary>
+        /// <summary>A phone has connected: it's told where the game is. The reading goes on after this.</summary>
         public async Task WelcomeAsync(PhoneLink phone)
         {
             this.phone = phone;
 
             await phone.ShowAsync(VoiceText.Game, lastSaid);
+            await phone.ShowMapAsync(Map);
 
             // read only once: after a lost connection, the player knows where they were
             NoteRoom();
 
-            string welcome = hasBegun ? "Ready." : speechText.Format(lastSaid);
+            string welcome = hasBegun ? "Ready." : speechText.Format(lastSaid.Text);
 
             hasBegun = true;
 
-            await phone.SayAsync(welcome);
+            phone.Read(welcome);
         }
 
-        /// <summary>Handles something that was heard, up to the end of saying the answer.</summary>
-        /// <returns>What it was taken for.</returns>
-        public async Task<SpokenLine> HandleAsync(Utterance utterance)
+        /// <summary>Shows a text on the phone, if there is one, and on all displays.</summary>
+        public async Task ShowAsync(VoiceText kind, ZText text)
+        {
+            Displays.Show(kind, text);
+
+            if (phone != null)
+            {
+                await phone.ShowAsync(kind, text);
+            }
+        }
+
+        /// <summary>Finds out what was said, and what to make of it. Not while a line is being handled.</summary>
+        public async Task<(string Heard, SpokenLine Line)> RecognizeAsync(Utterance utterance)
         {
             string heard = await recognizer.RecognizeAsync(utterance.Samples, interpreter.Prompt);
 
-            SpokenLine line = await interpreter.InterpretAsync(heard, isOfferOpen);
+            return (heard, await interpreter.InterpretAsync(heard, isOfferOpen));
+        }
+
+        /// <summary>Notes something that was heard, also if it's ignored: it's the only way to find out later what goes wrong.</summary>
+        public void NoteHeard(string heard, SpokenLine line, Utterance utterance, string? whyIgnored)
+        {
+            string ignored = whyIgnored != null ? $", ignored: {whyIgnored}" : "";
 
             Console.WriteLine($"{DateTime.Now:HH:mm:ss} {line.Kind}: {(line.Text.Length > 0 ? line.Text : heard)}" +
-                (line.Kind == SpokenKind.Command && !IsSame(heard, line.Text) ? $" (heard: {heard})" : ""));
+                (line.Kind == SpokenKind.Command && !IsSame(heard, line.Text) ? $" (heard: {heard})" : "") + ignored);
 
-            // also what was rejected: it's the only way to find out later what goes wrong
-            session.Agent.Log($"HEARD: {heard} ({line.Kind})");
+            string overVoice = utterance.WhileSpeaking ? $", over the voice, level {utterance.Level:0.0000}" : "";
 
-            if (line.Text.Length > 0 && phone != null)
+            session.Agent.Log($"HEARD: {heard} ({line.Kind}{overVoice}{ignored})");
+        }
+
+        /// <summary>Handles a line. The answer is still being read after this.</summary>
+        public async Task HandleAsync(SpokenLine line)
+        {
+            if (line.Text.Length > 0)
             {
-                await phone.ShowAsync(VoiceText.Player, line.Text);
+                await ShowAsync(VoiceText.Player, ZText.Plain(line.Text));
             }
 
-            printed = "";
+            printed = ZText.Empty;
 
             string reply = await ActAsync(line);
 
@@ -105,15 +135,16 @@ namespace ZorkML.Server
                 }
             }
 
-            interpreter.Add(printed);
+            interpreter.Add(printed.Text);
 
             NoteRoom();
+            await ShowMapAsync();
 
-            string text = $"{printed}\n{reply}".Trim();
+            ZText text = printed.Append($"\n{reply}").Trim();
 
-            if (text.Length == 0)
+            if (text.Text.Length == 0)
             {
-                return line;
+                return;
             }
 
             if (line.Kind is not (SpokenKind.Rejected or SpokenKind.Repeat))
@@ -121,22 +152,17 @@ namespace ZorkML.Server
                 lastSaid = text;
             }
 
-            if (phone != null)
+            if (printed.Text.Length > 0)
             {
-                if (printed.Length > 0)
-                {
-                    await phone.ShowAsync(VoiceText.Game, printed.Trim());
-                }
-
-                if (reply.Length > 0)
-                {
-                    await phone.ShowAsync(VoiceText.Reply, reply);
-                }
-
-                await phone.SayAsync(speechText.Format(text));
+                await ShowAsync(VoiceText.Game, printed.Trim());
             }
 
-            return line;
+            if (reply.Length > 0)
+            {
+                await ShowAsync(VoiceText.Reply, ZText.Plain(reply));
+            }
+
+            phone?.Read(speechText.Format(text.Text));
         }
 
         /// <returns>What to answer, besides what the game printed.</returns>
@@ -151,19 +177,19 @@ namespace ZorkML.Server
                     return "";
 
                 case SpokenKind.Repeat:
-                    return lastSaid;
+                    return lastSaid.Text;
             }
 
             if (session.Game.InputMode == ZInputMode.Key)
             {
                 // whatever was said: most games want Space
-                printed = (await session.Agent.SendKeyAsync(" ")).Text;
+                printed = await session.Agent.SendKeyAsync(" ");
 
                 return "";
             }
 
             // silence would seem broken
-            bool isForModel = line.Kind is SpokenKind.Question or SpokenKind.Unclear;
+            bool isForModel = line.Kind is SpokenKind.Question or SpokenKind.Unclear or SpokenKind.Summary;
             Task filler = (isForModel && phone != null) ? phone.SayAsync("Let me think.") : Task.CompletedTask;
 
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
@@ -195,14 +221,21 @@ namespace ZorkML.Server
         /// <summary>Something for the player that isn't an answer.</summary>
         private async Task TellAsync(string message)
         {
-            if (phone == null)
+            await ShowAsync(VoiceText.Info, ZText.Plain(message));
+
+            phone?.Read(speechText.Format(message));
+        }
+
+        private async Task ShowMapAsync()
+        {
+            MapSnapshot map = Map;
+
+            Displays.ShowMap(map);
+
+            if (phone != null)
             {
-                return;
+                await phone.ShowMapAsync(map);
             }
-
-            await phone.ShowAsync(VoiceText.Info, message);
-
-            await phone.SayAsync(speechText.Format(message));
         }
 
         private void NoteRoom()

@@ -70,7 +70,8 @@ namespace ZorkML.UILayout
             ClipToBounds = true;
         }
 
-        /// <summary>The player dragged a room this many places across and down.</summary>
+        /// <summary>The player dragged a room this many places across and down. Without this, rooms can't be dragged, and dragging
+        /// one looks around too.</summary>
         public Action<ushort, int, int>? RoomMoved { get; set; }
 
         /// <summary>The player un-pinned a room.</summary>
@@ -160,7 +161,7 @@ namespace ZorkML.UILayout
                 case ETouchState.Pressed:
                     CaptureTouch(touch);
 
-                    MapRoom? room = RoomAt(touch.Position);
+                    MapRoom? room = RoomMoved != null ? RoomAt(touch.Position) : null;
 
                     pressedRoom = room?.Id;
                     isPinPressed = room is { IsPinned: true } && PinBounds(room, Offset).Contains(touch.Position);

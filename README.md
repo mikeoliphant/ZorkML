@@ -14,7 +14,7 @@ The LLM runs on your own PC, and nothing you type leaves it. It answers your que
 - Automatic mapping
 - Can also be used as a plain interpreter, with no LLM
 - Runs in a window of its own, with light or dark colors, or in a console (without the map)
-- Play by voice, at the PC or from the couch with an Android phone (experimental)
+- Play by voice, at the PC or from the couch with an Android phone (experimental), and the map on your Android TV
 
 # How the LLM is used
 
@@ -59,7 +59,7 @@ The map shows the rooms you have been in and the ways you have taken between the
 
 The map tries not to give away more than the game does. Places that look the same, as in a maze, share one box, drawn as a stack.
 
-When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again. After a RESTORE, the LLM offers to sum up the story so far, in case it has been a while.
+When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again. After a RESTORE, the LLM offers to sum up the story so far, in case it has been a while. You can also ask for that at any time, with "summary".
 
 In a long game, the LLM only remembers the older parts as a summary, so it may have forgotten some details.
 
@@ -133,6 +133,7 @@ What you can say, besides what you would type (pause after each command):
 
 - "stop" interrupts the reading
 - "repeat" reads the last thing again
+- "summary" tells the story so far
 - Questions work too, such as "what directions can I go?"
 
 What is heard is written down in the "logs" folder beside the program, including what isn't meant for the game. The sound isn't saved.
@@ -161,9 +162,25 @@ The app needs .NET's Android workload to build (`dotnet workload install android
 dotnet build ZorkML.Android -c Release -t:Install
 ```
 
-In the app, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can also choose between the PC's voice and the phone's own.
+The app finds the server by itself, if both are on the same network. If it doesn't, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can also choose between the PC's voice and the phone's own.
 
-Your voice only goes to your own PC, over your local network. The connection has no password or encryption, so only use it on a network you trust.
+The map is above the text, or beside it when you hold the phone sideways. Drag the grip between them to give either more room.
+
+You don't have to wait for the voice to finish. What you say ends the reading, about a second after you've said it.
+
+While a phone is connected, the server keeps a Windows PC from going to sleep by itself.
+
+## With a TV
+
+While you play with a phone, an Android TV or a tablet can show the game's text and the map. Any number of them can connect. It's the same app: to install it on a TV, turn on USB or network debugging there, connect to it (`adb connect <the TV's address>`), and use the command above. With several devices connected, add `-p:AdbTarget="-s <device>"`, with a name from `adb devices`.
+
+It finds the server by itself too. If it doesn't, press OK on the TV's remote control to enter the PC's address. Up and down scroll the text. On another device, press "PC..." and choose "Only show the map and the text".
+
+Update the app on all your devices when you update the server.
+
+## Your network
+
+Your voice only goes to your own PC, over your local network. While the server runs, it tells any device there that asks your PC's name and which game you're playing. The connection has no password or encryption, so only use it on a network you trust.
 
 # Platforms
 
