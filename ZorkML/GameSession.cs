@@ -120,6 +120,31 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// Has Ollama load the model now, so that the first question doesn't have to wait for it. If that fails, the question
+        /// will show it.
+        /// </summary>
+        public async Task LoadModelAsync()
+        {
+            // the same context size as for questions, or it would be loaded again
+            GenerateRequest request = new()
+            {
+                Model = ModelName,
+                Prompt = "",
+                Options = new RequestOptions { NumCtx = ContextSize },
+            };
+
+            try
+            {
+                await foreach (GenerateResponseStream? _ in ollama.GenerateAsync(request))
+                {
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        /// <summary>
         /// Whether Ollama has the model in memory. It unloads a model that hasn't been used for a while (5 minutes by
         /// default), and doesn't list one that is still being loaded.
         /// </summary>

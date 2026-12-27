@@ -59,6 +59,18 @@ namespace ZorkML
         /// </summary>
         public bool Knows(string word) => word.Length > 0 && entries.Contains(Encode(word));
 
+        /// <summary>
+        /// The words that are only letters, in lower case. Those with as many letters as fit (6, or 9 in later games) may be
+        /// only the start of a word.
+        /// </summary>
+        public IEnumerable<string> Words =>
+            entries.Select(entry => entry.TrimEnd((char)Shift))
+                   .Where(entry => entry.Length > 0 && entry.All(c => c >= FirstLetter))
+                   .Select(entry => string.Concat(entry.Select(c => letters[c - FirstLetter])));
+
+        /// <summary>How many letters of a word the game looks at.</summary>
+        public int WordLength => wordLength;
+
         /// <summary>A word as the dictionary has it: one char for each 5-bit character.</summary>
         private string Encode(string word)
         {

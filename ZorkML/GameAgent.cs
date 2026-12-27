@@ -66,11 +66,13 @@ namespace ZorkML
             - What's here, or what there is to take: the room. Leave out what's in the inventory.
             - What the player has: the inventory, every item in it.
             - What the player could do or use: both.
+            - Where the player can go: only the ways that the room's text mentions, each with where it leads if the
+              text says so.
 
             How the parser works:
             - Commands are short imperative phrases: VERB, VERB NOUN, or VERB NOUN PREPOSITION NOUN.
               Examples: "north", "take lamp", "open the door", "put sword in case".
-            - Directions: n, s, e, w, ne, nw, se, sw, u, d, in, out.
+            - Going somewhere takes a direction alone, which can be short: "north" or "n", "southwest" or "sw", "up" or "u".
             - Common commands: look, inventory, examine X, take all, drop X, wait, again.
             - Several commands can go on one line, separated by periods: "open case. take sword".
             - Use words the game itself has used. If it says it doesn't know a word, use another word
@@ -257,6 +259,9 @@ namespace ZorkML
         /// read when the game is restored. Null, the default, for none.
         /// </summary>
         public string? HistoryPath { get; set; }
+
+        /// <summary>Everything in the game so far, oldest first, including what the model only has a summary of.</summary>
+        public IReadOnlyList<string> HistoryTexts => [.. pastTurns.Concat(history).SelectMany(turn => turn).Select(message => message.Text)];
 
         /// <summary>Raised with a message for the player when the history's file can't be written or read.</summary>
         public event Action<string>? FileProblem;
@@ -519,7 +524,8 @@ namespace ZorkML
             if (question)
             {
                 note = "(This is a question: answer it with a reply, from what the game has already told you. You can't " +
-                       "suggest commands for it.)";
+                       "suggest commands for it. If it's about where the player can go, only name the ways that the " +
+                       "room's text above mentions.)";
             }
 
             (string reply, string answer) =
@@ -770,7 +776,7 @@ namespace ZorkML
         /// Whether the player is asking something rather than asking for something to be done: a question mark, or a
         /// question word first ("what directions can I go").
         /// </summary>
-        private static bool IsQuestion(string input)
+        public static bool IsQuestion(string input)
         {
             if (input.Contains('?'))
             {
@@ -873,6 +879,12 @@ namespace ZorkML
                                                               : after.TurnsOrMinutes != before.TurnsOrMinutes;
 
             bool acted = tookTime || game.IsFinished || game.WasSaved || game.WasRestored || afterRoom != beforeRoom;
+
+            // the model would give its answers about the last room again for this one
+            if (afterRoom != beforeRoom)
+            {
+                recentTalk.Clear();
+            }
 
             Map.RecordTurn(game, beforeRoom, command, reply.Text);
 
@@ -1191,7 +1203,8 @@ namespace ZorkML
 
         private static int TurnChars(List<ChatMessage> turn) => turn.Sum(message => message.Text.Length);
 
-        private void Log(string text)
+        /// <summary>Adds something to the transcript, if there is one.</summary>
+        public void Log(string text)
         {
             if (log == null)
             {

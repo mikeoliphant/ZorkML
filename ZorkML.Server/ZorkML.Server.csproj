@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Plays a game by voice for the phone app (ZorkML.Android), which is only its microphone, speaker and screen -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\Dependencies\SpeechRecognition\SpeechRecognition\SpeechRecognition.csproj" />
+  </ItemGroup>
+
+</Project>

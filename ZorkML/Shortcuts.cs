@@ -100,6 +100,13 @@ namespace ZorkML
                 rest = "";
             }
 
+            // "go northeast" is the same as "northeast", which not every game knows
+            if (word == "go" && IsDirection(rest.ToLowerInvariant()))
+            {
+                word = rest.ToLowerInvariant();
+                rest = "";
+            }
+
             if (rest.ToLowerInvariant() is "on" or "off" && Switches.Contains(word))
             {
                 return new Result($"{word} {rest}");
@@ -166,6 +173,9 @@ namespace ZorkML
 
             return string.Join(' ', parts);
         }
+
+        private bool IsDirection(string word) =>
+            Directions.Any(forms => forms.Contains(word)) || (ShipDirections.Contains(word) && dictionary.Knows(word));
 
         /// <summary>The first of some words for the same thing that the game knows, or else the one the player typed.</summary>
         private string KnownForm(string[] forms, string typed) => forms.FirstOrDefault(dictionary.Knows) ?? typed;

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Dependencies/">
     <Project Path="Dependencies/zlr/ZLR.VM/ZLR.VM.csproj" />
+    <Project Path="Dependencies/SpeechRecognition/SpeechRecognition/SpeechRecognition.csproj" />
     <Project Path="Dependencies/UILayout/UILayout/UILayout.shproj" Id="7da2b397-a39f-4e5b-96ed-f206329982c9" />
     <Project Path="Dependencies/UILayout/UILayout.DefaultTextures/UILayout.DefaultTextures.shproj" Id="9f1a46c4-bc4c-46f7-b10a-1719d53a5fd3" />
     <Project Path="Dependencies/UILayout/UILayout.ImageSheetProcessor/UILayout.ImageSheetProcessor.csproj" />
@@ -8,6 +9,10 @@
     <Project Path="Dependencies/UILayout/UILayout.Windowing/UILayout.Windowing.csproj" />
   </Folder>
   <Project Path="ZorkML/ZorkML.csproj" />
+  <Project Path="ZorkML.Android/ZorkML.Android.csproj">
+    <Deploy />
+  </Project>
+  <Project Path="ZorkML.Server/ZorkML.Server.csproj" />
   <Project Path="ZorkML.UILayout/ZorkML.UILayout.csproj" />
   <Project Path="ZorkMLConsole/ZorkMLConsole.csproj" />
 </Solution>

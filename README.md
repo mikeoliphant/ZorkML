@@ -14,6 +14,7 @@ The LLM runs locally, using [Ollama](https://ollama.com). It answers your questi
 - Automatic mapping
 - Can also be used as a plain interpreter, with no LLM
 - Runs in a window of its own, or in a console (without the map)
+- Play by voice from the couch, with an Android phone (experimental)
 
 # How the LLM is used
 
@@ -98,6 +99,35 @@ The game's own SAVE and RESTORE commands use a single file next to the story fil
 
 When playing with the LLM, a transcript of each session is written to a "logs" folder next to the application.
 
+# Playing by voice
+
+This is experimental. The game runs on your PC, and an Android phone or tablet is its microphone and speaker: you talk, and it reads the game's text to you. It is made for a quiet room. There is no wake word, so it listens to everything while the app is on the screen.
+
+On the PC, you need two speech recognition models:
+
+- [ggml-small.en.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.en.bin) for Whisper, which works out what you said. Put it in a "whisper" folder in `%LOCALAPPDATA%` (on Linux, `~/.local/share`), or say where it is with `--whisper`
+- [vosk-model-small-en-us-0.15](https://alphacephei.com/vosk/models) for Vosk, which listens for "stop". Unzip it in `%LOCALAPPDATA%\vosk` (on Linux, `~/.cache/vosk`). It is optional: without it, there is still the Stop button
+
+Then start the server, and allow it through the firewall when asked:
+
+```bash
+dotnet run -c Release --project ZorkML.Server -- <story file>
+```
+
+The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
+
+```bash
+dotnet build ZorkML.Android -c Release -t:Install
+```
+
+In the app, press "PC..." and enter the address that the server shows. Then talk as you would type, pausing after each command.
+
+- "stop" interrupts the reading
+- "repeat" reads the last thing again
+- Questions work too, such as "what directions can I go?"
+
+Your voice only goes to your own PC, over your local network. The sound isn't saved, but everything the server hears is written down in its log, in the "logs" folder beside the program, including what isn't meant for the game. The connection has no password or encryption, so only use it on a network you trust.
+
 # Platforms
 
 I develop and play on Windows. The code is cross-platform .NET, and should work on Linux and macOS, but I haven't tested it there.
@@ -119,11 +149,14 @@ Then build using Visual Studio, or:
 dotnet build ZorkML.slnx -c Release
 ```
 
+The solution includes the Android app, which needs .NET's Android workload (`dotnet workload install android`). Without it, build the project you want instead, such as `ZorkML.UILayout`.
+
 # Built with
 
 - [ZLR](https://github.com/taradinoc/zlr) - the Z-machine interpreter
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
 - [OllamaSharp](https://github.com/awaescher/OllamaSharp) - talking to Ollama
+- [Whisper.net](https://github.com/sandrohanea/whisper.net), [Vosk](https://alphacephei.com/vosk/) and [SpeechRecognition](https://github.com/mikeoliphant/SpeechRecognition) - speech recognition
 - [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) - the fonts
 
 # License

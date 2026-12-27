@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Playing by voice from the couch: an Android app that is only the microphone, the speaker and the screen for a game
+    running on a PC (ZorkML.Server). Needs .NET's Android workload.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>23.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationId>com.mikeoliphant.ZorkML</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+  </PropertyGroup>
+
+  <!-- The package, not the submodule: that builds for Android only when told to -->
+  <ItemGroup>
+    <PackageReference Include="UILayout.OpenGL" Version="0.2.0-preview.3" />
+    <PackageReference Include="UILayout.ImageSheetProcessor" Version="0.2.0-preview.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\ZorkML.Server\VoiceProtocol.cs" Link="VoiceProtocol.cs" />
+    <Compile Include="..\ZorkML.UILayout\ConsoleView.cs" Link="ConsoleView.cs" />
+  </ItemGroup>
+
+  <!-- UILayout's images and our font, in sheets embedded here. The font's license is beside it, in ZorkML.UILayout/Fonts. -->
+  <PropertyGroup>
+    <ImageSheetIncludeReferences>true</ImageSheetIncludeReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ImageFont Include="..\ZorkML.UILayout\Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
+  </ItemGroup>
+
+</Project>
