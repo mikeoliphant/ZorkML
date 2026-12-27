@@ -15,9 +15,20 @@ namespace ZorkML.UILayout
         // for the longer one: the button doesn't grow with its text
         private const float ProcessorWidth = 140;
 
+        private readonly AppSettings settings;
+        private readonly VoiceControl voice;
+        private readonly Action save;
         private readonly Action<string?> setGamesFolder;
         private readonly FileRow folderRow;
         private readonly TextBlock note;
+
+        // where the speech models are; the voice's options are only there when its model is
+        private readonly SpeechModelRow modelRow;
+        private readonly SpeechModelRow[] modelRows;
+        private readonly HorizontalStack[] modelOptions;
+
+        private readonly DropDown<VoiceModel> models;
+        private readonly DropDown<string> narrators;
 
         // the last folder that was set
         private string folder;
@@ -29,6 +40,9 @@ namespace ZorkML.UILayout
         public SettingsDialog(AppSettings settings, VoiceControl voice, string gamesFolder, Action<string?> setGamesFolder,
                               Action<bool> setLightMode, Action save)
         {
+            this.settings = settings;
+            this.voice = voice;
+            this.save = save;
             this.setGamesFolder = setGamesFolder;
 
             folder = gamesFolder;
@@ -57,6 +71,7 @@ namespace ZorkML.UILayout
             {
                 // a path typed but not entered would be gone
                 ApplyFolder();
+                ApplyModelPaths();
 
                 Exit();
 
@@ -64,7 +79,7 @@ namespace ZorkML.UILayout
             };
             rows.Children.Add(CreateRow("Colors:", mode));
 
-            DropDown<string> narrators = new()
+            narrators = new DropDown<string>
             {
                 DesiredWidth = NarratorWidth,
                 NoSelectionText = "Default",
@@ -81,25 +96,48 @@ namespace ZorkML.UILayout
             processor.SetPressed(settings.IsVoiceOnGraphicsCard);
             processor.ClickAction = () => ChangeVoice(() => settings.IsVoiceOnGraphicsCard = processor.IsPressed);
 
-            DropDown<VoiceModel> models = new() { DesiredWidth = NarratorWidth };
+            models = new DropDown<VoiceModel> { DesiredWidth = NarratorWidth };
 
             models.SetItems(VoiceProtocol.Models, VoiceProtocol.Models.ToList().FindIndex(item => item.Model == VoiceControl.ModelOf(settings)));
             models.SelectAction = () =>
             {
                 ChangeVoice(() => settings.VoiceModel = $"{models.Value}");
 
-                ShowModel();
+                modelRow!.Show(SpeechModelStore.KindOf(models.Value));
             };
 
-            ShowModel();
+            modelRow = new SpeechModelRow(SpeechModelStore.KindOf(models.Value), "Model path:", LabelWidth, "", voice, save);
+
+            modelRows =
+            [
+                modelRow,
+                new SpeechModelRow(SpeechModelKind.Whisper, "Whisper path:", LabelWidth, "To talk to the game.", voice, save),
+                new SpeechModelRow(SpeechModelKind.Vosk, "Vosk path:", LabelWidth, "To say \"stop\".", voice, save),
+            ];
+
+            modelOptions =
+            [
+                CreateRow("Voice runs on:", processor),
+                CreateRow("Narrator:", narrators),
+                CreateRow("Join sentences:", CreateToggle(settings.AreSentencesJoined,
+                    "Read several sentences in one go",
+                    isOn => ChangeVoice(() => settings.AreSentencesJoined = isOn))),
+            ];
 
             rows.Children.Add(CreateRow("Voice:", models));
-            rows.Children.Add(CreateRow("Voice runs on:", processor));
-            rows.Children.Add(CreateRow("Narrator:", narrators));
+            rows.Children.Add(modelRow);
 
-            rows.Children.Add(CreateRow("Join sentences:", CreateToggle(settings.AreSentencesJoined,
-                "Read several sentences in one go",
-                isOn => ChangeVoice(() => settings.AreSentencesJoined = isOn))));
+            foreach (UIElement option in modelOptions)
+            {
+                rows.Children.Add(option);
+            }
+
+            modelRow.ChangedAction = ShowModelOptions;
+
+            ShowModelOptions();
+
+            rows.Children.Add(modelRows[1]);
+            rows.Children.Add(modelRows[2]);
 
             rows.Children.Add(CreateRow("Sound:", new TextButton("Audio Settings...")
             {
@@ -107,14 +145,6 @@ namespace ZorkML.UILayout
             }));
 
             SetContents(rows);
-
-            // what goes with the speech model
-            void ShowModel()
-            {
-                List<string> names = [.. voice.NarratorsOf(models.Value)];
-
-                narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(settings.Narrator ?? ""));
-            }
 
             void ChangeVoice(Action change)
             {
@@ -133,13 +163,39 @@ namespace ZorkML.UILayout
                 IsCancel = true,
                 Action = () =>
                 {
-                    if (ApplyFolder())
+                    if (ApplyFolder() && ApplyModelPaths())
                     {
                         Exit();
                     }
                 },
             });
         }
+
+        public override void HandleInput(InputManager inputManager)
+        {
+            base.HandleInput(inputManager);
+
+            foreach (SpeechModelRow row in modelRows)
+            {
+                row.Update();
+            }
+        }
+
+        /// <summary>Shows the voice's options, if its model is there.</summary>
+        private void ShowModelOptions()
+        {
+            List<string> names = [.. voice.NarratorsOf(models.Value)];
+
+            narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(settings.Narrator ?? ""));
+
+            foreach (UIElement option in modelOptions)
+            {
+                option.Visible = modelRow.IsReady;
+            }
+        }
+
+        /// <summary>Uses the models at the paths in the boxes. False if there's something wrong with one of them.</summary>
+        private bool ApplyModelPaths() => modelRows.All(row => row.Apply());
 
         private static HorizontalStack CreateRow(string label, UIElement control)
         {
@@ -171,7 +227,7 @@ namespace ZorkML.UILayout
             // back to the one before is always possible, also when it's gone
             if (path == folder)
             {
-                ShowNote(DefaultNote, isWarning: false);
+                ShowNote(note, DefaultNote, isWarning: false);
 
                 return true;
             }
@@ -180,7 +236,7 @@ namespace ZorkML.UILayout
 
             if (!isDefault && !(Path.IsPathFullyQualified(path) && Directory.Exists(path)))
             {
-                ShowNote("There's no such folder.", isWarning: true);
+                ShowNote(note, "There's no such folder.", isWarning: true);
 
                 return false;
             }
@@ -191,12 +247,12 @@ namespace ZorkML.UILayout
 
             folderRow.FilePath = folder;
 
-            ShowNote(DefaultNote, isWarning: false);
+            ShowNote(note, DefaultNote, isWarning: false);
 
             return true;
         }
 
-        private void ShowNote(string text, bool isWarning)
+        private static void ShowNote(TextBlock note, string text, bool isWarning)
         {
             UITheme theme = Layout.Current.Theme;
 

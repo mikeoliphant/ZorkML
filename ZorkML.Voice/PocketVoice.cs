@@ -34,38 +34,32 @@ namespace ZorkML.Voice
         // their recordings, at the model's sample rate
         private readonly SortedDictionary<string, float[]> narrators = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <param name="modelPath">The folder with the model, a .gguf file. In it, a folder "narrators" with a recording for
-        /// each voice to speak with, named after it. The first 10 seconds are used.</param>
+        /// <param name="modelPath">The model, a .gguf file.</param>
+        /// <param name="narratorsFolder">A recording for each voice to speak with, named after it. The first 10 seconds are
+        /// used.</param>
         /// <param name="isOnGraphicsCard">Whether it runs on the graphics card, through Vulkan, and not on the CPU.</param>
         /// <exception cref="IOException">The model, the recordings or audio.cpp aren't there.</exception>
         /// <exception cref="AudioCppException">It can't be run, such as when there's no graphics card that can.</exception>
-        public PocketVoice(string modelPath, bool isOnGraphicsCard, int threads = DefaultThreads)
+        public PocketVoice(string modelPath, string narratorsFolder, bool isOnGraphicsCard, int threads = DefaultThreads)
         {
-            string file = SpeechModel.Find(modelPath)
-                ?? throw new FileNotFoundException($"There's no Pocket TTS model for audio.cpp (.gguf) in {modelPath}.");
-
-            LoadNarrators(NarratorsFolder(modelPath));
+            LoadNarrators(narratorsFolder);
 
             // it remembers what it found out about each recording
             Dictionary<string, string> options = new() { ["pocket_tts.voice_state_cache_slots"] = $"{narrators.Count}" };
 
-            model = new SpeechModel(file, "pocket_tts", "streaming", isOnGraphicsCard, threads, options);
+            model = new SpeechModel(modelPath, SpeechModelStore.FamilyOf(VoiceModel.PocketTts), "streaming", isOnGraphicsCard, threads, options);
 
             // the recording is only analyzed the first time, which the player shouldn't have to wait for
             Speak("Ready.", DefaultNarrator, _ => true);
         }
 
         /// <summary>The narrators there are recordings of, without loading the model.</summary>
-        public static IReadOnlyList<string> FindNarrators(string modelPath)
-        {
-            string folder = NarratorsFolder(modelPath);
+        public static IReadOnlyList<string> FindNarrators(string folder) =>
+            [.. FindRecordings(folder).Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.OrdinalIgnoreCase)];
 
-            return Directory.Exists(folder)
-                ? [.. Directory.GetFiles(folder).Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.OrdinalIgnoreCase)]
-                : [];
-        }
-
-        private static string NarratorsFolder(string modelPath) => Path.Combine(modelPath, "narrators");
+        // not what's still being downloaded
+        private static IEnumerable<string> FindRecordings(string folder) =>
+            Directory.Exists(folder) ? Directory.GetFiles(folder).Where(path => !path.EndsWith(".part")) : [];
 
         public int SampleRate => 24000;
 
@@ -124,7 +118,7 @@ namespace ZorkML.Voice
 
         private void LoadNarrators(string folder)
         {
-            foreach (string path in Directory.Exists(folder) ? Directory.GetFiles(folder) : [])
+            foreach (string path in FindRecordings(folder))
             {
                 DecodedAudio recording;
 

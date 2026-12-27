@@ -67,7 +67,7 @@ In a long game, the LLM only remembers the older parts as a summary, so it may h
 
 No games are included. You need a story file, such as one from a copy of an Infocom game that you own. There are also many freely available games at the [Interactive Fiction Archive](https://www.ifarchive.org) and the [Interactive Fiction Database](https://ifdb.org).
 
-Put your games in a "ZorkML" folder in your Documents folder. To keep them somewhere else, change the folder in the app's settings.
+Put your games in `ZorkML\Games` in your Documents folder. To keep them somewhere else, change the folder in the app's settings.
 
 # Setting up the LLM
 
@@ -110,15 +110,19 @@ When playing with the LLM, a transcript of each session is written to a "logs" f
 
 This is experimental. You talk, and it reads the game's text to you. It is made for a quiet room. There is no wake word, so it listens to everything while listening is on.
 
-It needs some models, which you download yourself. For listening:
+It needs some models. The settings show where each one is, with a download button for those that aren't there. Downloads go to `ZorkML\SpeechModels` in your Documents folder. To use a model from somewhere else, choose where it is; an empty path is the downloaded one.
 
-- [ggml-small.en.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.en.bin) for Whisper, which works out what you said. Put it in a "whisper" folder in `%LOCALAPPDATA%` (on Linux, `~/.local/share`), or, for the server, say where it is with `--whisper`
-- [vosk-model-small-en-us-0.15](https://alphacephei.com/vosk/models) for Vosk, which listens for "stop". Unzip it in `%LOCALAPPDATA%\vosk` (on Linux, `~/.cache/vosk`). It is optional: without it, there is still a key or a button for that
+For listening:
 
-For reading, one of these, or both to choose between. They need audio.cpp, which you [build first](#the-voices). The models are in its format:
+- [Whisper](https://huggingface.co/ggerganov/whisper.cpp) (`ggml-small.en.bin`, 488 MB) works out what you said. Other sizes work too, if you download them yourself
+- [Vosk](https://alphacephei.com/vosk/models) (`vosk-model-small-en-us-0.15`, 42 MB) listens for "stop". It is optional: without it, there is still a key or a button for that. If you download it yourself, unzip it, and choose its folder
 
-- [Pocket TTS](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/PocketTTS-GGUF/english): `pocket-tts-english-bf16.gguf`. Put it in `%LOCALAPPDATA%\pocket-tts`, or, for the server, say where its folder is with `--voice`. It speaks with the voices of recordings, which go in a `narrators` folder in that one: one or more, up to 10 seconds long, such as [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero), named as you want to see them in the app (`Stuart Bell.wav`)
-- [Kokoro](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Kokoro-82M-GGUF): `kokoro-82m-bf16.gguf`. Put it in `%LOCALAPPDATA%\kokoro`, or, for the server, say where its folder is with `--kokoro`. It has narrators of its own
+For reading, there are two models to choose between, Pocket TTS and Kokoro. They are in the format of audio.cpp, which you need to [build first](#the-voices):
+
+- [Pocket TTS](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/PocketTTS-GGUF/english) (223 MB) speaks with the voices of recordings. Four of [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero) are downloaded with it. To add more, put recordings of up to 10 seconds in the `narrators` folder beside the model, named as you want to see them in the app (`Stuart Bell.wav`)
+- [Kokoro](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Kokoro-82M-GGUF) (212 MB) has narrators of its own
+
+The server for the phone uses the same models. To use others, say where they are with `--whisper`, `--vosk`, `--voice` (Pocket TTS) and `--kokoro`.
 
 The voice has some options, which you can change during a game:
 
@@ -200,7 +204,7 @@ powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
 - [OllamaSharp](https://github.com/awaescher/OllamaSharp) - talking to Ollama
 - [Whisper.net](https://github.com/sandrohanea/whisper.net), [Vosk](https://alphacephei.com/vosk/) and [SpeechRecognition](https://github.com/mikeoliphant/SpeechRecognition) - speech recognition
-- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (its model is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) - one of the voices
+- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (its model is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) - one of the voices. Its narrators are from [Voice-Zero](https://github.com/OwenTyme/voice-zero), a selection of readers from LibriVox
 - [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad, with [espeak-ng](https://github.com/espeak-ng/espeak-ng) - the other voice
 - [audio.cpp](https://github.com/0xShug0/audio.cpp) - running the voices
 - [AudioCpp-Bindings](https://github.com/christopherthompson81/AudioCpp-Bindings) by christopherthompson81 - using audio.cpp from C# (its `AudioCpp` project is copied to `Dependencies/AudioCpp`, with its license)

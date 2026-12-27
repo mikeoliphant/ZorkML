@@ -18,11 +18,13 @@ namespace ZorkML.UILayout
         private readonly AppSettings settings;
         private readonly AudioSettings audioSettings;
         private readonly SoundDevice device = new();
-        private readonly SwitchableVoice voice = new(VoiceModels.DefaultPocketPath, VoiceModels.DefaultKokoroPath);
+        private readonly SwitchableVoice voice;
         private readonly VoiceLink talk;
 
         private readonly ConcurrentQueue<string> messages = new();
         private readonly ConcurrentQueue<HeardText> heardTexts = new();
+        private readonly ConcurrentDictionary<SpeechModelKind, ModelDownload> downloads = new();
+        private readonly ConcurrentDictionary<SpeechModelKind, string> downloadProblems = new();
         private readonly Channel<(string Text, int Turn)> toRead = Channel.CreateUnbounded<(string, int)>();
         private readonly Channel<Utterance> toRecognize = Channel.CreateUnbounded<Utterance>();
 
@@ -31,7 +33,11 @@ namespace ZorkML.UILayout
 
         private AudioEngine? engine;
         private EngineUse engineUse;
+        // held while recognizing, so that the recognizer isn't gone in the middle of it
+        private readonly SemaphoreSlim recognizing = new(1);
+
         private WhisperRecognizer? recognizer;
+        private string? recognizerPath;
 
         private volatile Vocabulary? vocabulary;
         private volatile bool isReading;
@@ -48,6 +54,9 @@ namespace ZorkML.UILayout
         public VoiceControl(AppSettings settings)
         {
             this.settings = settings;
+
+            Models = new SpeechModelStore(settings);
+            voice = new SwitchableVoice(Models);
 
             audioSettings = AudioSettings.Load(AudioSettingsPath, messages.Enqueue);
 
@@ -71,6 +80,9 @@ namespace ZorkML.UILayout
         /// <summary>Something the player said, as recognized.</summary>
         /// <param name="Utterance">For <see cref="LearnVoice"/>.</param>
         public record HeardText(string Text, Utterance Utterance);
+
+        /// <summary>Where the speech models are.</summary>
+        public SpeechModelStore Models { get; }
 
         public bool IsReading => isReading;
 
@@ -116,6 +128,64 @@ namespace ZorkML.UILayout
         /// <summary>The speech model that the settings say to read with.</summary>
         public static VoiceModel ModelOf(AppSettings settings) =>
             Enum.TryParse(settings.VoiceModel, out VoiceModel model) ? model : VoiceModel.PocketTts;
+
+        /// <summary>The download of a speech model that's going on, or null.</summary>
+        public ModelDownload? DownloadOf(SpeechModelKind kind) => downloads.GetValueOrDefault(kind);
+
+        /// <summary>Why the last download of a speech model failed, or null if it didn't.</summary>
+        public string? DownloadProblemOf(SpeechModelKind kind) => downloadProblems.GetValueOrDefault(kind);
+
+        /// <summary>Downloads what's missing of a speech model, and uses it if that's what the settings say.</summary>
+        public async Task DownloadAsync(SpeechModelKind kind)
+        {
+            ModelDownload download = new(kind, Models);
+
+            if (!downloads.TryAdd(kind, download))
+            {
+                return;
+            }
+
+            downloadProblems.TryRemove(kind, out _);
+
+            try
+            {
+                await Task.Run(download.RunAsync);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (IOException ex)
+            {
+                downloadProblems[kind] = ex.Message;
+
+                return;
+            }
+            finally
+            {
+                downloads.TryRemove(kind, out _);
+            }
+
+            messages.Enqueue($"{SpeechModelStore.NameOf(kind)} has been downloaded.");
+
+            UseNewModel(kind);
+        }
+
+        /// <summary>Uses a model that wasn't there before, or is another one now, if that's what the settings say.</summary>
+        public void UseNewModel(SpeechModelKind kind)
+        {
+            // they went off when there was no model
+            if (kind == SpeechModelKind.Whisper)
+            {
+                isListening |= settings.IsListening;
+            }
+            else if (kind == SpeechModelStore.KindOf(ModelOf(settings)))
+            {
+                isReading |= settings.IsReadingAloud;
+            }
+
+            ApplySettings();
+        }
 
         /// <summary>Changes to how the settings say to read. Another speech model is loaded first.</summary>
         public void ApplySettings()
@@ -200,12 +270,20 @@ namespace ZorkML.UILayout
                         isReading &= TryLoad("the voice", () => voice.Load(talk.Settings, talk.ChangeVoice)) || voice.IsLoaded;
                     }
 
-                    if (isListening && recognizer == null)
+                    if (isListening && (recognizer == null || Models.Find(SpeechModelKind.Whisper) != recognizerPath))
                     {
-                        isListening &= TryLoad("the speech recognizer", LoadRecognizer);
+                        // as with the voice
+                        isListening &= TryLoad("the speech recognizer", LoadRecognizer) || recognizer != null;
                     }
 
+                    string? stopModelPath = isListening ? Models.Find(SpeechModelKind.Vosk) : null;
+
+                    vocabulary?.Load(stopModelPath);
+
                     await UpdateEngineAsync();
+
+                    // it can have been downloaded while listening
+                    talk.StopModelPath = engineUse == EngineUse.Listening ? stopModelPath : null;
                 });
             }
             catch (Exception ex)
@@ -238,15 +316,28 @@ namespace ZorkML.UILayout
 
         private void LoadRecognizer()
         {
-            string path = VoiceModels.DefaultWhisperPath;
-
-            if (!File.Exists(path))
+            if (Models.Find(SpeechModelKind.Whisper) is not string path)
             {
-                throw new FileNotFoundException(VoiceModels.WhisperHelp(path));
+                throw new FileNotFoundException("There's no Whisper model to listen with yet. You can download it in the settings.");
             }
 
             vocabulary ??= new Vocabulary();
-            recognizer = new WhisperRecognizer(path);
+
+            WhisperRecognizer next = new(path);
+
+            recognizing.Wait();
+
+            try
+            {
+                recognizer?.Dispose();
+
+                recognizer = next;
+                recognizerPath = path;
+            }
+            finally
+            {
+                recognizing.Release();
+            }
         }
 
         private async Task UpdateEngineAsync()
@@ -266,7 +357,7 @@ namespace ZorkML.UILayout
             // there now, while this waits for it.
             device.StopListening();
 
-            talk.CanStopByVoice = false;
+            talk.StopModelPath = null;
 
             engine?.Dispose();
             engine = null;
@@ -312,8 +403,6 @@ namespace ZorkML.UILayout
 
             if (use == EngineUse.Listening)
             {
-                talk.CanStopByVoice = StopListener.IsAvailable;
-
                 device.StartListening(samples => talk.Listen(samples));
             }
         }
@@ -342,6 +431,8 @@ namespace ZorkML.UILayout
                     continue;
                 }
 
+                await recognizing.WaitAsync();
+
                 isRecognizing = true;
 
                 try
@@ -357,6 +448,8 @@ namespace ZorkML.UILayout
                 finally
                 {
                     isRecognizing = false;
+
+                    recognizing.Release();
                 }
             }
         }
@@ -390,6 +483,11 @@ namespace ZorkML.UILayout
         public void Dispose()
         {
             isClosed = true;
+
+            foreach (ModelDownload download in downloads.Values)
+            {
+                download.Stop();
+            }
 
             StopReading();
 

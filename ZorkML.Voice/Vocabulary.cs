@@ -1,5 +1,3 @@
-using System.Speech.Recognition;
-
 namespace ZorkML.Voice
 {
     /// <summary>
@@ -8,11 +6,19 @@ namespace ZorkML.Voice
     /// </summary>
     public class Vocabulary : IDisposable
     {
-        private readonly Vosk.Model? model = StopListener.IsAvailable
-            ? new Vosk.Model(SpeechRecognitionEngine.InstalledRecognizers()[0].AdditionalInfo["ModelPath"])
-            : null;
+        private volatile Vosk.Model? model;
 
-        public bool Contains(string word) => model == null || model.FindWord(word) >= 0;
+        /// <summary>Takes the words from a model, if there are none yet.</summary>
+        /// <param name="modelPath">The model's folder; null if there's none.</param>
+        public void Load(string? modelPath)
+        {
+            if (modelPath != null && model == null)
+            {
+                model = new Vosk.Model(modelPath);
+            }
+        }
+
+        public bool Contains(string word) => model is not Vosk.Model words || words.FindWord(word) >= 0;
 
         public void Dispose() => model?.Dispose();
     }

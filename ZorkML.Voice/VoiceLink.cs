@@ -53,8 +53,8 @@ namespace ZorkML.Voice
         /// <summary>What to read with. Without one, it's the speaker's own voice.</summary>
         public IVoice? Voice { get; set; }
 
-        /// <summary>Whether to listen for "stop" while something is being said.</summary>
-        public bool CanStopByVoice { get; set; }
+        /// <summary>The Vosk model to listen for "stop" with while something is being said; null to not listen for it.</summary>
+        public string? StopModelPath { get; set; }
 
         /// <summary>How to read. Another narrator is heard from the next sentence on.</summary>
         public VoiceSettings Settings
@@ -99,7 +99,7 @@ namespace ZorkML.Voice
                 TaskCompletionSource said = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 CancellationTokenSource stop = new();
 
-                using StopListener? listener = CanStopByVoice ? new StopListener(text) : null;
+                using StopListener? listener = StopModelPath is string path ? new StopListener(text, path) : null;
 
                 if (listener != null)
                 {

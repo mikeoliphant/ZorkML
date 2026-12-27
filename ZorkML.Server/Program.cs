@@ -15,40 +15,47 @@ namespace ZorkML.Server
         {
             CommandLine commandLine = new(args);
             string? modelName = commandLine.ValueOf("--model");
-            string whisperPath = commandLine.ValueOf("--whisper") ?? VoiceModels.DefaultWhisperPath;
-            string voicePath = commandLine.ValueOf("--voice") ?? VoiceModels.DefaultPocketPath;
-            string kokoroPath = commandLine.ValueOf("--kokoro") ?? VoiceModels.DefaultKokoroPath;
-            GameLibrary library = new(commandLine.ValueOf("--games") ?? AppSettings.Load().GamesFolder);
+            AppSettings settings = AppSettings.Load();
+            GameLibrary library = new(commandLine.ValueOf("--games") ?? settings.GamesFolder);
+
+            // only for this run: they aren't saved
+            settings.PocketTtsPath = commandLine.ValueOf("--voice") ?? settings.PocketTtsPath;
+            settings.KokoroPath = commandLine.ValueOf("--kokoro") ?? settings.KokoroPath;
+            settings.WhisperPath = commandLine.ValueOf("--whisper") ?? settings.WhisperPath;
+            settings.VoskPath = commandLine.ValueOf("--vosk") ?? settings.VoskPath;
 
             if (library.FindOne(commandLine.Game, out string message) is not string storyPath ||
                 !int.TryParse(commandLine.ValueOf("--port") ?? $"{VoiceProtocol.DefaultPort}", out int port))
             {
                 Console.WriteLine($"{message}{Environment.NewLine}");
-                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <name>] [--whisper <file>] [--voice <folder>] [--kokoro <folder>] [--port <number>]");
+                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <name>] [--whisper <file>] [--vosk <folder>] [--voice <file>] [--kokoro <file>] [--port <number>]");
                 Console.WriteLine("  <game>            a story file, or the name of one in the games folder (the start is enough)");
                 Console.WriteLine("  --games <folder>  the games folder to use this time");
                 Console.WriteLine($"  --model <name>    the Ollama model to use (default {GameSession.DefaultModelName})");
-                Console.WriteLine($"  --whisper <file>  the Whisper model to use (default {VoiceModels.DefaultWhisperPath})");
-                Console.WriteLine($"  --voice <folder>  the Pocket TTS model to read with (default {VoiceModels.DefaultPocketPath})");
-                Console.WriteLine($"  --kokoro <folder> the Kokoro model to read with (default {VoiceModels.DefaultKokoroPath})");
+                Console.WriteLine("  --whisper <file>  the Whisper model to listen with (default: the one in ZorkML's settings)");
+                Console.WriteLine("  --vosk <folder>   the Vosk model to listen for \"stop\" with (default: the one in ZorkML's settings)");
+                Console.WriteLine("  --voice <file>    the Pocket TTS model to read with (default: the one in ZorkML's settings)");
+                Console.WriteLine("  --kokoro <file>   the Kokoro model to read with (default: the one in ZorkML's settings)");
                 Console.WriteLine($"  --port <number>   the port to listen on (default {VoiceProtocol.DefaultPort})");
 
                 return 1;
             }
 
-            if (!File.Exists(whisperPath))
+            SpeechModelStore models = new(settings);
+
+            if (models.Find(SpeechModelKind.Whisper) is not string whisperPath)
             {
-                Console.WriteLine(VoiceModels.WhisperHelp(whisperPath));
+                Console.WriteLine("There's no Whisper model to listen with yet. You can download it in ZorkML's settings.");
 
                 return 1;
             }
 
-            bool canStopByVoice = StopListener.IsAvailable;
+            string? stopModelPath = models.Find(SpeechModelKind.Vosk);
 
-            if (!canStopByVoice)
+            if (stopModelPath == null)
             {
-                Console.WriteLine("There's no Vosk model, so saying \"stop\" won't work; the Stop button will. For a model, see");
-                Console.WriteLine("https://github.com/mikeoliphant/SpeechRecognition#models.");
+                Console.WriteLine("There's no Vosk model, so saying \"stop\" won't work; the Stop button will.");
+                Console.WriteLine("You can download one in ZorkML's settings.");
             }
 
             // first, as nothing else is of use without it
@@ -66,20 +73,23 @@ namespace ZorkML.Server
             }
 
             using Vocabulary vocabulary = new();
+
+            vocabulary.Load(stopModelPath);
+
             using WhisperRecognizer recognizer = new(whisperPath);
-            using SwitchableVoice voice = new(voicePath, kokoroPath);
+            using SwitchableVoice voice = new(models);
             await using VoiceGame game = await VoiceGame.StartAsync(storyPath, modelName, recognizer, vocabulary);
 
             Console.WriteLine($"Waiting for the phone. Address: {string.Join(" or ", LocalAddresses())}" +
                               (port == VoiceProtocol.DefaultPort ? "" : $", port {port}"));
             Console.WriteLine($"Transcript: {game.LogPath}\nCtrl+C stops.\n");
 
-            await ServeAsync(listener, game, voice, canStopByVoice);
+            await ServeAsync(listener, game, voice, stopModelPath);
 
             return 0;
         }
 
-        private static async Task ServeAsync(TcpListener listener, VoiceGame game, SwitchableVoice voice, bool canStopByVoice)
+        private static async Task ServeAsync(TcpListener listener, VoiceGame game, SwitchableVoice voice, string? stopModelPath)
         {
             PhoneLink? current = null;
 
@@ -124,7 +134,7 @@ namespace ZorkML.Server
 
                 Console.WriteLine($"{DateTime.Now:HH:mm:ss} The phone has connected.");
 
-                current = new PhoneLink(connection, settings, voice, canStopByVoice);
+                current = new PhoneLink(connection, settings, voice, stopModelPath);
                 playing = current.PlayAsync(game);
             }
         }

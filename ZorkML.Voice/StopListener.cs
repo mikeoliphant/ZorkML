@@ -11,14 +11,17 @@ namespace ZorkML.Voice
         private static readonly string[] StopWords = ["stop", "quiet"];
 
         private readonly SpeechAudioSource source = new(VoiceProtocol.SampleRate);
-        private readonly SpeechRecognitionEngine engine = new();
+        private readonly SpeechRecognitionEngine engine;
 
         public event Action? Heard;
 
         /// <param name="spoken">What the app is about to say. The recognizer has to know those words too: otherwise the
         /// nearest thing to "stone" is "stop".</param>
-        public StopListener(string spoken)
+        /// <param name="modelPath">The folder of the Vosk model to listen with.</param>
+        public StopListener(string spoken, string modelPath)
         {
+            engine = new SpeechRecognitionEngine(modelPath);
+
             string[] words = [.. StopWords.Concat(GameWords.SplitWords(spoken)).Distinct()];
 
             engine.LoadGrammar(new Grammar(new GrammarBuilder(new Choices(words), 1, MaxPhrase)));
@@ -30,9 +33,6 @@ namespace ZorkML.Voice
 
             engine.RecognizeAsync(RecognizeMode.Multiple);
         }
-
-        /// <summary>Whether there's a Vosk model to listen with.</summary>
-        public static bool IsAvailable => SpeechRecognitionEngine.InstalledRecognizers().Count > 0;
 
         public void Write(ReadOnlySpan<float> samples) => source.Write(samples);
 

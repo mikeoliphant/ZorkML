@@ -39,6 +39,22 @@ namespace ZorkML
         /// <summary>Whether several sentences are read in one go.</summary>
         public bool AreSentencesJoined { get; set; }
 
+        /// <summary>Where the Pocket TTS model is: its file, or the folder with it. Null for where it's downloaded to.</summary>
+        public string? PocketTtsPath { get; set; }
+
+        /// <summary>Where the Kokoro model is, in the same way.</summary>
+        public string? KokoroPath { get; set; }
+
+        /// <summary>Where the Whisper model is, in the same way.</summary>
+        public string? WhisperPath { get; set; }
+
+        /// <summary>Where the Vosk model is: its folder, or the one with that in it. Null for where it's downloaded to.</summary>
+        public string? VoskPath { get; set; }
+
+        /// <summary>The folder for what the player may want to get at: games, saves and downloaded models.</summary>
+        public static string DocumentsFolder =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ZorkML");
+
         /// <summary>Where the settings are, on Windows <c>%APPDATA%\ZorkML\settings.json</c>.</summary>
         public static string FilePath => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZorkML", "settings.json");

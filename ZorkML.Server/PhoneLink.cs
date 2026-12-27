@@ -26,15 +26,15 @@ namespace ZorkML.Server
 
         /// <param name="settings">How the player wants the text to be read. They can change it later.</param>
         /// <param name="voice">The PC's voice. If what the player wants can't be loaded, the phone uses its own.</param>
-        /// <param name="canStopByVoice">Whether to listen for "stop" while something is being said.</param>
-        public PhoneLink(VoiceConnection connection, VoiceSettings settings, SwitchableVoice voice, bool canStopByVoice)
+        /// <param name="stopModelPath">The Vosk model to listen for "stop" with while something is being said, or null.</param>
+        public PhoneLink(VoiceConnection connection, VoiceSettings settings, SwitchableVoice voice, string? stopModelPath)
         {
             this.connection = connection;
             this.voice = voice;
 
             talk = new VoiceLink(this, settings)
             {
-                CanStopByVoice = canStopByVoice,
+                StopModelPath = stopModelPath,
             };
             talk.Heard += utterance => heard.Writer.TryWrite(utterance);
         }

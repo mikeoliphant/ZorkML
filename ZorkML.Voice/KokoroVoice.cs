@@ -40,16 +40,14 @@ namespace ZorkML.Voice
         private readonly SpeechModel model;
         private readonly Lock speechLock = new();
 
-        /// <param name="modelPath">The folder with the model, a .gguf file.</param>
+        /// <param name="modelPath">The model, a .gguf file.</param>
         /// <param name="isOnGraphicsCard">Whether it runs on the graphics card, through Vulkan, and not on the CPU.</param>
         /// <exception cref="IOException">The model or audio.cpp isn't there.</exception>
         /// <exception cref="AudioCppException">It can't be run, such as when there's no graphics card that can.</exception>
         public KokoroVoice(string modelPath, bool isOnGraphicsCard)
         {
-            string file = SpeechModel.Find(modelPath) ?? throw new FileNotFoundException($"There's no Kokoro model in {modelPath}.");
-
             // with half of the processor's threads, which is one for each core: more are no faster
-            model = new SpeechModel(file, "kokoro_tts", "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
+            model = new SpeechModel(modelPath, SpeechModelStore.FamilyOf(VoiceModel.Kokoro), "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
 
             // the first time takes longer, which the player shouldn't have to wait for
             Speak("Ready.", DefaultNarrator, _ => true);

@@ -36,10 +36,6 @@ namespace ZorkML.Voice
 
         public AudioCppSession Session { get; }
 
-        /// <summary>The model in a folder, or null if there's none.</summary>
-        public static string? Find(string folder) =>
-            Directory.Exists(folder) ? Directory.GetFiles(folder, "*.gguf").Order().FirstOrDefault() : null;
-
         public void Dispose()
         {
             Session.Dispose();

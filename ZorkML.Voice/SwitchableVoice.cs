@@ -4,19 +4,15 @@ namespace ZorkML.Voice
     /// Speaks with whichever speech model the player has chosen, and changes to another one while it's in use. Only one is
     /// loaded at a time.
     /// </summary>
-    /// <param name="pocketPath">The Pocket TTS model's folder (see <see cref="PocketVoice"/>).</param>
-    /// <param name="kokoroPath">The Kokoro model's folder.</param>
-    public class SwitchableVoice(string pocketPath, string kokoroPath) : IVoice
+    public class SwitchableVoice(SpeechModelStore store) : IVoice
     {
-        private const string Help = "See \"Playing by voice\" in https://github.com/mikeoliphant/ZorkML.";
-
         private readonly Lock loadLock = new();
 
         // held while speaking, so that a voice isn't gone in the middle of a sentence
         private readonly Lock voiceLock = new();
 
         private volatile IVoice? voice;
-        private (VoiceModel Model, bool IsOnGraphicsCard)? loaded;
+        private (VoiceModel Model, string? Path, bool IsOnGraphicsCard)? loaded;
 
         /// <summary>Whether there's a voice to speak with.</summary>
         public bool IsLoaded => voice != null;
@@ -26,11 +22,15 @@ namespace ZorkML.Voice
         public IReadOnlyList<string> Narrators => voice?.Narrators ?? [];
 
         /// <summary>Who a model can speak as, whether it's loaded or not. None if it isn't on this PC.</summary>
-        public IReadOnlyList<string> NarratorsOf(VoiceModel model) => model switch
+        public IReadOnlyList<string> NarratorsOf(VoiceModel model)
         {
-            VoiceModel.Kokoro => SpeechModel.Find(kokoroPath) != null ? KokoroVoice.AllNarrators : [],
-            _ => SpeechModel.Find(pocketPath) != null ? PocketVoice.FindNarrators(pocketPath) : [],
-        };
+            if (!store.IsReady(SpeechModelStore.KindOf(model)))
+            {
+                return [];
+            }
+
+            return model == VoiceModel.Kokoro ? KokoroVoice.AllNarrators : PocketVoice.FindNarrators(store.FindNarratorsFolder());
+        }
 
         /// <summary>Whether the voice loaded is the one these settings ask for.</summary>
         public bool IsFor(VoiceSettings settings)
@@ -50,7 +50,7 @@ namespace ZorkML.Voice
         {
             lock (loadLock)
             {
-                (VoiceModel Model, bool IsOnGraphicsCard) wanted = KeyOf(settings);
+                (VoiceModel Model, string? Path, bool IsOnGraphicsCard) wanted = KeyOf(settings);
 
                 if (loaded == wanted)
                 {
@@ -82,21 +82,22 @@ namespace ZorkML.Voice
             }
         }
 
-        private static (VoiceModel Model, bool IsOnGraphicsCard) KeyOf(VoiceSettings settings) =>
-            (settings.Model, settings.IsOnGraphicsCard);
+        private (VoiceModel Model, string? Path, bool IsOnGraphicsCard) KeyOf(VoiceSettings settings) =>
+            (settings.Model, store.Find(SpeechModelStore.KindOf(settings.Model)), settings.IsOnGraphicsCard);
 
         private IVoice Load(VoiceModel model, bool isOnGraphicsCard)
         {
-            string path = model == VoiceModel.Kokoro ? kokoroPath : pocketPath;
+            SpeechModelKind kind = SpeechModelStore.KindOf(model);
 
-            if (SpeechModel.Find(path) == null)
+            if (!store.IsReady(kind) || store.Find(kind) is not string path)
             {
-                string name = VoiceProtocol.Models.First(item => item.Model == model).Name;
-
-                throw new FileNotFoundException($"There's no {name} model (.gguf) in {path}. {Help}");
+                throw new FileNotFoundException($"There's no {SpeechModelStore.NameOf(kind)} model to read with yet. " +
+                    "You can download it in ZorkML's settings.");
             }
 
-            return model == VoiceModel.Kokoro ? new KokoroVoice(path, isOnGraphicsCard) : new PocketVoice(path, isOnGraphicsCard);
+            return model == VoiceModel.Kokoro
+                ? new KokoroVoice(path, isOnGraphicsCard)
+                : new PocketVoice(path, store.FindNarratorsFolder(), isOnGraphicsCard);
         }
 
         public void Dispose()

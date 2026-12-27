@@ -25,9 +25,8 @@ namespace ZorkML
             }
         }
 
-        /// <summary>A ZorkML folder in the user's documents.</summary>
-        public static string DefaultFolder =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ZorkML");
+        /// <summary>A folder in the user's documents.</summary>
+        public static string DefaultFolder => Path.Combine(AppSettings.DocumentsFolder, "Games");
 
         public string Folder { get; }
 
