@@ -1,17 +1,18 @@
 using UILayout;
-using ZorkML.Voice;
 
 namespace ZorkML.UILayout
 {
-    /// <summary>Where a speech model is, which can be changed, and a download when it isn't there.</summary>
-    public class SpeechModelRow : VerticalStack
+    /// <summary>Where a model is, which can be changed, and a download when it isn't there.</summary>
+    public class ModelRow : VerticalStack
     {
         private const string DownloadIcon = "IconDownload";
 
         private const double BytesPerMegabyte = 1e6;
+        private const double BytesPerGigabyte = 1e9;
 
-        private readonly VoiceControl voice;
-        private readonly Action save;
+        private readonly ModelStore store;
+        private readonly ModelDownloads downloads;
+        private readonly Action<ModelKind> useModel;
         private readonly string purpose;
         private readonly FileRow pathRow;
         private readonly ImageButton downloadButton;
@@ -23,23 +24,25 @@ namespace ZorkML.UILayout
         private string shownPath = "";
 
         /// <param name="purpose">What it's for, a short sentence to start the note with, or empty.</param>
-        /// <param name="save">Saves the settings.</param>
-        public SpeechModelRow(SpeechModelKind kind, string label, float labelWidth, string purpose, VoiceControl voice, Action save)
+        /// <param name="useModel">Called when the player has chosen another model: saves the settings, and uses it.</param>
+        public ModelRow(ModelKind kind, string label, float labelWidth, string purpose, ModelStore store,
+                        ModelDownloads downloads, Action<ModelKind> useModel)
         {
-            this.voice = voice;
-            this.save = save;
+            this.store = store;
+            this.downloads = downloads;
+            this.useModel = useModel;
             this.purpose = purpose;
 
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             ChildSpacing = 8;
 
             // Vosk's is a folder
-            string? typeName = kind == SpeechModelKind.Vosk ? null : "Speech Models";
+            string? typeName = kind == ModelKind.Vosk ? null : "Models";
 
-            pathRow = new FileRow(label, "", typeName, kind == SpeechModelKind.Whisper ? "bin" : "gguf")
+            pathRow = new FileRow(label, "", typeName, kind == ModelKind.Whisper ? "bin" : "gguf")
             {
                 LabelWidth = labelWidth,
-                DefaultFolder = () => SpeechModelStore.DefaultFolder,
+                DefaultFolder = () => FolderToStartIn,
                 ChangedAction = () => Apply(),
             };
 
@@ -56,28 +59,28 @@ namespace ZorkML.UILayout
         /// <summary>Called when another model is shown, or it's somewhere else.</summary>
         public Action? ChangedAction { get; set; }
 
-        public SpeechModelKind Kind { get; private set; }
+        public ModelKind Kind { get; private set; }
 
         /// <summary>Whether the model is there, with what it needs.</summary>
         public bool IsReady { get; private set; }
 
         /// <summary>Changes to a model.</summary>
-        public void Show(SpeechModelKind kind)
+        public void Show(ModelKind kind)
         {
             Kind = kind;
 
-            IsReady = voice.Models.IsReady(kind);
+            IsReady = store.IsReady(kind);
 
             // also where a download went; or where it should have been
-            shownPath = voice.Models.Find(kind) ?? voice.Models.PathSetFor(kind) ?? "";
+            shownPath = store.Find(kind) ?? store.PathSetFor(kind) ?? "";
             pathRow.FilePath = shownPath;
 
-            ShowDownloading(voice.DownloadOf(kind) != null);
+            ShowDownloading(downloads.Of(kind) != null);
 
-            ModelDownload download = new(kind, voice.Models);
+            ModelDownload download = new(kind, store);
 
             // it can have been chosen without the recordings that it needs
-            string text = voice.Models.Find(kind) != null
+            string text = store.Find(kind) != null
                         ? $"It has no recordings of narrators beside it. Download some ({SizeOf(download)})."
                         : purpose.Length == 0
                         ? $"Download it ({SizeOf(download)}), or choose where you have it."
@@ -108,22 +111,20 @@ namespace ZorkML.UILayout
                 return true;
             }
 
-            if (path.Length > 0 && SpeechModelStore.FindProblem(Kind, path) is string problem)
+            if (path.Length > 0 && ModelStore.FindProblem(Kind, path) is string problem)
             {
                 ShowNote(problem, isWarning: true);
 
                 return false;
             }
 
-            voice.Models.SetPath(Kind, path.Length > 0 ? path : null);
-
-            save();
+            store.SetPath(Kind, path.Length > 0 ? path : null);
 
             Show(Kind);
 
             if (IsReady)
             {
-                voice.UseNewModel(Kind);
+                useModel(Kind);
             }
 
             return true;
@@ -132,7 +133,7 @@ namespace ZorkML.UILayout
         /// <summary>Shows how the download is going. It goes on when the settings are closed.</summary>
         public void Update()
         {
-            ModelDownload? download = voice.DownloadOf(Kind);
+            ModelDownload? download = downloads.Of(Kind);
 
             if (download != null)
             {
@@ -153,7 +154,7 @@ namespace ZorkML.UILayout
 
             Show(Kind);
 
-            if (voice.DownloadProblemOf(Kind) is string problem)
+            if (downloads.ProblemOf(Kind) is string problem)
             {
                 ShowNote($"The download failed. {problem}", isWarning: true);
             }
@@ -162,14 +163,14 @@ namespace ZorkML.UILayout
         /// <summary>Starts downloading the model, or stops it.</summary>
         private void Download()
         {
-            if (voice.DownloadOf(Kind) is ModelDownload download)
+            if (downloads.Of(Kind) is ModelDownload download)
             {
                 download.Stop();
 
                 return;
             }
 
-            _ = voice.DownloadAsync(Kind);
+            _ = downloads.StartAsync(Kind);
 
             // even if it has failed already
             ShowDownloading(true);
@@ -182,7 +183,7 @@ namespace ZorkML.UILayout
             downloadButton.Visible = isDownloading || !IsReady;
 
             downloadButton.Image = Layout.Current.GetImage(isDownloading ? Icons.Close : DownloadIcon);
-            downloadButton.ToolTip = isDownloading ? "Stop the Download" : $"Download to {SpeechModelStore.DefaultFolder}";
+            downloadButton.ToolTip = isDownloading ? "Stop the Download" : $"Download to {ModelStore.FolderFor(Kind)}";
         }
 
         private void ShowNote(string text, bool isWarning)
@@ -200,6 +201,11 @@ namespace ZorkML.UILayout
             }
         }
 
-        private static string SizeOf(ModelDownload download) => $"{Math.Ceiling(download.Size / BytesPerMegabyte)} MB";
+        private static string SizeOf(ModelDownload download) => download.Size >= BytesPerGigabyte
+            ? $"{download.Size / BytesPerGigabyte:0.0} GB"
+            : $"{Math.Ceiling(download.Size / BytesPerMegabyte)} MB";
+
+        // there's none until something was downloaded
+        private string FolderToStartIn => Directory.Exists(ModelStore.FolderFor(Kind)) ? ModelStore.FolderFor(Kind) : AppSettings.DocumentsFolder;
     }
 }

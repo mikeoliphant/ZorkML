@@ -14,24 +14,17 @@ namespace ZorkML.Server
         static async Task<int> Main(string[] args)
         {
             CommandLine commandLine = new(args);
-            string? modelName = commandLine.ValueOf("--model");
             AppSettings settings = AppSettings.Load();
             GameLibrary library = new(commandLine.ValueOf("--games") ?? settings.GamesFolder);
-
-            // only for this run: they aren't saved
-            settings.PocketTtsPath = commandLine.ValueOf("--voice") ?? settings.PocketTtsPath;
-            settings.KokoroPath = commandLine.ValueOf("--kokoro") ?? settings.KokoroPath;
-            settings.WhisperPath = commandLine.ValueOf("--whisper") ?? settings.WhisperPath;
-            settings.VoskPath = commandLine.ValueOf("--vosk") ?? settings.VoskPath;
 
             if (library.FindOne(commandLine.Game, out string message) is not string storyPath ||
                 !int.TryParse(commandLine.ValueOf("--port") ?? $"{VoiceProtocol.DefaultPort}", out int port))
             {
                 Console.WriteLine($"{message}{Environment.NewLine}");
-                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <name>] [--whisper <file>] [--vosk <folder>] [--voice <file>] [--kokoro <file>] [--port <number>]");
+                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <file>] [--whisper <file>] [--vosk <folder>] [--voice <file>] [--kokoro <file>] [--port <number>]");
                 Console.WriteLine("  <game>            a story file, or the name of one in the games folder (the start is enough)");
                 Console.WriteLine("  --games <folder>  the games folder to use this time");
-                Console.WriteLine($"  --model <name>    the Ollama model to use (default {GameSession.DefaultModelName})");
+                Console.WriteLine("  --model <file>    the language model to use, a .gguf file (default: the one in ZorkML's settings)");
                 Console.WriteLine("  --whisper <file>  the Whisper model to listen with (default: the one in ZorkML's settings)");
                 Console.WriteLine("  --vosk <folder>   the Vosk model to listen for \"stop\" with (default: the one in ZorkML's settings)");
                 Console.WriteLine("  --voice <file>    the Pocket TTS model to read with (default: the one in ZorkML's settings)");
@@ -41,16 +34,40 @@ namespace ZorkML.Server
                 return 1;
             }
 
-            SpeechModelStore models = new(settings);
+            ModelStore models = new(settings);
 
-            if (models.Find(SpeechModelKind.Whisper) is not string whisperPath)
+            (string Option, ModelKind Kind)[] modelOptions =
+            [
+                ("--model", ModelKind.LanguageModel),
+                ("--whisper", ModelKind.Whisper),
+                ("--vosk", ModelKind.Vosk),
+                ("--voice", ModelKind.PocketTts),
+                ("--kokoro", ModelKind.Kokoro),
+            ];
+
+            foreach ((string option, ModelKind kind) in modelOptions)
+            {
+                if (!models.TryOverride(kind, commandLine.ValueOf(option)))
+                {
+                    Console.WriteLine($"There's no model for {option} at {commandLine.ValueOf(option)}.");
+
+                    return 1;
+                }
+            }
+
+            if (models.Find(ModelKind.Whisper) is not string whisperPath)
             {
                 Console.WriteLine("There's no Whisper model to listen with yet. You can download it in ZorkML's settings.");
 
                 return 1;
             }
 
-            string? stopModelPath = models.Find(SpeechModelKind.Vosk);
+            if (models.Find(ModelKind.LanguageModel) == null)
+            {
+                Console.WriteLine("There's no language model yet, so questions get no answers. You can download one in ZorkML's settings.");
+            }
+
+            string? stopModelPath = models.Find(ModelKind.Vosk);
 
             if (stopModelPath == null)
             {
@@ -78,7 +95,8 @@ namespace ZorkML.Server
 
             using WhisperRecognizer recognizer = new(whisperPath);
             using SwitchableVoice voice = new(models);
-            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, modelName, recognizer, vocabulary);
+            using LlamaServer server = new(() => models.Find(ModelKind.LanguageModel));
+            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, server, recognizer, vocabulary);
 
             Console.WriteLine($"Waiting for the phone. Address: {string.Join(" or ", LocalAddresses())}" +
                               (port == VoiceProtocol.DefaultPort ? "" : $", port {port}"));

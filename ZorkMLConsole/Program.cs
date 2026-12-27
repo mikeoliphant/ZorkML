@@ -12,16 +12,18 @@ namespace ZorkMLConsole
         {
             CommandLine commandLine = new(args, "--direct");
             bool direct = commandLine.Has("--direct");
-            string? modelName = commandLine.ValueOf("--model");
-            GameLibrary library = new(commandLine.ValueOf("--games") ?? AppSettings.Load().GamesFolder);
+            string? modelPath = commandLine.ValueOf("--model");
+            AppSettings settings = AppSettings.Load();
+            ModelStore store = new(settings);
+            GameLibrary library = new(commandLine.ValueOf("--games") ?? settings.GamesFolder);
 
             if (library.FindOne(commandLine.Game, out string message) is not string storyPath)
             {
                 Console.WriteLine($"{message}{Environment.NewLine}");
-                Console.WriteLine("Usage: ZorkMLConsole <game> [--direct] [--model <name>] [--games <folder>]");
+                Console.WriteLine("Usage: ZorkMLConsole <game> [--direct] [--model <file>] [--games <folder>]");
                 Console.WriteLine("  <game>            a story file, or the name of one in the games folder (the start is enough)");
                 Console.WriteLine("  --direct          play the game yourself, with no LLM");
-                Console.WriteLine($"  --model <name>    the Ollama model to use (default {GameSession.DefaultModelName})");
+                Console.WriteLine("  --model <file>    the language model to use this time, a .gguf file (default: the one in ZorkML's settings)");
                 Console.WriteLine("  --games <folder>  the games folder to use this time");
                 return;
             }
@@ -32,7 +34,15 @@ namespace ZorkMLConsole
                 return;
             }
 
-            await PlayWithLlmAsync(storyPath, modelName);
+            if (!store.TryOverride(ModelKind.LanguageModel, modelPath))
+            {
+                Console.WriteLine($"There's no language model at {modelPath}.");
+                return;
+            }
+
+            using LlamaServer server = new(() => store.Find(ModelKind.LanguageModel));
+
+            await PlayWithLlmAsync(storyPath, server);
         }
 
         /// <summary>
@@ -64,9 +74,9 @@ namespace ZorkMLConsole
         /// Plays a story file with the LLM's help: it answers questions, and suggests a command when the game doesn't
         /// understand the player's. A line starting with "!" goes straight to the game.
         /// </summary>
-        static async Task PlayWithLlmAsync(string storyPath, string? modelName)
+        static async Task PlayWithLlmAsync(string storyPath, LlamaServer server)
         {
-            await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
+            await using GameSession session = await GameSession.StartAsync(storyPath, server);
 
             // the player's own line is already on screen; only a suggestion they accepted is shown
             session.Agent.CommandExecuted += (command, reply, asTyped) =>
@@ -85,7 +95,11 @@ namespace ZorkMLConsole
             WriteGameText(session.IntroText);
             Console.WriteLine();
 
-            Console.WriteLine($"Playing with {session.ModelName}. Start a line with ! to send it straight to the " +
+            string model = session.ModelName is string name
+                ? $"Playing with {name}."
+                : "There's no language model yet, which answers questions. You can download one in the settings of ZorkML's window.";
+
+            Console.WriteLine($"{model} Start a line with ! to send it straight to the " +
                               "game; type 'exit' to stop.");
             Console.WriteLine($"Transcript: {session.LogPath}\n");
 

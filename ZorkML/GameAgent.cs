@@ -1,8 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
-using OllamaSharp;
-using OllamaSharp.Models;
 
 namespace ZorkML
 {
@@ -32,7 +30,7 @@ namespace ZorkML
 
         /// <summary>
         /// Characters per token, for estimating the history's size. English text is nearer 4; this is lower to be
-        /// safe, since Ollama silently cuts a prompt that doesn't fit.
+        /// safe, since a prompt that doesn't fit gets no answer.
         /// </summary>
         private const int CharsPerToken = 3;
 
@@ -145,7 +143,7 @@ namespace ZorkML
         private readonly ZGame game;
         private readonly TextWriter? log;
         private readonly ShadowGame? shadow;
-        private readonly Func<Task<bool>>? isModelLoaded;
+        private readonly Func<bool>? mustLoadModel;
         private readonly int maxHistoryChars;
 
         // the first turn is the game's opening text, which is never summarized or dropped
@@ -184,59 +182,56 @@ namespace ZorkML
         // whether the model has said something to the player since the last thing sent to the game
         private bool modelSpokeLast;
 
+        // why the model couldn't answer the last time, if it couldn't
+        private string? lastProblem;
+
         // the last command and the game's reply, also if the game didn't understand it
         private string lastGameText = "";
 
         // stops what the model is doing in the background: summarizing, or reading ahead
         private CancellationTokenSource? background;
 
-        /// <param name="contextSize">The model's context window in tokens (Ollama's num_ctx).</param>
+        /// <param name="contextSize">The model's context window in tokens.</param>
         /// <param name="log">Optional transcript of everything exchanged with the model and the game.</param>
         /// <param name="shadow">Looks up the current room and inventory for the model. Without it, the model gets the
         /// room's description from when the game last printed it, and no inventory.</param>
         /// <param name="summarizeAtTokens">How big a prompt can get before the oldest half of the history is summarized. Smaller
         /// keeps answers fast, bigger keeps details longer. Null for never.</param>
-        /// <param name="isModelLoaded">Tells whether the model is in memory, so that the player can be told when an answer has
+        /// <param name="mustLoadModel">Tells whether the model isn't in memory yet, so that the player can be told when an answer has
         /// to wait for it. Null if there's no telling.</param>
         public GameAgent(IChatClient chatClient, ZGame game, int contextSize, TextWriter? log = null,
-            ShadowGame? shadow = null, int? summarizeAtTokens = null, Func<Task<bool>>? isModelLoaded = null)
+            ShadowGame? shadow = null, int? summarizeAtTokens = null, Func<bool>? mustLoadModel = null)
         {
             this.chatClient = chatClient;
             this.game = game;
             this.log = log;
             this.shadow = shadow;
-            this.isModelLoaded = isModelLoaded;
+            this.mustLoadModel = mustLoadModel;
 
             maxHistoryChars = Math.Max(0, contextSize - ReservedTokens) * CharsPerToken;
 
-            summarizer = new HistorySummarizer(chatClient, contextSize);
+            summarizer = new HistorySummarizer(chatClient);
             summarizeAtChars = summarizeAtTokens is int tokens
                 ? (int)(Math.Max(0, tokens - MeasuredOtherTokens) * MeasuredCharsPerToken)
                 : int.MaxValue;
             nextSummaryChars = summarizeAtChars;
 
-            anyStepOptions = StepOptions(contextSize, "\"suggest\", \"reply\", \"none\"");
-            replyOnlyOptions = StepOptions(contextSize, "\"reply\"");
-            suggestOnlyOptions = StepOptions(contextSize, "\"suggest\", \"none\"");
+            anyStepOptions = StepOptions("\"suggest\", \"reply\", \"none\"");
+            replyOnlyOptions = StepOptions("\"reply\"");
+            suggestOnlyOptions = StepOptions("\"suggest\", \"none\"");
         }
 
         /// <summary>
         /// Chat options whose response schema only allows the given actions, so the model can't take any other.
         /// </summary>
-        private static ChatOptions StepOptions(int contextSize, string actions)
+        private static ChatOptions StepOptions(string actions)
         {
             ChatOptions options = new()
             {
                 Temperature = 0.2f,
-
-                // no thinking before each step (Ollama's think: false): it adds seconds per step on models that
-                // think, such as Qwen3.5
-                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None },
-
                 ResponseFormat = ChatResponseFormat.ForJsonSchema(
                     JsonElement.Parse(string.Format(StepSchema, actions)), "step"),
             };
-            options.AddOllamaOption(OllamaOption.NumCtx, contextSize);
 
             return options;
         }
@@ -280,6 +275,8 @@ namespace ZorkML
             lastGameText = $"The game has started. Its opening text:\n{introText}";
 
             AddPlayerNote(lastGameText);
+
+            ReadHistoryAhead();
         }
 
         /// <summary>
@@ -378,12 +375,24 @@ namespace ZorkML
         private async Task<string> TellStorySoFarAsync()
         {
             await WaitForSummaryAsync();
-            await AnnounceLoadingAsync();
+            AnnounceLoading();
 
             List<ChatMessage> messages = PromptWith(summary, history);
             messages.Add(new ChatMessage(ChatRole.User, RecapRequest));
 
-            (_, string story, string raw) = await GetStepAsync(messages, replyOnlyOptions);
+            string story;
+            string raw;
+
+            try
+            {
+                (_, story, raw) = await GetStepAsync(messages, replyOnlyOptions);
+            }
+            catch (LanguageModelException ex)
+            {
+                TellProblem(ex);
+
+                return "";
+            }
 
             Log($"REPLY: {story}");
 
@@ -624,13 +633,32 @@ namespace ZorkML
             Log($"STATE:\n{state}");
 
             await WaitForSummaryAsync();
-            await AnnounceLoadingAsync();
+            AnnounceLoading();
 
             List<ChatMessage> turn = [new(ChatRole.User, $"{playerInput}\n\n{note}")];
 
             for (int step = 0; step < MaxSuggestionsPerRequest; step++)
             {
-                (string action, string text, string raw) = await NextStepAsync(turn, state, options);
+                string action;
+                string text;
+                string raw;
+
+                try
+                {
+                    (action, text, raw) = await NextStepAsync(turn, state, options);
+                }
+                catch (LanguageModelException ex)
+                {
+                    // the game's own complaint about a command has been shown, which will do once the player knows
+                    if (options == replyOnlyOptions || ex.Message != lastProblem)
+                    {
+                        TellProblem(ex);
+                    }
+
+                    return ("", NoAnswer);
+                }
+
+                lastProblem = null;
 
                 turn.Add(new ChatMessage(ChatRole.Assistant, raw));
 
@@ -678,12 +706,24 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Tells the player if the answer has to wait for the model to be loaded: at first, and after Ollama has unloaded it
-        /// for not being used. It also has to read the whole history again then.
+        /// Tells the player why the model can't answer. The game goes on without it.
         /// </summary>
-        private async Task AnnounceLoadingAsync()
+        private void TellProblem(LanguageModelException problem)
         {
-            if (isModelLoaded == null || await isModelLoaded())
+            lastProblem = problem.Message;
+
+            Log($"PROBLEM: {problem.Message}");
+
+            Notice?.Invoke(problem.Message);
+        }
+
+        /// <summary>
+        /// Tells the player if the answer has to wait for the model to be loaded: at first, and when it's another one now. It
+        /// also has to read the whole history then.
+        /// </summary>
+        private void AnnounceLoading()
+        {
+            if (mustLoadModel?.Invoke() != true)
             {
                 return;
             }
@@ -961,7 +1001,7 @@ namespace ZorkML
         /// background. If it gets too big for the context window all the same, the oldest half is dropped.
         /// </summary>
         /// <remarks>
-        /// Ollama only has to read what's new as long as the start of the prompt stays the same; changing anything there
+        /// The model only has to read what's new as long as the start of the prompt stays the same; changing anything there
         /// makes it read the rest again, which can take a minute. So half is taken at once, to make that rare.
         /// </remarks>
         private void AddTurn(List<ChatMessage> turn)
@@ -1174,7 +1214,7 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Has the model read the history now, in the background, while the player looks around. Ollama keeps what it has
+        /// Has the model read the history now, in the background, while the player looks around. The server keeps what it has
         /// read, and reading a long history can take a minute, which the first question would have to wait for.
         /// </summary>
         private void ReadHistoryAhead()

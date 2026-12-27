@@ -364,3 +364,7 @@ FodyWeavers.xsd
 
 # audio.cpp, built by Dependencies/build-audiocpp.ps1
 /Dependencies/audiocpp-build/
+
+# llama.cpp's server, downloaded by Dependencies/get-llama-server.ps1
+/Dependencies/llama-server/
+/Dependencies/llama-server-download/

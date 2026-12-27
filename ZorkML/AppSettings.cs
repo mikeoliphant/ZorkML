@@ -39,6 +39,9 @@ namespace ZorkML
         /// <summary>Whether several sentences are read in one go.</summary>
         public bool AreSentencesJoined { get; set; }
 
+        /// <summary>Where the language model is: its file, or the folder with it. Null for where it's downloaded to.</summary>
+        public string? LanguageModelPath { get; set; }
+
         /// <summary>Where the Pocket TTS model is: its file, or the folder with it. Null for where it's downloaded to.</summary>
         public string? PocketTtsPath { get; set; }
 

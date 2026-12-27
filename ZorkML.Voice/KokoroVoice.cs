@@ -47,7 +47,7 @@ namespace ZorkML.Voice
         public KokoroVoice(string modelPath, bool isOnGraphicsCard)
         {
             // with half of the processor's threads, which is one for each core: more are no faster
-            model = new SpeechModel(modelPath, SpeechModelStore.FamilyOf(VoiceModel.Kokoro), "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
+            model = new SpeechModel(modelPath, ModelStore.FamilyOf(ModelKind.Kokoro), "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
 
             // the first time takes longer, which the player shouldn't have to wait for
             Speak("Ready.", DefaultNarrator, _ => true);

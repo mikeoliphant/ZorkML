@@ -48,13 +48,10 @@ namespace ZorkML.Server
 
         public string LogPath => session.LogPath;
 
-        public static async Task<VoiceGame> StartAsync(string storyPath, string? modelName, WhisperRecognizer recognizer,
+        public static async Task<VoiceGame> StartAsync(string storyPath, LlamaServer server, WhisperRecognizer recognizer,
             Vocabulary vocabulary)
         {
-            GameSession session = await GameSession.StartAsync(storyPath, modelName);
-
-            // now, so that the first question doesn't have to wait for it
-            _ = session.LoadModelAsync();
+            GameSession session = await GameSession.StartAsync(storyPath, server);
 
             return new VoiceGame(session, storyPath, recognizer, vocabulary);
         }

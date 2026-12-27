@@ -47,7 +47,7 @@ namespace ZorkML.Voice
             // it remembers what it found out about each recording
             Dictionary<string, string> options = new() { ["pocket_tts.voice_state_cache_slots"] = $"{narrators.Count}" };
 
-            model = new SpeechModel(modelPath, SpeechModelStore.FamilyOf(VoiceModel.PocketTts), "streaming", isOnGraphicsCard, threads, options);
+            model = new SpeechModel(modelPath, ModelStore.FamilyOf(ModelKind.PocketTts), "streaming", isOnGraphicsCard, threads, options);
 
             // the recording is only analyzed the first time, which the player shouldn't have to wait for
             Speak("Ready.", DefaultNarrator, _ => true);
@@ -55,11 +55,7 @@ namespace ZorkML.Voice
 
         /// <summary>The narrators there are recordings of, without loading the model.</summary>
         public static IReadOnlyList<string> FindNarrators(string folder) =>
-            [.. FindRecordings(folder).Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.OrdinalIgnoreCase)];
-
-        // not what's still being downloaded
-        private static IEnumerable<string> FindRecordings(string folder) =>
-            Directory.Exists(folder) ? Directory.GetFiles(folder).Where(path => !path.EndsWith(".part")) : [];
+            [.. ModelStore.FindRecordings(folder).Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.OrdinalIgnoreCase)];
 
         public int SampleRate => 24000;
 
@@ -118,7 +114,7 @@ namespace ZorkML.Voice
 
         private void LoadNarrators(string folder)
         {
-            foreach (string path in FindRecordings(folder))
+            foreach (string path in ModelStore.FindRecordings(folder))
             {
                 DecodedAudio recording;
 

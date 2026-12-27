@@ -2,7 +2,7 @@
 
 ZorkML plays Z-machine text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an LLM at your side and a map that draws itself as you explore.
 
-The LLM runs locally, using [Ollama](https://ollama.com). It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
+The LLM runs on your own PC, and nothing you type leaves it. It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
 
 <!-- TODO: screenshot -->
 
@@ -71,15 +71,13 @@ Put your games in `ZorkML\Games` in your Documents folder. To keep them somewher
 
 # Setting up the LLM
 
-Install [Ollama](https://ollama.com/download), and download the default model:
+The LLM is a file that you download once: press the download button next to "LLM path" in the settings. It is [Qwen3.5-9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) (`Qwen3.5-9B-Q4_K_M.gguf`, 5.7 GB), and goes to `ZorkML\LanguageModels` in your Documents folder. Until it is there, you can play, but questions get no answers.
 
-```bash
-ollama pull qwen3.5:9b
-```
+It uses about 7 GB of video memory while ZorkML is open (not with `--direct`). If your graphics card has less, part of the model runs on the CPU, which is slower. On my Radeon RX 6700, most answers take about two seconds.
 
-ZorkML starts Ollama if it isn't already running.
+You can choose another model in the settings, if it is in the GGUF format and works with [llama.cpp](https://github.com/ggml-org/llama.cpp), but this is the one I play with. For the console version, download the model with the window first, or use `--model`.
 
-The default model uses about 6.6GB of video memory. On my Radeon RX 6700, most answers take a few seconds. You can use a different Ollama model with `--model`, but qwen3.5:9b is the one I play with.
+If you build ZorkML yourself, you also need [the server that runs the LLM](#the-llm).
 
 # Running
 
@@ -95,8 +93,8 @@ You can also start a game directly, by adding its name after `--`. The start of 
 
 Options, which also go after `--`:
 
-- `--direct`: play without the LLM (Ollama isn't needed)
-- `--model <name>`: the Ollama model to use
+- `--direct`: play without the LLM
+- `--model <file>`: use another LLM this time
 - `--games <folder>`: use another games folder this time
 - `--cheat`: start with the whole map filled in. This is one big spoiler, and is meant for testing the map. It only works with Infocom's version 3 games
 
@@ -190,9 +188,25 @@ dotnet build ZorkML.slnx -c Release
 
 The solution includes the Android app, which needs .NET's Android workload (`dotnet workload install android`). Without it, build the project you want instead, such as `ZorkML.UILayout`.
 
+## The LLM
+
+The LLM is run by [llama.cpp](https://github.com/ggml-org/llama.cpp)'s server. This downloads its official build, which works with most graphics cards. Do it before building ZorkML:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Dependencies\get-llama-server.ps1
+```
+
+On Linux or a Mac, run the script with [PowerShell](https://github.com/PowerShell/PowerShell) (`pwsh`). There is no official build for Macs with an Intel processor.
+
 ## The voices
 
-The voices need [audio.cpp](https://github.com/0xShug0/audio.cpp). Without it, everything else works. To build it on Windows, you need Visual Studio with C++, CMake, Ninja and the [Vulkan SDK](https://vulkan.lunarg.com/). Do this before building ZorkML:
+The voices need [audio.cpp](https://github.com/0xShug0/audio.cpp). Without it, everything else works. To build it, you need:
+
+- On Windows: Visual Studio with C++, CMake, Ninja and the [Vulkan SDK](https://vulkan.lunarg.com/)
+- On Linux: a C++ compiler, CMake, glslc and the headers of Vulkan and SPIR-V (on Ubuntu, `build-essential cmake glslc libvulkan-dev spirv-headers`)
+- On a Mac: Xcode's command line tools and CMake
+
+Do this before building ZorkML (with `pwsh` on Linux or a Mac):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
@@ -202,7 +216,8 @@ powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
 
 - [ZLR](https://github.com/taradinoc/zlr) - the Z-machine interpreter
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
-- [OllamaSharp](https://github.com/awaescher/OllamaSharp) - talking to Ollama
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) - running the LLM
+- [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B) by the Qwen team (licensed under Apache 2.0), as prepared by [Unsloth](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) - the LLM
 - [Whisper.net](https://github.com/sandrohanea/whisper.net), [Vosk](https://alphacephei.com/vosk/) and [SpeechRecognition](https://github.com/mikeoliphant/SpeechRecognition) - speech recognition
 - [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (its model is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) - one of the voices. Its narrators are from [Voice-Zero](https://github.com/OwenTyme/voice-zero), a selection of readers from LibriVox
 - [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad, with [espeak-ng](https://github.com/espeak-ng/espeak-ng) - the other voice

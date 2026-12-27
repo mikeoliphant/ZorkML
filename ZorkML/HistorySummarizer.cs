@@ -1,7 +1,5 @@
 using System.Text;
 using Microsoft.Extensions.AI;
-using OllamaSharp;
-using OllamaSharp.Models;
 
 namespace ZorkML
 {
@@ -21,9 +19,7 @@ namespace ZorkML
         private readonly IChatClient chatClient;
         private readonly ChatOptions options;
 
-        /// <param name="contextSize">The model's context window in tokens. The same as for other requests, or Ollama loads the
-        /// model anew.</param>
-        public HistorySummarizer(IChatClient chatClient, int contextSize)
+        public HistorySummarizer(IChatClient chatClient)
         {
             this.chatClient = chatClient;
 
@@ -31,9 +27,7 @@ namespace ZorkML
             {
                 Temperature = 0.2f,
                 MaxOutputTokens = 2000,
-                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None },
             };
-            options.AddOllamaOption(OllamaOption.NumCtx, contextSize);
         }
 
         /// <summary>

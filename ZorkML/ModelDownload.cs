@@ -1,11 +1,15 @@
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 
-namespace ZorkML.Voice
+namespace ZorkML
 {
     /// <summary>
-    /// Downloads a speech model, with some recordings for Pocket TTS to speak like. Files that are there already are kept, and
+    /// Downloads a model, with some recordings for Pocket TTS to speak like. Files that are there already are kept, and
     /// one only gets its name when all of it has arrived as it should be.
+    /// When the connection is lost, it goes on from there.
     /// </summary>
     public class ModelDownload
     {
@@ -26,6 +30,14 @@ namespace ZorkML.Voice
 
         // without anything arriving
         private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
+
+        // how often in a row to connect again without getting anything, and how much longer to wait each time
+        private const int MaxRetries = 5;
+        private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
+
+        private static readonly RemoteFile LanguageModel = new(
+            "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+            "Qwen3.5-9B-Q4_K_M.gguf", 5680522464, "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8");
 
         private static readonly RemoteFile Kokoro = new(ModelsUrl + "Kokoro-82M-GGUF/kokoro-82m-bf16.gguf", "kokoro-82m-bf16.gguf",
             211956384, "0d2c2afac39b0ff01fb20b5633a6a5543735e612942b3af571424502b9c2dfaa");
@@ -61,7 +73,7 @@ namespace ZorkML.Voice
         private long received;
 
         /// <summary>Prepares to download what's missing of a model.</summary>
-        public ModelDownload(SpeechModelKind kind, SpeechModelStore store)
+        public ModelDownload(ModelKind kind, ModelStore store)
         {
             Kind = kind;
 
@@ -69,18 +81,12 @@ namespace ZorkML.Voice
 
             if (store.Find(kind) == null)
             {
-                RemoteFile file = kind switch
-                {
-                    SpeechModelKind.Kokoro => Kokoro,
-                    SpeechModelKind.Whisper => Whisper,
-                    SpeechModelKind.Vosk => Vosk,
-                    _ => Pocket,
-                };
+                RemoteFile file = FileOf(kind);
 
-                files.Add((file, Path.Combine(SpeechModelStore.FolderFor(kind), file.Name)));
+                files.Add((file, Path.Combine(ModelStore.FolderFor(kind), file.Name)));
             }
 
-            if (kind == SpeechModelKind.PocketTts && PocketVoice.FindNarrators(store.FindNarratorsFolder()).Count == 0)
+            if (kind == ModelKind.PocketTts && !ModelStore.FindRecordings(store.FindNarratorsFolder()).Any())
             {
                 files.AddRange(Narrators.Select(file => (file, Path.Combine(store.FindNarratorsFolder(), file.Name))));
             }
@@ -90,13 +96,25 @@ namespace ZorkML.Voice
 
         private record RemoteFile(string Url, string Name, long Size, string Sha256);
 
-        public SpeechModelKind Kind { get; }
+        public ModelKind Kind { get; }
 
         /// <summary>How much there is to download, in bytes.</summary>
         public long Size { get; }
 
         /// <summary>How much of it is there, from 0 to 1.</summary>
         public double Progress => Size == 0 ? 1 : (double)Interlocked.Read(ref received) / Size;
+
+        /// <summary>Whether a file has the name of the one that's downloaded.</summary>
+        public static bool IsDefault(ModelKind kind, string fileName) => fileName == FileOf(kind).Name;
+
+        private static RemoteFile FileOf(ModelKind kind) => kind switch
+        {
+            ModelKind.LanguageModel => LanguageModel,
+            ModelKind.Kokoro => Kokoro,
+            ModelKind.Whisper => Whisper,
+            ModelKind.Vosk => Vosk,
+            _ => Pocket,
+        };
 
         /// <summary>Downloads it. Only once for each of these.</summary>
         /// <exception cref="OperationCanceledException">It was stopped.</exception>
@@ -113,7 +131,7 @@ namespace ZorkML.Voice
                 {
                     throw new IOException("The server doesn't answer.");
                 }
-                catch (Exception ex) when (ex is HttpRequestException or UnauthorizedAccessException or InvalidDataException)
+                catch (Exception ex) when (ex is HttpRequestException or SocketException or UnauthorizedAccessException or InvalidDataException)
                 {
                     throw new IOException(ex.Message, ex);
                 }
@@ -180,45 +198,88 @@ namespace ZorkML.Voice
 
         private async Task ReceiveAsync(RemoteFile file, string path)
         {
-            using CancellationTokenSource waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
-
-            waiting.CancelAfter(MaxWait);
-
-            using HttpResponseMessage response = await Client.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, waiting.Token);
-
-            response.EnsureSuccessStatusCode();
-
             using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using Stream source = await response.Content.ReadAsStreamAsync(waiting.Token);
             await using FileStream target = File.Create(path);
 
-            byte[] buffer = new byte[BufferSize];
-            long length = 0;
-            int count;
+            int retries = 0;
 
-            while ((count = await source.ReadAsync(buffer, waiting.Token)) > 0)
+            while (target.Position < file.Size)
             {
-                waiting.CancelAfter(MaxWait);
+                long before = target.Position;
 
-                length += count;
-
-                // it can't be the right one any more
-                if (length > file.Size)
+                try
                 {
-                    break;
+                    await ReceiveRestAsync(file, target, hash);
+
+                    // it ended too early, which is as good as a lost connection
+                    if (target.Position == before)
+                    {
+                        throw new HttpRequestException("The server doesn't send all of it.");
+                    }
                 }
+                catch (Exception ex) when (IsConnectionLost(ex) && !stopping.IsCancellationRequested)
+                {
+                    retries = target.Position > before ? 0 : retries + 1;
 
-                hash.AppendData(buffer, 0, count);
+                    if (retries > MaxRetries)
+                    {
+                        throw;
+                    }
 
-                await target.WriteAsync(buffer.AsMemory(0, count), waiting.Token);
-
-                Interlocked.Add(ref received, count);
+                    await Task.Delay(RetryDelay * (retries + 1), stopping.Token);
+                }
             }
 
-            if (length != file.Size || !Convert.ToHexStringLower(hash.GetHashAndReset()).Equals(file.Sha256))
+            if (target.Position != file.Size || Convert.ToHexStringLower(hash.GetHashAndReset()) != file.Sha256)
             {
                 throw new IOException($"{file.Name} didn't arrive as it should.");
             }
         }
+
+        /// <summary>Receives what's still missing of a file.</summary>
+        private async Task ReceiveRestAsync(RemoteFile file, FileStream target, IncrementalHash hash)
+        {
+            using CancellationTokenSource waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+
+            waiting.CancelAfter(MaxWait);
+
+            using HttpRequestMessage request = new(HttpMethod.Get, file.Url);
+
+            if (target.Position > 0)
+            {
+                request.Headers.Range = new RangeHeaderValue(target.Position, null);
+            }
+
+            using HttpResponseMessage response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, waiting.Token);
+
+            response.EnsureSuccessStatusCode();
+
+            if (target.Position > 0 && response.StatusCode != HttpStatusCode.PartialContent)
+            {
+                throw new IOException("The connection was lost, and the server can't go on from there.");
+            }
+
+            await using Stream source = await response.Content.ReadAsStreamAsync(waiting.Token);
+
+            byte[] buffer = new byte[BufferSize];
+            int count;
+
+            // more than there should be can't be the right one any more
+            while (target.Position <= file.Size && (count = await source.ReadAsync(buffer, waiting.Token)) > 0)
+            {
+                waiting.CancelAfter(MaxWait);
+
+                hash.AppendData(buffer, 0, count);
+
+                await target.WriteAsync(buffer.AsMemory(0, count), stopping.Token);
+
+                Interlocked.Add(ref received, count);
+            }
+        }
+
+        // not when the server says no, or the disk is full
+        private static bool IsConnectionLost(Exception ex) =>
+            ex is HttpRequestException { StatusCode: null } or HttpRequestException { StatusCode: >= HttpStatusCode.InternalServerError }
+               or HttpIOException or OperationCanceledException or IOException { InnerException: SocketException };
     }
 }

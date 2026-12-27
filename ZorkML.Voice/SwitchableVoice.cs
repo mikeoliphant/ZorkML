@@ -4,7 +4,7 @@ namespace ZorkML.Voice
     /// Speaks with whichever speech model the player has chosen, and changes to another one while it's in use. Only one is
     /// loaded at a time.
     /// </summary>
-    public class SwitchableVoice(SpeechModelStore store) : IVoice
+    public class SwitchableVoice(ModelStore store) : IVoice
     {
         private readonly Lock loadLock = new();
 
@@ -24,7 +24,7 @@ namespace ZorkML.Voice
         /// <summary>Who a model can speak as, whether it's loaded or not. None if it isn't on this PC.</summary>
         public IReadOnlyList<string> NarratorsOf(VoiceModel model)
         {
-            if (!store.IsReady(SpeechModelStore.KindOf(model)))
+            if (!store.IsReady(VoiceModels.KindOf(model)))
             {
                 return [];
             }
@@ -83,15 +83,15 @@ namespace ZorkML.Voice
         }
 
         private (VoiceModel Model, string? Path, bool IsOnGraphicsCard) KeyOf(VoiceSettings settings) =>
-            (settings.Model, store.Find(SpeechModelStore.KindOf(settings.Model)), settings.IsOnGraphicsCard);
+            (settings.Model, store.Find(VoiceModels.KindOf(settings.Model)), settings.IsOnGraphicsCard);
 
         private IVoice Load(VoiceModel model, bool isOnGraphicsCard)
         {
-            SpeechModelKind kind = SpeechModelStore.KindOf(model);
+            ModelKind kind = VoiceModels.KindOf(model);
 
             if (!store.IsReady(kind) || store.Find(kind) is not string path)
             {
-                throw new FileNotFoundException($"There's no {SpeechModelStore.NameOf(kind)} model to read with yet. " +
+                throw new FileNotFoundException($"There's no {ModelStore.NameOf(kind)} model to read with yet. " +
                     "You can download it in ZorkML's settings.");
             }
 

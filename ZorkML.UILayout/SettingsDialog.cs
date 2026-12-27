@@ -22,9 +22,9 @@ namespace ZorkML.UILayout
         private readonly FileRow folderRow;
         private readonly TextBlock note;
 
-        // where the speech models are; the voice's options are only there when its model is
-        private readonly SpeechModelRow modelRow;
-        private readonly SpeechModelRow[] modelRows;
+        // where the models are; the voice's options are only there when its model is
+        private readonly ModelRow modelRow;
+        private readonly ModelRow[] modelRows;
         private readonly HorizontalStack[] modelOptions;
 
         private readonly DropDown<VoiceModel> models;
@@ -36,9 +36,11 @@ namespace ZorkML.UILayout
         /// <param name="gamesFolder">The games folder now. It can be another one than in the settings, for one run.</param>
         /// <param name="setGamesFolder">Changes to another games folder, and remembers it; null for the default one.</param>
         /// <param name="setLightMode">Changes to light or dark colors, remembers it, and shows the settings again in them.</param>
+        /// <param name="useModel">Uses a model that the player chose the file of, and saves the settings.</param>
         /// <param name="save">Saves the settings.</param>
-        public SettingsDialog(AppSettings settings, VoiceControl voice, string gamesFolder, Action<string?> setGamesFolder,
-                              Action<bool> setLightMode, Action save)
+        public SettingsDialog(AppSettings settings, VoiceControl voice, ModelStore store, ModelDownloads downloads,
+                              string gamesFolder, Action<string?> setGamesFolder, Action<bool> setLightMode,
+                              Action<ModelKind> useModel, Action save)
         {
             this.settings = settings;
             this.voice = voice;
@@ -103,16 +105,20 @@ namespace ZorkML.UILayout
             {
                 ChangeVoice(() => settings.VoiceModel = $"{models.Value}");
 
-                modelRow!.Show(SpeechModelStore.KindOf(models.Value));
+                modelRow!.Show(VoiceModels.KindOf(models.Value));
             };
 
-            modelRow = new SpeechModelRow(SpeechModelStore.KindOf(models.Value), "Model path:", LabelWidth, "", voice, save);
+            ModelRow createModelRow(ModelKind kind, string label, string purpose) =>
+                new(kind, label, LabelWidth, purpose, store, downloads, useModel);
+
+            modelRow = createModelRow(VoiceModels.KindOf(models.Value), "Voice path:", "");
 
             modelRows =
             [
+                createModelRow(ModelKind.LanguageModel, "LLM path:", "To ask questions."),
                 modelRow,
-                new SpeechModelRow(SpeechModelKind.Whisper, "Whisper path:", LabelWidth, "To talk to the game.", voice, save),
-                new SpeechModelRow(SpeechModelKind.Vosk, "Vosk path:", LabelWidth, "To say \"stop\".", voice, save),
+                createModelRow(ModelKind.Whisper, "Whisper path:", "To talk to the game."),
+                createModelRow(ModelKind.Vosk, "Vosk path:", "To say \"stop\"."),
             ];
 
             modelOptions =
@@ -124,6 +130,7 @@ namespace ZorkML.UILayout
                     isOn => ChangeVoice(() => settings.AreSentencesJoined = isOn))),
             ];
 
+            rows.Children.Add(modelRows[0]);
             rows.Children.Add(CreateRow("Voice:", models));
             rows.Children.Add(modelRow);
 
@@ -136,8 +143,8 @@ namespace ZorkML.UILayout
 
             ShowModelOptions();
 
-            rows.Children.Add(modelRows[1]);
             rows.Children.Add(modelRows[2]);
+            rows.Children.Add(modelRows[3]);
 
             rows.Children.Add(CreateRow("Sound:", new TextButton("Audio Settings...")
             {
@@ -175,7 +182,7 @@ namespace ZorkML.UILayout
         {
             base.HandleInput(inputManager);
 
-            foreach (SpeechModelRow row in modelRows)
+            foreach (ModelRow row in modelRows)
             {
                 row.Update();
             }

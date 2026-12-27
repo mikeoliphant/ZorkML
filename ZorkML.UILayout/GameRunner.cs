@@ -128,17 +128,16 @@ namespace ZorkML.UILayout
             }
         }
 
-        /// <summary>Starts playing, through the LLM or (<paramref name="direct"/>) straight to the game.</summary>
-        /// <param name="modelName">The Ollama model to use; null for the default.</param>
+        /// <summary>Starts playing, through the LLM or straight to the game.</summary>
+        /// <param name="server">Runs the model, for this game and the next ones; null to play without it.</param>
         /// <param name="cheat">Start with the whole map filled in, for testing it (see <see cref="StoryMap"/>).</param>
         /// <param name="previous">The game played before, which is left first.</param>
-        public void Start(string storyPath, bool direct, string? modelName = null, bool cheat = false,
-                          GameRunner? previous = null)
+        public void Start(string storyPath, LlamaServer? server, bool cheat = false, GameRunner? previous = null)
         {
             fillMap = cheat;
             this.storyPath = storyPath;
 
-            // not until the other has wound down: it stops Ollama if it started it, which this one would then be using
+            // not until the other has wound down: it can be the same game, with the same files
             Task leaving = previous?.Leave() ?? Task.CompletedTask;
 
             task = Task.Run(async () =>
@@ -151,7 +150,7 @@ namespace ZorkML.UILayout
                     return;
                 }
 
-                await (direct ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath, modelName));
+                await (server == null ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath, server));
             });
         }
 
@@ -202,8 +201,7 @@ namespace ZorkML.UILayout
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
         /// <summary>
-        /// Stops taking input and waits (up to the timeout) for the game to wind down, so that Ollama is stopped if
-        /// this started it. A request the model is still working on is abandoned when the timeout runs out.
+        /// Stops taking input and waits (up to the timeout) for the game to wind down. A request the model is still working on is abandoned when the timeout runs out.
         /// </summary>
         public void Stop(TimeSpan timeout)
         {
@@ -261,11 +259,11 @@ namespace ZorkML.UILayout
             }
         }
 
-        private async Task PlayWithLlmAsync(string storyPath, string? modelName)
+        private async Task PlayWithLlmAsync(string storyPath, LlamaServer server)
         {
             try
             {
-                await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
+                await using GameSession session = await GameSession.StartAsync(storyPath, server);
 
                 this.session = session;
 
@@ -284,7 +282,11 @@ namespace ZorkML.UILayout
                 };
 
                 PostGame(session.Game, session.IntroText);
-                Post(OutputKind.Info, $"\nPlaying with {session.ModelName}. Start a line with ! to send it straight " +
+                string model = session.ModelName is string name
+                    ? $"Playing with {name}."
+                    : "There's no language model yet, which answers questions. You can download one in the settings.";
+
+                Post(OutputKind.Info, $"\n{model} Start a line with ! to send it straight " +
                                       $"to the game.\nTranscript: {session.LogPath}");
 
                 await foreach (string line in ReadLinesAsync(session.Game, session.Agent.Map))

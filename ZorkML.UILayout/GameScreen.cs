@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using UILayout;
 using ZorkML.Voice;
@@ -34,6 +35,13 @@ namespace ZorkML.UILayout
         private readonly AppSettings settings;
         private readonly PlayOptions options;
         private readonly VoiceControl voice;
+        private readonly ModelStore store;
+        private readonly ModelDownloads downloads;
+        private readonly LlamaServer server;
+
+        // models that have been downloaded, to be used from now on
+        private readonly ConcurrentQueue<ModelKind> newModels = new();
+
         private readonly ConsoleView console;
         private readonly MapView map;
         private readonly CommandHistory history = new();
@@ -64,11 +72,17 @@ namespace ZorkML.UILayout
         // what the console's tail shows, so it's set only when that changes
         private string? shownTail;
 
-        public GameScreen(AppSettings settings, GameLibrary library, PlayOptions options, VoiceControl voice)
+        public GameScreen(AppSettings settings, GameLibrary library, PlayOptions options, VoiceControl voice, ModelStore store,
+                          ModelDownloads downloads, LlamaServer server)
         {
             this.settings = settings;
             this.options = options;
             this.voice = voice;
+            this.store = store;
+            this.downloads = downloads;
+            this.server = server;
+
+            downloads.Completed += newModels.Enqueue;
 
             voice.Prompt = () => runner.SpeechPrompt;
 
@@ -106,6 +120,9 @@ namespace ZorkML.UILayout
 
             voice.SetReading(settings.IsReadingAloud);
             voice.SetListening(settings.IsListening);
+
+            // while the player chooses a game
+            PreloadModel();
         }
 
         /// <summary>Makes everything but the console and the map, and puts those in it, in the colors that are set.</summary>
@@ -268,7 +285,32 @@ namespace ZorkML.UILayout
         }
 
         private void ShowSettings() => Layout.Current.ShowPopup(
-            new SettingsDialog(settings, voice, gameList.Library.Folder, SetGamesFolder, SetLightMode, SaveSettings));
+            new SettingsDialog(settings, voice, store, downloads, gameList.Library.Folder, SetGamesFolder, SetLightMode, UseModel,
+                               SaveSettings));
+
+        /// <summary>Uses a model that wasn't there before, or is another one now.</summary>
+        private void UseModel(ModelKind kind)
+        {
+            SaveSettings();
+
+            if (kind != ModelKind.LanguageModel)
+            {
+                voice.UseNewModel(kind);
+
+                return;
+            }
+
+            PreloadModel();
+        }
+
+        /// <summary>Loads the language model in the background, so that it's ready for the first question.</summary>
+        private void PreloadModel()
+        {
+            if (!options.IsDirect)
+            {
+                _ = Task.Run(server.PreloadAsync);
+            }
+        }
 
         /// <summary>Called with the path of a game when it's started.</summary>
         public Action<string>? GameStarted { get; set; }
@@ -284,7 +326,7 @@ namespace ZorkML.UILayout
             GameRunner previous = runner;
 
             runner = new GameRunner();
-            runner.Start(storyPath, options.IsDirect, options.ModelName, options.IsCheating, previous);
+            runner.Start(storyPath, options.IsDirect ? null : server, options.IsCheating, previous);
 
             voice.StopReading();
             isSpeechEnabled = false;
@@ -417,6 +459,13 @@ namespace ZorkML.UILayout
         /// <summary>Takes what the player said, and shows how it's going.</summary>
         private void UpdateVoice()
         {
+            while (newModels.TryDequeue(out ModelKind kind))
+            {
+                console.AddText($"({ModelStore.NameOf(kind)} has been downloaded.)", colors.Info);
+
+                UseModel(kind);
+            }
+
             while (voice.TryTakeMessage(out string? message))
             {
                 console.AddText($"({message})", colors.Info);

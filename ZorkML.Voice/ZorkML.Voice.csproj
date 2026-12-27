@@ -20,11 +20,16 @@
     <ProjectReference Include="..\Dependencies\SpeechRecognition\SpeechRecognition\SpeechRecognition.csproj" />
   </ItemGroup>
 
+  <!-- which system's native files to take: this one's, unless another is asked for (-p:NativePlatform=linux-x64) -->
+  <PropertyGroup>
+    <NativePlatform Condition="'$(NativePlatform)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</NativePlatform>
+  </PropertyGroup>
+
   <!-- audio.cpp, for the voices, if it was built (Dependencies/build-audiocpp.ps1). It looks for the data of espeak-ng, which
        Kokoro uses, beside the program. -->
   <ItemGroup>
-    <None Include="..\Dependencies\audiocpp-build\native\*.dll" Link="audiocpp\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
-    <None Include="..\Dependencies\audiocpp-build\native\espeak-ng-data*.bin" Link="espeak-ng-data.bin" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="..\Dependencies\audiocpp-build\native\$(NativePlatform)\*" Exclude="..\Dependencies\audiocpp-build\native\$(NativePlatform)\espeak-ng-data.bin" Link="audiocpp\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="..\Dependencies\audiocpp-build\native\$(NativePlatform)\espeak-ng-data*.bin" Link="espeak-ng-data.bin" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
 </Project>
