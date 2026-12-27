@@ -19,7 +19,6 @@ namespace ZorkML.Voice
         // one thing is said at a time
         private readonly SemaphoreSlim speaking = new(1);
 
-        private volatile StopListener? stopListener;
         private volatile CancellationTokenSource? stopping;
         private volatile bool isClosed;
         private volatile string spokenText = "";
@@ -48,14 +47,8 @@ namespace ZorkML.Voice
         /// <summary>Raised for each utterance, when it has ended, on the thread that calls <see cref="Listen"/>.</summary>
         public event Action<Utterance>? Heard;
 
-        /// <summary>Raised when the player said "stop" while something was being said, which has ended it.</summary>
-        public event Action? StoppedByVoice;
-
         /// <summary>What to read with. Without one, it's the speaker's own voice.</summary>
         public IVoice? Voice { get; set; }
-
-        /// <summary>The Vosk model to listen for "stop" with while something is being said; null to not listen for it.</summary>
-        public string? StopModelPath { get; set; }
 
         /// <summary>How to read. Another narrator is heard from the next sentence on.</summary>
         public VoiceSettings Settings
@@ -76,12 +69,7 @@ namespace ZorkML.Voice
         public bool IsHearing => segmenter.IsHearing;
 
         /// <summary>Takes in what the microphone hears: mono, at <see cref="VoiceProtocol.SampleRate"/>.</summary>
-        public void Listen(ReadOnlySpan<float> samples)
-        {
-            stopListener?.Write(samples);
-
-            segmenter.Write(samples);
-        }
+        public void Listen(ReadOnlySpan<float> samples) => segmenter.Write(samples);
 
         /// <summary>Says that an utterance was the player's (see <see cref="Segmenter.LearnVoice"/>).</summary>
         public void LearnVoice(Utterance utterance) => segmenter.LearnVoice(utterance);
@@ -103,30 +91,11 @@ namespace ZorkML.Voice
                 TaskCompletionSource said = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 CancellationTokenSource stop = new();
 
-                using StopListener? listener = StopModelPath is string path ? new StopListener(text, path) : null;
-
-                if (listener != null)
-                {
-                    listener.Heard += () =>
-                    {
-                        // it hears the same word several times
-                        if (stop.IsCancellationRequested)
-                        {
-                            return;
-                        }
-
-                        StopSpeaking();
-
-                        StoppedByVoice?.Invoke();
-                    };
-                }
-
                 // the one before may still be in what the microphone is hearing
                 spokenText = $"{spokenText.Split('\0')[^1]}\0{text}";
 
                 beingSaid[number] = said;
                 stopping = stop;
-                stopListener = listener;
 
                 // Only now, so that nothing falls in between: it may have been closed, or stopped, before it could be told
                 if (isClosed || isWanted?.Invoke() == false)
@@ -158,7 +127,6 @@ namespace ZorkML.Voice
 
                 await said.Task;
 
-                stopListener = null;
                 stopping = null;
                 Interlocked.Exchange(ref spokeUntil, Environment.TickCount64 + (long)EchoTail.TotalMilliseconds);
                 beingSaid.TryRemove(number, out _);

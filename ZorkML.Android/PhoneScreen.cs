@@ -171,10 +171,15 @@ namespace ZorkML.Android
 
             while (client.TryTakeText(out (VoiceText Kind, ZText? Text) text))
             {
-                if (text.Text != null)
+                if (text.Text == null)
                 {
-                    ShowText(text.Kind, text.Text);
+                    console.Clear();
+                    lastGameText = null;
+
+                    continue;
                 }
+
+                ShowText(text.Kind, text.Text);
             }
 
             map.SetMap(client.Map);

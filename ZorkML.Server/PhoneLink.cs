@@ -24,31 +24,22 @@ namespace ZorkML.Server
         private volatile bool isThinking;
         private VoiceState? shownState;
 
-        // Vosk heard "stop", in what's still being cut into an utterance
-        private volatile bool hasHeardStop;
-
         // everything that's still being read, and a number that goes up when that's to end
         private Task reading = Task.CompletedTask;
         private volatile int turn;
 
         /// <param name="SpokenText">What was being said meanwhile, if it was.</param>
-        /// <param name="HasStop">Whether Vosk heard "stop" in it.</param>
-        private record HeardSpeech(Utterance Utterance, string SpokenText, bool HasStop);
+        private record HeardSpeech(Utterance Utterance, string SpokenText);
 
         /// <param name="settings">How the player wants the text to be read. They can change it later.</param>
         /// <param name="voice">The PC's voice. If what the player wants can't be loaded, the phone uses its own.</param>
-        /// <param name="stopModelPath">The Vosk model to listen for "stop" with while something is being said, or null.</param>
-        public PhoneLink(VoiceConnection connection, VoiceSettings settings, SwitchableVoice voice, string? stopModelPath)
+        public PhoneLink(VoiceConnection connection, VoiceSettings settings, SwitchableVoice voice)
         {
             this.connection = connection;
             this.voice = voice;
 
-            talk = new VoiceLink(this, settings)
-            {
-                StopModelPath = stopModelPath,
-            };
-            talk.StoppedByVoice += () => hasHeardStop = true;
-            talk.Heard += OnHeard;
+            talk = new VoiceLink(this, settings);
+            talk.Heard += utterance => heard.Writer.TryWrite(new HeardSpeech(utterance, talk.SpokenText));
         }
 
         public event Action<int>? Ended;
@@ -77,6 +68,8 @@ namespace ZorkML.Server
         {
             Task receiving = ReceiveAsync();
 
+            await SendAsync(connection.SendAsync(VoiceMessage.Game, game.Id));
+
             await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n",
                 VoiceProtocol.Models.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
 
@@ -104,15 +97,6 @@ namespace ZorkML.Server
             await reading;
         }
 
-        private void OnHeard(Utterance utterance)
-        {
-            bool hasStop = hasHeardStop && utterance.WhileSpeaking;
-
-            hasHeardStop = false;
-
-            heard.Writer.TryWrite(new HeardSpeech(utterance, talk.SpokenText, hasStop));
-        }
-
         /// <summary>
         /// Handles something that was heard. The answer is still being read after this. Whatever the player says over that ends the
         /// reading, and is handled as always.
@@ -129,7 +113,6 @@ namespace ZorkML.Server
 
             string? whyIgnored = line.Kind == SpokenKind.Rejected && (utterance.WhileSpeaking || !reading.IsCompleted) ? "nothing for the game"
                                : utterance.WhileSpeaking && OwnVoice.IsHeardIn(heardText, speech.SpokenText) ? "it's what was being read"
-                               : speech.HasStop && line.Kind == SpokenKind.Unclear ? "it was \"stop\""
                                : null;
 
             game.NoteHeard(heardText, line, utterance, whyIgnored);

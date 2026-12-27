@@ -112,6 +112,20 @@ namespace ZorkML.Voice
                 return new SpokenLine(SpokenKind.Command, line);
             }
 
+            // The recognizer puts commas where there's a pause. Games know some of them ("south, south"), but not "open the oven,
+            // then take the bread".
+            string withoutCommas = line.Replace(",", "");
+
+            if (withoutCommas != line)
+            {
+                ParserCheck? plainCheck = await shadow.CheckAsync(game, shortcuts.ReplaceEverything(withoutCommas));
+
+                if (plainCheck is { Understood: true })
+                {
+                    return new SpokenLine(SpokenKind.Command, withoutCommas);
+                }
+            }
+
             if (words.Correct(line) is string corrected)
             {
                 ParserCheck? correctedCheck = await shadow.CheckAsync(game, shortcuts.ReplaceEverything(corrected));

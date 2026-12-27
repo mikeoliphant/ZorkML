@@ -42,7 +42,7 @@ namespace ZorkML
         public bool IsReady(ModelKind kind) =>
             Find(kind) != null && (kind != ModelKind.PocketTts || FindRecordings(FindNarratorsFolder()).Any());
 
-        /// <summary>A model's file, or folder for Vosk; null if there's none.</summary>
+        /// <summary>A model's file; null if there's none.</summary>
         public string? Find(ModelKind kind) => FindIn(kind, PathSetFor(kind)) ?? FindIn(kind, FolderFor(kind));
 
         /// <summary>The folder with the recordings for Pocket TTS: beside the model, or else where they're downloaded to.</summary>
@@ -86,7 +86,6 @@ namespace ZorkML
             ModelKind.LanguageModel => settings.LanguageModelPath,
             ModelKind.Kokoro => settings.KokoroPath,
             ModelKind.Whisper => settings.WhisperPath,
-            ModelKind.Vosk => settings.VoskPath,
             _ => settings.PocketTtsPath,
         };
 
@@ -109,26 +108,15 @@ namespace ZorkML
                     settings.WhisperPath = path;
                     break;
 
-                case ModelKind.Vosk:
-                    settings.VoskPath = path;
-                    break;
-
                 default:
                     settings.PocketTtsPath = path;
                     break;
             }
         }
 
-        /// <summary>What's wrong with a file as a model (a folder for Vosk), in a sentence, or null if it's one.</summary>
+        /// <summary>What's wrong with a file as a model, in a sentence, or null if it's one.</summary>
         public static string? FindProblem(ModelKind kind, string path)
         {
-            if (kind == ModelKind.Vosk)
-            {
-                return !Directory.Exists(path) ? "There's no such folder."
-                     : FindIn(kind, path) == null ? "There's no Vosk model in this folder."
-                     : null;
-            }
-
             if (!File.Exists(path))
             {
                 return "There's no such file.";
@@ -197,11 +185,6 @@ namespace ZorkML
 
         private static string? FindIn(ModelKind kind, string? path)
         {
-            if (kind == ModelKind.Vosk)
-            {
-                return FindVosk(path);
-            }
-
             if (File.Exists(path))
             {
                 return path;
@@ -220,20 +203,6 @@ namespace ZorkML
 
             // the one that's downloaded comes first
             return files.OrderByDescending(file => ModelDownload.IsDefault(kind, Path.GetFileName(file))).FirstOrDefault();
-        }
-
-        /// <summary>A folder that is a Vosk model, or has one in it.</summary>
-        private static string? FindVosk(string? path)
-        {
-            if (!Directory.Exists(path))
-            {
-                return null;
-            }
-
-            // one that's still being unpacked has another extension
-            return Directory.GetDirectories(path).Order().Where(folder => !folder.EndsWith(ModelDownload.PartExtension))
-                .Prepend(path)
-                .FirstOrDefault(folder => File.Exists(Path.Combine(folder, "am", "final.mdl")));
         }
     }
 }

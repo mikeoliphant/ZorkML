@@ -70,8 +70,10 @@ namespace ZorkML.UILayout
 
         /// <summary>Something for the game's task to handle.</summary>
         /// <param name="Understood">For something that was said: called if it was a line for the game.</param>
+        /// <param name="IsOverVoice">For something that was said: whether that was while the app was reading.</param>
         /// <param name="Vocabulary">Not a line: from now on, there can be speech.</param>
-        private record PlayerInput(string Text, Action? Understood = null, Vocabulary? Vocabulary = null);
+        private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false,
+            Vocabulary? Vocabulary = null);
 
         /// <summary>Text for the speech recognizer to go on from, with the game's words.</summary>
         public string SpeechPrompt => speechPrompt;
@@ -195,8 +197,10 @@ namespace ZorkML.UILayout
         /// <summary>
         /// Queues something the player said. It may turn out to be no line for the game: only then is the game busy.
         /// </summary>
+        /// <param name="isOverVoice">Whether it was said while the app was reading. Then nothing is said about a noise.</param>
         /// <param name="understood">Called on another thread, if it's a line.</param>
-        public void SubmitSpeech(string heard, Action understood) => input.Writer.TryWrite(new PlayerInput(heard, understood));
+        public void SubmitSpeech(string heard, bool isOverVoice, Action understood) =>
+            input.Writer.TryWrite(new PlayerInput(heard, understood, isOverVoice));
 
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
@@ -429,11 +433,11 @@ namespace ZorkML.UILayout
             SpokenLine line = await interpreter.InterpretAsync(said.Text, isOfferOpen);
 
             // also what was rejected: it's the only way to find out later what goes wrong
-            session?.Agent.Log($"HEARD: {said.Text} ({line.Kind})");
+            session?.Agent.Log($"HEARD: {said.Text} ({line.Kind}{(said.IsOverVoice ? ", over the voice" : "")})");
 
             if (line.Kind == SpokenKind.Rejected)
             {
-                if (line.Text.Length > 0)
+                if (line.Text.Length > 0 && !said.IsOverVoice)
                 {
                     Post(OutputKind.Info, $"(I didn't catch that: \"{line.Text}\")", "I didn't catch that.");
                 }

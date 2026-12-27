@@ -50,6 +50,9 @@ namespace ZorkML.Server
         /// <summary>The clients that only show the game.</summary>
         public Displays Displays { get; } = new();
 
+        /// <summary>Another one each time a game is started.</summary>
+        public string Id { get; } = $"{Guid.NewGuid()}";
+
         public bool IsFinished => session.Game.IsFinished;
 
         public string LogPath => session.LogPath;

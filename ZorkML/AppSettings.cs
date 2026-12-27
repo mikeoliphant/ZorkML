@@ -51,9 +51,6 @@ namespace ZorkML
         /// <summary>Where the Whisper model is, in the same way.</summary>
         public string? WhisperPath { get; set; }
 
-        /// <summary>Where the Vosk model is: its folder, or the one with that in it. Null for where it's downloaded to.</summary>
-        public string? VoskPath { get; set; }
-
         /// <summary>The folder for what the player may want to get at: games, saves and downloaded models.</summary>
         public static string DocumentsFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ZorkML");

@@ -118,7 +118,6 @@ namespace ZorkML.UILayout
                 createModelRow(ModelKind.LanguageModel, "LLM path:", "To ask questions."),
                 modelRow,
                 createModelRow(ModelKind.Whisper, "Whisper path:", "To talk to the game."),
-                createModelRow(ModelKind.Vosk, "Vosk path:", "To say \"stop\"."),
             ];
 
             modelOptions =

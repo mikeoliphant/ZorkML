@@ -69,6 +69,10 @@ namespace ZorkML.Voice
         /// <summary>From the PC, to a client that's only a <see cref="ClientParts.Display"/>, when it has connected: forget the
         /// text shown so far, as the latest follows.</summary>
         ClearText = 20,
+
+        /// <summary>From the PC, to a phone, before anything to show: an id of the game being played, as text. With another one than
+        /// the last time, what the phone still shows is from another game. Apps from before this ignore it.</summary>
+        Game = 21,
     }
 
     /// <summary>What a client is for the game. The PC takes those with all of these, one at a time, and any number of those

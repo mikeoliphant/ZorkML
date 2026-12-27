@@ -36,10 +36,7 @@ namespace ZorkML.UILayout
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             ChildSpacing = 8;
 
-            // Vosk's is a folder
-            string? typeName = kind == ModelKind.Vosk ? null : "Models";
-
-            pathRow = new FileRow(label, "", typeName, kind == ModelKind.Whisper ? "bin" : "gguf")
+            pathRow = new FileRow(label, "", "Models", kind == ModelKind.Whisper ? "bin" : "gguf")
             {
                 LabelWidth = labelWidth,
                 DefaultFolder = () => FolderToStartIn,

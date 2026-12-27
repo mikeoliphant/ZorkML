@@ -17,7 +17,6 @@
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
     <ProjectReference Include="..\Dependencies\AudioCpp\AudioCpp.csproj" />
-    <ProjectReference Include="..\Dependencies\SpeechRecognition\SpeechRecognition\SpeechRecognition.csproj" />
   </ItemGroup>
 
   <!-- which system's native files to take: this one's, unless another is asked for (-p:NativePlatform=linux-x64) -->

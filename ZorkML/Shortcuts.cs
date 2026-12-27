@@ -153,23 +153,26 @@ namespace ZorkML
         /// </summary>
         public string ReplaceEverything(string input)
         {
-            string[] parts = input.Trim().Split(' ', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            const string Everything = "everything";
 
-            if (parts.Length < 2 || !TakesAll.Contains(parts[0].ToLowerInvariant()))
+            if (!input.Contains(Everything, StringComparison.OrdinalIgnoreCase) || dictionary.Knows(Everything) || !dictionary.Knows("all"))
             {
                 return input;
             }
 
-            string word = parts[1].TrimEnd('.', '!', ',');
+            string[] parts = input.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-            if (!word.Equals("everything", StringComparison.OrdinalIgnoreCase) || dictionary.Knows(word) ||
-                !dictionary.Knows("all"))
+            // there can be several commands: "open the oven then take everything"
+            for (int i = 1; i < parts.Length; i++)
             {
-                return input;
-            }
+                string word = parts[i].TrimEnd('.', '!', ',');
 
-            // with whatever came after the word
-            parts[1] = "all" + parts[1][word.Length..];
+                if (word.Equals(Everything, StringComparison.OrdinalIgnoreCase) && TakesAll.Contains(parts[i - 1].ToLowerInvariant()))
+                {
+                    // with whatever came after the word
+                    parts[i] = "all" + parts[i][word.Length..];
+                }
+            }
 
             return string.Join(' ', parts);
         }

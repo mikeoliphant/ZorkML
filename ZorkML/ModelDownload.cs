@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -47,10 +46,6 @@ namespace ZorkML
 
         private static readonly RemoteFile Whisper = new(WhisperUrl + "ggml-small.en.bin", "ggml-small.en.bin",
             487614201, "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d");
-
-        // unpacked to a folder with the same name
-        private static readonly RemoteFile Vosk = new("https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
-            "vosk-model-small-en-us-0.15.zip", 41205931, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498");
 
         // readers of LibriVox's audiobooks
         private static readonly RemoteFile[] Narrators =
@@ -112,7 +107,6 @@ namespace ZorkML
             ModelKind.LanguageModel => LanguageModel,
             ModelKind.Kokoro => Kokoro,
             ModelKind.Whisper => Whisper,
-            ModelKind.Vosk => Vosk,
             _ => Pocket,
         };
 
@@ -150,49 +144,11 @@ namespace ZorkML
             {
                 await ReceiveAsync(file, partPath);
 
-                if (file == Vosk)
-                {
-                    Unpack(partPath, Path.ChangeExtension(path, null));
-                }
-                else
-                {
-                    File.Move(partPath, path, overwrite: true);
-                }
+                File.Move(partPath, path, overwrite: true);
             }
             finally
             {
                 File.Delete(partPath);
-            }
-        }
-
-        /// <summary>Unpacks a file with one folder in it, which has the name of the folder to make.</summary>
-        private static void Unpack(string zipPath, string folder)
-        {
-            string partFolder = folder + PartExtension;
-
-            // from a time when it was interrupted
-            DeleteFolder(partFolder);
-
-            try
-            {
-                ZipFile.ExtractToDirectory(zipPath, partFolder);
-
-                // it wasn't a whole model, or it wouldn't be downloaded again
-                DeleteFolder(folder);
-
-                Directory.Move(Path.Combine(partFolder, Path.GetFileName(folder)), folder);
-            }
-            finally
-            {
-                DeleteFolder(partFolder);
-            }
-        }
-
-        private static void DeleteFolder(string path)
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
             }
         }
 

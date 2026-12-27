@@ -110,17 +110,14 @@ This is experimental. You talk, and it reads the game's text to you. It is made 
 
 It needs some models. The settings show where each one is, with a download button for those that aren't there. Downloads go to `ZorkML\SpeechModels` in your Documents folder. To use a model from somewhere else, choose where it is; an empty path is the downloaded one.
 
-For listening:
-
-- [Whisper](https://huggingface.co/ggerganov/whisper.cpp) (`ggml-small.en.bin`, 488 MB) works out what you said. Other sizes work too, if you download them yourself
-- [Vosk](https://alphacephei.com/vosk/models) (`vosk-model-small-en-us-0.15`, 42 MB) listens for "stop". It is optional: without it, there is still a key or a button for that. If you download it yourself, unzip it, and choose its folder
+For listening, [Whisper](https://huggingface.co/ggerganov/whisper.cpp) (`ggml-small.en.bin`, 488 MB) works out what you said. Other sizes work too, if you download them yourself.
 
 For reading, there are two models to choose between, Pocket TTS and Kokoro. They are in the format of audio.cpp, which you need to [build first](#the-voices):
 
 - [Pocket TTS](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/PocketTTS-GGUF/english) (223 MB) speaks with the voices of recordings. Four of [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero) are downloaded with it. To add more, put recordings of up to 10 seconds in the `narrators` folder beside the model, named as you want to see them in the app (`Stuart Bell.wav`)
 - [Kokoro](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Kokoro-82M-GGUF) (212 MB) has narrators of its own
 
-The server for the phone uses the same models. To use others, say where they are with `--whisper`, `--vosk`, `--voice` (Pocket TTS) and `--kokoro`.
+The server for the phone uses the same models. To use others, say where they are with `--whisper`, `--voice` (Pocket TTS) and `--kokoro`.
 
 The voice has some options, which you can change during a game:
 
@@ -131,7 +128,7 @@ The voice has some options, which you can change during a game:
 
 What you can say, besides what you would type (pause after each command):
 
-- "stop" interrupts the reading
+- "stop" ends the reading. So does anything else you say to the game, about a second after you've said it
 - "repeat" reads the last thing again
 - "summary" tells the story so far
 - Questions work too, such as "what directions can I go?"
@@ -142,7 +139,7 @@ What is heard is written down in the "logs" folder beside the program, including
 
 The speaker button at the top of the window turns reading on, and the microphone button turns listening on. You can use one without the other, and go on typing. Esc, or entering a command, stops the reading.
 
-It uses your system's default sound output and microphone. To change that, press "Audio Settings..." in the settings. With speakers instead of headphones, saying "stop" may not work well, as the microphone hears the voice too.
+It uses your system's default sound output and microphone. To change that, press "Audio Settings..." in the settings. Headphones work best: with speakers, the microphone hears the voice too, which can interrupt itself, and you may need Esc to stop it.
 
 ## With a phone
 
@@ -165,8 +162,6 @@ dotnet build ZorkML.Android -c Release -t:Install
 The app finds the server by itself, if both are on the same network. If it doesn't, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can also choose between the PC's voice and the phone's own.
 
 The map is above the text, or beside it when you hold the phone sideways. Drag the grip between them to give either more room.
-
-You don't have to wait for the voice to finish. What you say ends the reading, about a second after you've said it.
 
 While a phone is connected, the server keeps a Windows PC from going to sleep by itself.
 
@@ -235,7 +230,7 @@ powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) - running the LLM
 - [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B) by the Qwen team (licensed under Apache 2.0), as prepared by [Unsloth](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) - the LLM
-- [Whisper.net](https://github.com/sandrohanea/whisper.net), [Vosk](https://alphacephei.com/vosk/) and [SpeechRecognition](https://github.com/mikeoliphant/SpeechRecognition) - speech recognition
+- [Whisper.net](https://github.com/sandrohanea/whisper.net) - speech recognition
 - [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (its model is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) - one of the voices. Its narrators are from [Voice-Zero](https://github.com/OwenTyme/voice-zero), a selection of readers from LibriVox
 - [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad, with [espeak-ng](https://github.com/espeak-ng/espeak-ng) - the other voice
 - [audio.cpp](https://github.com/0xShug0/audio.cpp) - running the voices

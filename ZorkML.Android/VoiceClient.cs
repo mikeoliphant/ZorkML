@@ -35,6 +35,9 @@ namespace ZorkML.Android
         private volatile bool isMuted;
         private volatile MapSnapshot map = MapSnapshot.Empty;
 
+        // the game that was connected to last
+        private string? gameId;
+
         /// <summary>A client that only shows the game.</summary>
         public VoiceClient()
         {
@@ -331,6 +334,19 @@ namespace ZorkML.Android
 
                 case VoiceMessage.ClearText:
                     texts.Enqueue((VoiceText.Info, null));
+                    break;
+
+                case VoiceMessage.Game:
+                    string id = VoiceConnection.TextOf(content);
+
+                    if (gameId != null && gameId != id)
+                    {
+                        texts.Enqueue((VoiceText.Info, null));
+
+                        map = MapSnapshot.Empty;
+                    }
+
+                    gameId = id;
                     break;
 
                 case VoiceMessage.Narrators:

@@ -25,7 +25,7 @@ namespace ZorkML.UILayout
         private readonly ConcurrentQueue<string> messages = new();
         private readonly ConcurrentQueue<HeardText> heardTexts = new();
         private readonly Channel<(string Text, int Turn)> toRead = Channel.CreateUnbounded<(string, int)>();
-        private readonly Channel<Utterance> toRecognize = Channel.CreateUnbounded<Utterance>();
+        private readonly Channel<(Utterance Utterance, string SpokenText)> toRecognize = Channel.CreateUnbounded<(Utterance, string)>();
 
         // held while the models and the device are changed to what's wanted
         private readonly SemaphoreSlim updating = new(1);
@@ -61,7 +61,6 @@ namespace ZorkML.UILayout
             audioSettings = AudioSettings.Load(AudioSettingsPath, messages.Enqueue);
 
             talk = new VoiceLink(device, VoiceSettingsOf(settings)) { Voice = voice };
-            talk.StoppedByVoice += () => Interlocked.Increment(ref turn);
             talk.Heard += OnHeard;
 
             _ = Task.Run(ReadAsync);
@@ -231,14 +230,7 @@ namespace ZorkML.UILayout
                         isListening &= TryLoad("the speech recognizer", LoadRecognizer) || recognizer != null;
                     }
 
-                    string? stopModelPath = isListening ? models.Find(ModelKind.Vosk) : null;
-
-                    vocabulary?.Load(stopModelPath);
-
                     await UpdateEngineAsync();
-
-                    // it can have been downloaded while listening
-                    talk.StopModelPath = engineUse == EngineUse.Listening ? stopModelPath : null;
                 });
             }
             catch (Exception ex)
@@ -276,9 +268,14 @@ namespace ZorkML.UILayout
                 throw new FileNotFoundException("There's no Whisper model to listen with yet. You can download it in the settings.");
             }
 
-            vocabulary ??= new Vocabulary();
-
             WhisperRecognizer next = new(path);
+
+            // the game keeps using the first one
+            Vocabulary nextVocabulary = vocabulary ?? new Vocabulary();
+
+            nextVocabulary.Load(path);
+
+            vocabulary = nextVocabulary;
 
             recognizing.Wait();
 
@@ -311,8 +308,6 @@ namespace ZorkML.UILayout
             // A new engine each time, instead of another configuration for the old one: that would refuse a device that isn't
             // there now, while this waits for it.
             device.StopListening();
-
-            talk.StopModelPath = null;
 
             engine?.Dispose();
             engine = null;
@@ -368,18 +363,18 @@ namespace ZorkML.UILayout
             double sinceTyped = Environment.TickCount64 - Interlocked.Read(ref lastTyped);
             bool wasTyping = sinceTyped < (length - BeforeSpeech).TotalMilliseconds;
 
-            // the app's own voice, or "stop"; or the keys
-            if (utterance.WhileSpeaking || wasTyping)
+            // the keys
+            if (wasTyping)
             {
                 return;
             }
 
-            toRecognize.Writer.TryWrite(utterance);
+            toRecognize.Writer.TryWrite((utterance, talk.SpokenText));
         }
 
         private async Task RecognizeAsync()
         {
-            await foreach (Utterance utterance in toRecognize.Reader.ReadAllAsync())
+            await foreach ((Utterance utterance, string spokenText) in toRecognize.Reader.ReadAllAsync())
             {
                 if (!isListening || recognizer == null)
                 {
@@ -394,7 +389,10 @@ namespace ZorkML.UILayout
                 {
                     string text = await recognizer.RecognizeAsync(utterance.Samples, Prompt());
 
-                    heardTexts.Enqueue(new HeardText(text, utterance));
+                    if (!utterance.WhileSpeaking || !OwnVoice.IsHeardIn(text, spokenText))
+                    {
+                        heardTexts.Enqueue(new HeardText(text, utterance));
+                    }
                 }
                 catch (Exception ex)
                 {

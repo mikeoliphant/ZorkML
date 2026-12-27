@@ -20,7 +20,7 @@ namespace ZorkML.Voice
         private const int MinLength = 3;
 
         private readonly GameDictionary dictionary;
-        private readonly Func<string, bool> isEnglish;
+        private readonly Func<string, bool> isCommon;
 
         // words the game has printed, the latest last
         private readonly List<string> seen = [];
@@ -29,14 +29,13 @@ namespace ZorkML.Voice
         // the names in the dictionary, printed yet or not
         private readonly string[] names;
 
-        /// <param name="isEnglish">Whether something is a usual word, and not a name. If that's never known, there are no
-        /// names.</param>
-        public GameWords(GameDictionary dictionary, Func<string, bool> isEnglish)
+        /// <param name="isCommon">Whether the recognizer knows a word well. The others are taken for names, and get help.</param>
+        public GameWords(GameDictionary dictionary, Func<string, bool> isCommon)
         {
             this.dictionary = dictionary;
-            this.isEnglish = isEnglish;
+            this.isCommon = isCommon;
 
-            names = [.. dictionary.Words.Where(word => word.Length >= MinLength && !isEnglish(word))];
+            names = [.. dictionary.Words.Where(word => word.Length >= MinLength && !isCommon(word))];
         }
 
         /// <summary>Takes in the words of some text that the game printed.</summary>
@@ -49,7 +48,7 @@ namespace ZorkML.Voice
                     continue;
                 }
 
-                List<string> list = isEnglish(word) ? seen : seenNames;
+                List<string> list = isCommon(word) ? seen : seenNames;
 
                 list.Remove(word);
                 list.Add(word);
@@ -94,7 +93,7 @@ namespace ZorkML.Voice
 
                         // Usual words are heard right, so they're only taken for a name that the player has seen. Others in
                         // the dictionary may be no names at all, but words cut off: "gargoy" for "garage".
-                        bool isUsual = words.GetRange(start, count).All(isEnglish);
+                        bool isUsual = words.GetRange(start, count).All(isCommon);
 
                         // those that were printed come first, as they're spelled in full
                         foreach (string name in isUsual ? seenNames : seenNames.Concat(names))

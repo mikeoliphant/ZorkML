@@ -22,12 +22,11 @@ namespace ZorkML.Server
                 !int.TryParse(commandLine.ValueOf("--port") ?? $"{VoiceProtocol.DefaultPort}", out int port))
             {
                 Console.WriteLine($"{message}{Environment.NewLine}");
-                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <file>] [--whisper <file>] [--vosk <folder>] [--voice <file>] [--kokoro <file>] [--port <number>]");
+                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <file>] [--whisper <file>] [--voice <file>] [--kokoro <file>] [--port <number>]");
                 Console.WriteLine("  <game>            a story file, or the name of one in the games folder (the start is enough)");
                 Console.WriteLine("  --games <folder>  the games folder to use this time");
                 Console.WriteLine("  --model <file>    the language model to use, a .gguf file (default: the one in ZorkML's settings)");
                 Console.WriteLine("  --whisper <file>  the Whisper model to listen with (default: the one in ZorkML's settings)");
-                Console.WriteLine("  --vosk <folder>   the Vosk model to listen for \"stop\" with (default: the one in ZorkML's settings)");
                 Console.WriteLine("  --voice <file>    the Pocket TTS model to read with (default: the one in ZorkML's settings)");
                 Console.WriteLine("  --kokoro <file>   the Kokoro model to read with (default: the one in ZorkML's settings)");
                 Console.WriteLine($"  --port <number>   the port to listen on (default {VoiceProtocol.DefaultPort})");
@@ -41,7 +40,6 @@ namespace ZorkML.Server
             [
                 ("--model", ModelKind.LanguageModel),
                 ("--whisper", ModelKind.Whisper),
-                ("--vosk", ModelKind.Vosk),
                 ("--voice", ModelKind.PocketTts),
                 ("--kokoro", ModelKind.Kokoro),
             ];
@@ -68,14 +66,6 @@ namespace ZorkML.Server
                 Console.WriteLine("There's no language model yet, so questions get no answers. You can download one in ZorkML's settings.");
             }
 
-            string? stopModelPath = models.Find(ModelKind.Vosk);
-
-            if (stopModelPath == null)
-            {
-                Console.WriteLine("There's no Vosk model, so saying \"stop\" won't work; the Stop button will.");
-                Console.WriteLine("You can download one in ZorkML's settings.");
-            }
-
             // first, as nothing else is of use without it
             using TcpListener listener = new(IPAddress.Any, port);
 
@@ -90,9 +80,9 @@ namespace ZorkML.Server
                 return 1;
             }
 
-            using Vocabulary vocabulary = new();
+            Vocabulary vocabulary = new();
 
-            vocabulary.Load(stopModelPath);
+            vocabulary.Load(whisperPath);
 
             using WhisperRecognizer recognizer = new(whisperPath);
             using SwitchableVoice voice = new(models);
@@ -107,7 +97,7 @@ namespace ZorkML.Server
 
             try
             {
-                await ServeAsync(listener, game, voice, stopModelPath);
+                await ServeAsync(listener, game, voice);
             }
             finally
             {
@@ -117,7 +107,7 @@ namespace ZorkML.Server
             return 0;
         }
 
-        private static async Task ServeAsync(TcpListener listener, VoiceGame game, SwitchableVoice voice, string? stopModelPath)
+        private static async Task ServeAsync(TcpListener listener, VoiceGame game, SwitchableVoice voice)
         {
             PhoneLink? current = null;
 
@@ -169,7 +159,7 @@ namespace ZorkML.Server
 
                 Console.WriteLine($"{DateTime.Now:HH:mm:ss} The phone has connected.");
 
-                current = new PhoneLink(connection, settings, voice, stopModelPath);
+                current = new PhoneLink(connection, settings, voice);
                 playing = current.PlayAsync(game);
             }
         }

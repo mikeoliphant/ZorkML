@@ -491,7 +491,13 @@ namespace ZorkML.UILayout
 
             while (voice.TryTakeHeard(out VoiceControl.HeardText? heard))
             {
-                runner.SubmitSpeech(heard!.Text, () => voice.LearnVoice(heard.Utterance));
+                runner.SubmitSpeech(heard!.Text, heard.Utterance.WhileSpeaking, () =>
+                {
+                    // as entering a command does
+                    voice.StopReading();
+
+                    voice.LearnVoice(heard.Utterance);
+                });
             }
         }
 
