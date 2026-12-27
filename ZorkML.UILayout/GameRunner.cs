@@ -286,11 +286,10 @@ namespace ZorkML.UILayout
 
                 PostGame(session.Game, session.IntroText);
                 string model = session.ModelName is string name
-                    ? $"Playing with {name}."
-                    : "There's no language model yet, which answers questions. You can download one in the settings.";
+                    ? $"Playing with {name}. Start a line with ! to send it straight to the game."
+                    : "There's no language model to answer questions, so everything goes straight to the game. You can download one in the settings.";
 
-                Post(OutputKind.Info, $"\n{model} Start a line with ! to send it straight " +
-                                      $"to the game.\nTranscript: {session.LogPath}");
+                Post(OutputKind.Info, $"\n{model}\nTranscript: {session.LogPath}");
 
                 await foreach (string line in ReadLinesAsync(session.Game, session.Agent.Map))
                 {

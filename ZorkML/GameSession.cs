@@ -29,7 +29,8 @@ namespace ZorkML
 
             chatClient = new LlamaChatClient(server);
             shadow = new ShadowGame(storyPath);
-            Agent = new GameAgent(chatClient, game, LlamaServer.ContextSize, log, shadow, SummarizeAtTokens, () => server.MustLoad);
+            Agent = new GameAgent(chatClient, game, LlamaServer.ContextSize, log, shadow, SummarizeAtTokens,
+                                  () => server.MustLoad, () => server.HasModel);
             Agent.Map.FilePath = GameMap.FilePathFor(game);
             Agent.HistoryPath = SavedHistory.FilePathFor(game);
 
@@ -79,8 +80,8 @@ namespace ZorkML
 
         /// <summary>
         /// Handles a line from the player. A line starting with "!" goes straight to the game; anything else goes
-        /// through the agent. Returns the model's reply to the player, which may be empty. The game's own text
-        /// arrives through <see cref="GameAgent.CommandExecuted"/>.
+        /// through the agent, which sends it there too if there's no model. Returns the model's reply to the player,
+        /// which may be empty. The game's own text arrives through <see cref="GameAgent.CommandExecuted"/>.
         /// </summary>
         public async Task<string> RespondAsync(string input)
         {

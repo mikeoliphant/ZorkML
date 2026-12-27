@@ -63,7 +63,7 @@ namespace ZorkML.Server
 
             if (models.Find(ModelKind.LanguageModel) == null)
             {
-                Console.WriteLine("There's no language model yet, so questions get no answers. You can download one in ZorkML's settings.");
+                Console.WriteLine("There's no language model to answer questions, so everything goes straight to the game. You can download one in ZorkML's settings.");
             }
 
             // first, as nothing else is of use without it

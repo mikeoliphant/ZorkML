@@ -54,6 +54,9 @@ namespace ZorkML
         /// <summary>The name of the model's file, without the extension; null if there's no model.</summary>
         public string? ModelName => Path.GetFileNameWithoutExtension(findModel());
 
+        /// <summary>Whether there's a model, loaded or not.</summary>
+        public bool HasModel => findModel() != null;
+
         /// <summary>Whether there's a model that has to be loaded before it can answer.</summary>
         public bool MustLoad => findModel() is string path && !(isReady && IsRunning(path));
 

@@ -143,7 +143,6 @@ namespace ZorkML.UILayout
             ShowModelOptions();
 
             rows.Children.Add(modelRows[2]);
-            rows.Children.Add(modelRows[3]);
 
             rows.Children.Add(CreateRow("Sound:", new TextButton("Audio Settings...")
             {

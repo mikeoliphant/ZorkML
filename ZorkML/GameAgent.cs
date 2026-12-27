@@ -150,6 +150,7 @@ namespace ZorkML
         private readonly TextWriter? log;
         private readonly ShadowGame? shadow;
         private readonly Func<bool>? mustLoadModel;
+        private readonly Func<bool>? hasModel;
         private readonly int maxHistoryChars;
 
         // the first turn is the game's opening text, which is never summarized or dropped
@@ -205,14 +206,18 @@ namespace ZorkML
         /// keeps answers fast, bigger keeps details longer. Null for never.</param>
         /// <param name="mustLoadModel">Tells whether the model isn't in memory yet, so that the player can be told when an answer has
         /// to wait for it. Null if there's no telling.</param>
+        /// <param name="hasModel">Tells whether there's a model at all, which can change during a game. Without one, every line goes
+        /// to the game, except what <see cref="Shortcuts"/> handles. Null if there always is.</param>
         public GameAgent(IChatClient chatClient, ZGame game, int contextSize, TextWriter? log = null,
-            ShadowGame? shadow = null, int? summarizeAtTokens = null, Func<bool>? mustLoadModel = null)
+            ShadowGame? shadow = null, int? summarizeAtTokens = null, Func<bool>? mustLoadModel = null,
+            Func<bool>? hasModel = null)
         {
             this.chatClient = chatClient;
             this.game = game;
             this.log = log;
             this.shadow = shadow;
             this.mustLoadModel = mustLoadModel;
+            this.hasModel = hasModel;
 
             maxHistoryChars = Math.Max(0, contextSize - ReservedTokens) * CharsPerToken;
 
@@ -241,6 +246,8 @@ namespace ZorkML
 
             return options;
         }
+
+        private bool HasModel => hasModel?.Invoke() ?? true;
 
         /// <summary>
         /// The map learned from play so far. It changes with each command, so look at it only between them.
@@ -373,6 +380,12 @@ namespace ZorkML
             }
 
             isRecapDue = false;
+
+            if (!HasModel)
+            {
+                return "";
+            }
+
             isRecapOffered = true;
 
             return RecapOffer;
@@ -452,7 +465,9 @@ namespace ZorkML
             // an answer to a question of the game's own, such as whether to quit, is for the game exactly as it is
             bool isForGame = shadow != null && !await shadow.IsAtCommandPromptAsync(game);
 
-            if (!isForGame && IsSummaryRequest(playerInput))
+            bool isModelThere = HasModel;
+
+            if (isModelThere && !isForGame && IsSummaryRequest(playerInput))
             {
                 return await TellStorySoFarAsync();
             }
@@ -467,7 +482,7 @@ namespace ZorkML
                 }
 
                 // if the model was the last to speak, only it can tell what "it" is ("x it"), and a yes or no may be for it
-                bool isForModel = modelSpokeLast && (shortcut.IsAnswer || RefersBack(shortcut.Command));
+                bool isForModel = isModelThere && modelSpokeLast && (shortcut.IsAnswer || RefersBack(shortcut.Command));
 
                 if (!isForModel)
                 {
@@ -482,6 +497,13 @@ namespace ZorkML
             if (!isForGame)
             {
                 playerInput = shortcuts.UseKnownWords(playerInput);
+            }
+
+            if (!isModelThere)
+            {
+                await SendWithoutModelAsync(playerInput, isForGame);
+
+                return "";
             }
 
             string? attempt = null;
@@ -585,6 +607,27 @@ namespace ZorkML
             CommandExecuted?.Invoke(command, reply, !shortcut.IsOther);
 
             AddPlayerNote(DescribeCommand(command, reply));
+        }
+
+        /// <summary>
+        /// Sends a line to the game when there's no model, questions too. The game's reply is all there is to say.
+        /// </summary>
+        /// <param name="isAnswer">It's an answer to a question of the game's own, and so not a command to repeat.</param>
+        private async Task SendWithoutModelAsync(string line, bool isAnswer)
+        {
+            string? commandBefore = lastCommand;
+
+            (ZText reply, _) = await RunCommandAsync(line);
+
+            if (isAnswer)
+            {
+                lastCommand = commandBefore;
+            }
+
+            CommandExecuted?.Invoke(line, reply, true);
+
+            // for a model that's added later in the game
+            AddPlayerNote(DescribeCommand(line, reply));
         }
 
         /// <summary>
@@ -1059,7 +1102,7 @@ namespace ZorkML
 
                 Log($"HISTORY: dropped the oldest {dropped} exchanges");
             }
-            else if (size > nextSummaryChars && newSummary == null)
+            else if (size > nextSummaryChars && newSummary == null && HasModel)
             {
                 StartSummary();
             }

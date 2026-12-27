@@ -71,7 +71,7 @@ Put your games in `ZorkML\Games` in your Documents folder. To keep them somewher
 
 # Setting up the LLM
 
-The LLM is a file that you download once: press the download button next to "LLM path" in the settings. It is [Qwen3.5-9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) (`Qwen3.5-9B-Q4_K_M.gguf`, 5.7 GB), and goes to `ZorkML\LanguageModels` in your Documents folder. Until it is there, you can play, but questions get no answers.
+The LLM is a file that you download once: press the download button next to "LLM path" in the settings. It is [Qwen3.5-9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) (`Qwen3.5-9B-Q4_K_M.gguf`, 5.7 GB), and goes to `ZorkML\LanguageModels` in your Documents folder. Until it is there, everything you type goes straight to the game, questions too.
 
 It uses about 7 GB of video memory while ZorkML is open (not with `--direct`). If your graphics card has less, part of the model runs on the CPU, which is slower. On my Radeon RX 6700, most answers take about two seconds.
 

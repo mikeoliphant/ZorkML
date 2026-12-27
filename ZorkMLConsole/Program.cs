@@ -96,11 +96,11 @@ namespace ZorkMLConsole
             Console.WriteLine();
 
             string model = session.ModelName is string name
-                ? $"Playing with {name}."
-                : "There's no language model yet, which answers questions. You can download one in the settings of ZorkML's window.";
+                ? $"Playing with {name}. Start a line with ! to send it straight to the game."
+                : "There's no language model to answer questions, so everything goes straight to the game. You can download one " +
+                  "in the settings of ZorkML's window.";
 
-            Console.WriteLine($"{model} Start a line with ! to send it straight to the " +
-                              "game; type 'exit' to stop.");
+            Console.WriteLine($"{model} Type 'exit' to stop.");
             Console.WriteLine($"Transcript: {session.LogPath}\n");
 
             while (!session.Game.IsFinished)
