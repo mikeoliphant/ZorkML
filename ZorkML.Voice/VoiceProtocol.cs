@@ -18,7 +18,12 @@ namespace ZorkML.Voice
         /// <summary>From the phone: it has finished saying something, or was stopped. The number it had.</summary>
         SpeechEnded = 3,
 
-        /// <summary>From the PC: say this. A number, then the text.</summary>
+        /// <summary>From the phone, right after its <see cref="Hello"/> and when the player changes something: how to read, as
+        /// <see cref="VoiceSettings"/>.</summary>
+        Voice = 4,
+
+        /// <summary>From the PC: say this, with the phone's own voice. A number, then the text. A heading has an empty line after
+        /// it.</summary>
         Say = 10,
 
         /// <summary>From the PC: stop talking.</summary>
@@ -29,6 +34,45 @@ namespace ZorkML.Voice
 
         /// <summary>From the PC: text to show. A <see cref="VoiceText"/>, then the text.</summary>
         Text = 13,
+
+        /// <summary>From the PC: some of what its own voice says, to play after what came before. A number, the sample rate, then
+        /// 16-bit mono samples.</summary>
+        Speech = 14,
+
+        /// <summary>From the PC: that was all of the <see cref="Speech"/> with this number. The phone always answers with
+        /// <see cref="SpeechEnded"/>, unless it has already.</summary>
+        SpeechComplete = 15,
+
+        /// <summary>From the PC, once at the start: the names of the narrators its voice can speak as, a line for each. None if
+        /// it has no voice.</summary>
+        Narrators = 16,
+    }
+
+    public enum VoiceSource : byte
+    {
+        /// <summary>The phone's own.</summary>
+        Phone,
+
+        /// <summary>The PC's, if it has one.</summary>
+        PC,
+    }
+
+    /// <summary>How the player wants the text to be read.</summary>
+    /// <param name="Narrator">For the PC's voice: who it speaks as. Empty for its default.</param>
+    /// <param name="IsWarmedUp">For the PC's voice: whether it says something before each sentence that isn't heard, as the
+    /// first word often comes out wrong.</param>
+    /// <param name="IsJoined">For the PC's voice: whether it reads several sentences in one go, but for the first.</param>
+    public record VoiceSettings(VoiceSource Source = VoiceSource.PC, string Narrator = "", bool IsWarmedUp = false, bool IsJoined = false)
+    {
+        public override string ToString() => $"{Source}\n{Narrator}\n{IsWarmedUp}\n{IsJoined}";
+
+        /// <summary>From <see cref="ToString"/>, or null if it's something else.</summary>
+        public static VoiceSettings? Parse(string text) =>
+            text.Split('\n') is [string source, string narrator, string isWarmedUp, string isJoined] &&
+                Enum.TryParse(source, out VoiceSource whose) && bool.TryParse(isWarmedUp, out bool warmedUp) &&
+                bool.TryParse(isJoined, out bool joined)
+                ? new VoiceSettings(whose, narrator, warmedUp, joined)
+                : null;
     }
 
     public enum VoiceState : byte
@@ -52,7 +96,7 @@ namespace ZorkML.Voice
 
     public static class VoiceProtocol
     {
-        public const string Version = "1";
+        public const string Version = "3";
 
         public const int DefaultPort = 27480;
 

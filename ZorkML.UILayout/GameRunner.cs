@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using ZorkML.Voice;
 
 namespace ZorkML.UILayout
 {
@@ -7,6 +8,9 @@ namespace ZorkML.UILayout
     {
         /// <summary>Text from the game.</summary>
         Game,
+
+        /// <summary>What the player said, as it was understood. (A typed line is on screen already.)</summary>
+        Player,
 
         /// <summary>A command sent to the game, as the agent reports it.</summary>
         Command,
@@ -21,19 +25,26 @@ namespace ZorkML.UILayout
     }
 
     /// <summary>Output to show. Only the game's own text has styles; the rest is plain.</summary>
-    public readonly record struct OutputEntry(OutputKind Kind, ZText Text);
+    /// <param name="Speech">What to read aloud for it, if anything.</param>
+    public readonly record struct OutputEntry(OutputKind Kind, ZText Text, string Speech = "");
 
     /// <summary>
     /// Plays a game on a task of its own, so that the UI thread never waits on the game or the model. Player lines go
     /// in with <see cref="Submit"/>; output comes back through <see cref="TryTakeOutput"/>, which the UI polls each
     /// frame.
     /// </summary>
+    /// <remarks>
+    /// What the player says goes the same way as what they type (<see cref="SubmitSpeech"/>), once it's clear what line it
+    /// makes.
+    /// </remarks>
     public class GameRunner
     {
         private readonly ConcurrentQueue<OutputEntry> output = new();
-        private readonly Channel<string> input = Channel.CreateUnbounded<string>();
+        private readonly Channel<PlayerInput> input = Channel.CreateUnbounded<PlayerInput>();
 
-        private Task? task;
+        private Task task = Task.CompletedTask;
+        private volatile GameSession? session;
+        private volatile bool isLeft;
         private volatile bool isBusy = true;
         private volatile bool isFinished;
         private volatile ZStatusLine? status;
@@ -48,11 +59,31 @@ namespace ZorkML.UILayout
         private bool fillMap;
         private string storyPath = "";
 
+        // For speech, all used by the game's task only. The interpreter is there once it's needed; until then, what the game
+        // prints is kept for it.
+        private readonly SpeechText speechText = new();
+        private readonly List<string> printed = [];
+        private LineInterpreter? interpreter;
+        private volatile string speechPrompt = "";
+        private string lastSaid = "";
+        private bool isOfferOpen;
+
+        /// <summary>Something for the game's task to handle.</summary>
+        /// <param name="Understood">For something that was said: called if it was a line for the game.</param>
+        /// <param name="Vocabulary">Not a line: from now on, there can be speech.</param>
+        private record PlayerInput(string Text, Action? Understood = null, Vocabulary? Vocabulary = null);
+
+        /// <summary>Text for the speech recognizer to go on from, with the game's words.</summary>
+        public string SpeechPrompt => speechPrompt;
+
         /// <summary>True while starting up, or while a line is being handled.</summary>
         public bool IsBusy => isBusy;
 
         /// <summary>True once the game has ended, or failed.</summary>
         public bool IsFinished => isFinished;
+
+        /// <summary>Whether the player has entered anything, so that leaving the game can lose something.</summary>
+        public bool HasInput { get; private set; }
 
         /// <summary>The game's status line as of the last line handled (null for V4+ games).</summary>
         public ZStatusLine? Status => status;
@@ -100,21 +131,51 @@ namespace ZorkML.UILayout
         /// <summary>Starts playing, through the LLM or (<paramref name="direct"/>) straight to the game.</summary>
         /// <param name="modelName">The Ollama model to use; null for the default.</param>
         /// <param name="cheat">Start with the whole map filled in, for testing it (see <see cref="StoryMap"/>).</param>
-        public void Start(string storyPath, bool direct, string? modelName = null, bool cheat = false)
+        /// <param name="previous">The game played before, which is left first.</param>
+        public void Start(string storyPath, bool direct, string? modelName = null, bool cheat = false,
+                          GameRunner? previous = null)
         {
             fillMap = cheat;
             this.storyPath = storyPath;
 
-            task = Task.Run(() => direct ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath, modelName));
+            // not until the other has wound down: it stops Ollama if it started it, which this one would then be using
+            Task leaving = previous?.Leave() ?? Task.CompletedTask;
+
+            task = Task.Run(async () =>
+            {
+                await leaving;
+
+                // left itself while it waited
+                if (isLeft)
+                {
+                    return;
+                }
+
+                await (direct ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath, modelName));
+            });
         }
 
-        /// <summary>Shows an error instead of starting a game.</summary>
-        public void Fail(string message)
+        /// <summary>Shows a message instead of playing a game.</summary>
+        public void ShowMessage(OutputKind kind, string message)
         {
-            Post(OutputKind.Error, message);
+            Post(kind, message);
 
             isFinished = true;
             isBusy = false;
+        }
+
+        /// <summary>
+        /// Ends the game without waiting for the model, whose work is dropped. The task completes once everything is closed.
+        /// </summary>
+        private Task Leave()
+        {
+            isLeft = true;
+
+            input.Writer.TryComplete();
+
+            session?.Abandon();
+
+            return task;
         }
 
         /// <summary>Queues a line from the player. Lines are handled one at a time, in order.</summary>
@@ -124,9 +185,19 @@ namespace ZorkML.UILayout
             // meantime isn't sent as a second one
             isBusy = true;
             wantsKey = false;
+            HasInput = true;
 
-            input.Writer.TryWrite(line);
+            input.Writer.TryWrite(new PlayerInput(line));
         }
+
+        /// <summary>Gets ready for <see cref="SubmitSpeech"/>, which needs it.</summary>
+        public void EnableSpeech(Vocabulary vocabulary) => input.Writer.TryWrite(new PlayerInput("", Vocabulary: vocabulary));
+
+        /// <summary>
+        /// Queues something the player said. It may turn out to be no line for the game: only then is the game busy.
+        /// </summary>
+        /// <param name="understood">Called on another thread, if it's a line.</param>
+        public void SubmitSpeech(string heard, Action understood) => input.Writer.TryWrite(new PlayerInput(heard, understood));
 
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
@@ -140,7 +211,7 @@ namespace ZorkML.UILayout
 
             try
             {
-                task?.Wait(timeout);
+                task.Wait(timeout);
             }
             catch (AggregateException)
             {
@@ -156,7 +227,7 @@ namespace ZorkML.UILayout
 
                 ZText introText = await game.StartAsync();
 
-                Post(OutputKind.Game, introText);
+                PostGame(game, introText);
 
                 // the opening text normally describes the starting room, as a look would
                 GameMap directMap = new() { FilePath = GameMap.FilePathFor(game) };
@@ -177,7 +248,7 @@ namespace ZorkML.UILayout
                         directMap.RecordTurn(game, before, line, reply.Text);
                     }
 
-                    Post(OutputKind.Game, reply);
+                    PostGame(game, reply);
                 }
             }
             catch (Exception ex)
@@ -186,7 +257,7 @@ namespace ZorkML.UILayout
             }
             finally
             {
-                Finish();
+                await FinishAsync();
             }
         }
 
@@ -196,8 +267,10 @@ namespace ZorkML.UILayout
             {
                 await using GameSession session = await GameSession.StartAsync(storyPath, modelName);
 
+                this.session = session;
+
                 session.Agent.FileProblem += message => Post(OutputKind.Info, $"({message})");
-                session.Agent.Notice += message => Post(OutputKind.Info, $"\n({message})");
+                session.Agent.Notice += message => Post(OutputKind.Info, $"\n({message})", speechText.Format(message));
 
                 // the player's own line is already on screen; only a suggestion they accepted is shown
                 session.Agent.CommandExecuted += (command, reply, asTyped) =>
@@ -207,10 +280,10 @@ namespace ZorkML.UILayout
                         Post(OutputKind.Command, $"> {command}");
                     }
 
-                    Post(OutputKind.Game, reply);
+                    PostGame(session.Game, reply);
                 };
 
-                Post(OutputKind.Game, session.IntroText);
+                PostGame(session.Game, session.IntroText);
                 Post(OutputKind.Info, $"\nPlaying with {session.ModelName}. Start a line with ! to send it straight " +
                                       $"to the game.\nTranscript: {session.LogPath}");
 
@@ -224,7 +297,7 @@ namespace ZorkML.UILayout
                         // a key often just moves on to the next wait, printing nothing
                         if (keyReply.Text.Trim().Length > 0)
                         {
-                            Post(OutputKind.Game, keyReply);
+                            PostGame(session.Game, keyReply);
                         }
 
                         continue;
@@ -232,9 +305,11 @@ namespace ZorkML.UILayout
 
                     string reply = await session.RespondAsync(line);
 
+                    isOfferOpen = LineInterpreter.IsOffer(reply);
+
                     if (!string.IsNullOrWhiteSpace(reply))
                     {
-                        Post(OutputKind.Reply, reply);
+                        PostSpoken(OutputKind.Reply, ZText.Plain(reply));
                     }
                 }
             }
@@ -244,7 +319,7 @@ namespace ZorkML.UILayout
             }
             finally
             {
-                Finish();
+                await FinishAsync();
             }
         }
 
@@ -274,6 +349,7 @@ namespace ZorkML.UILayout
                 UpdateMap();
                 wantsKey = game.InputMode == ZInputMode.Key;
                 upperWindow = game.UpperWindow;
+                UpdateSpeechWords(game);
                 isBusy = false;
 
                 if (!await input.Reader.WaitToReadAsync())
@@ -281,12 +357,27 @@ namespace ZorkML.UILayout
                     yield break;
                 }
 
-                if (!input.Reader.TryRead(out string? line))
+                if (!input.Reader.TryRead(out PlayerInput? next))
+                {
+                    continue;
+                }
+
+                if (next.Vocabulary != null)
+                {
+                    interpreter ??= new LineInterpreter(game, storyPath, next.Vocabulary);
+
+                    continue;
+                }
+
+                string? line = next.Understood == null ? next.Text : await UnderstandAsync(game, next);
+
+                if (line == null)
                 {
                     continue;
                 }
 
                 isBusy = true;
+                lastSaid = "";
 
                 yield return line;
             }
@@ -298,16 +389,121 @@ namespace ZorkML.UILayout
             upperWindow = game.UpperWindow;
         }
 
-        private void Finish()
+        /// <summary>Gives the interpreter the words that the game has used since the last time.</summary>
+        private void UpdateSpeechWords(ZGame game)
         {
+            if (interpreter == null)
+            {
+                return;
+            }
+
+            // the names from before, which the player still knows
+            if (game.WasRestored && session != null)
+            {
+                foreach (string earlier in session.Agent.HistoryTexts)
+                {
+                    interpreter.Add(earlier);
+                }
+            }
+
+            foreach (string text in printed)
+            {
+                interpreter.Add(text);
+            }
+
+            printed.Clear();
+
+            speechPrompt = interpreter.Prompt;
+        }
+
+        /// <summary>The line to handle for something the player said, or null if there's none.</summary>
+        private async Task<string?> UnderstandAsync(ZGame game, PlayerInput said)
+        {
+            if (interpreter == null)
+            {
+                return null;
+            }
+
+            SpokenLine line = await interpreter.InterpretAsync(said.Text, isOfferOpen);
+
+            // also what was rejected: it's the only way to find out later what goes wrong
+            session?.Agent.Log($"HEARD: {said.Text} ({line.Kind})");
+
+            if (line.Kind == SpokenKind.Rejected)
+            {
+                if (line.Text.Length > 0)
+                {
+                    Post(OutputKind.Info, $"(I didn't catch that: \"{line.Text}\")", "I didn't catch that.");
+                }
+
+                return null;
+            }
+
+            said.Understood?.Invoke();
+
+            switch (line.Kind)
+            {
+                case SpokenKind.Stop:
+                    return null;
+
+                case SpokenKind.Repeat:
+                    Post(OutputKind.Player, line.Text, lastSaid);
+
+                    return null;
+            }
+
+            HasInput = true;
+
+            // whatever was said: most games want Space
+            if (game.InputMode == ZInputMode.Key)
+            {
+                return " ";
+            }
+
+            Post(OutputKind.Player, line.Text);
+
+            // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
+            return line.Kind == SpokenKind.Incomplete && session != null ? "!" + line.Text : line.Text;
+        }
+
+        private async Task FinishAsync()
+        {
+            if (interpreter != null)
+            {
+                await interpreter.DisposeAsync();
+            }
+
             isFinished = true;
             isBusy = false;
 
             Post(OutputKind.Info, "(The game has ended.)");
         }
 
-        private void Post(OutputKind kind, ZText text) => output.Enqueue(new OutputEntry(kind, text));
+        /// <summary>Posts something the game printed. For each command: a line can have some for several rooms.</summary>
+        private void PostGame(ZGame game, ZText text)
+        {
+            if (game.Location is ZLocation room)
+            {
+                speechText.AddRoom(room.Name);
+            }
 
-        private void Post(OutputKind kind, string text) => Post(kind, ZText.Plain(text));
+            printed.Add(text.Text);
+
+            PostSpoken(OutputKind.Game, text);
+        }
+
+        /// <summary>Posts something that's also read aloud, and can be repeated.</summary>
+        private void PostSpoken(OutputKind kind, ZText text)
+        {
+            string speech = speechText.Format(text.Text);
+
+            lastSaid = $"{lastSaid}\n{speech}".Trim();
+
+            Post(kind, text, speech);
+        }
+
+        private void Post(OutputKind kind, ZText text, string speech = "") => output.Enqueue(new OutputEntry(kind, text, speech));
+
+        private void Post(OutputKind kind, string text, string speech = "") => Post(kind, ZText.Plain(text), speech);
     }
 }

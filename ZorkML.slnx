@@ -14,5 +14,6 @@
   </Project>
   <Project Path="ZorkML.Server/ZorkML.Server.csproj" />
   <Project Path="ZorkML.UILayout/ZorkML.UILayout.csproj" />
+  <Project Path="ZorkML.Voice/ZorkML.Voice.csproj" />
   <Project Path="ZorkMLConsole/ZorkMLConsole.csproj" />
 </Solution>

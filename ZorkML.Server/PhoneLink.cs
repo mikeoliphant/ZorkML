@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using ZorkML.Voice;
@@ -6,46 +6,38 @@ using ZorkML.Voice;
 namespace ZorkML.Server
 {
     /// <summary>
-    /// A connected phone: cuts what its microphone hears into utterances, and has it say and show things. When the
-    /// connection is gone, everything here is over at once, without errors.
+    /// A connected phone: the microphone and speaker for a <see cref="VoiceLink"/>, and a screen. When the connection is gone,
+    /// everything here is over at once, without errors.
     /// </summary>
-    public class PhoneLink : IDisposable
+    public class PhoneLink : ISpeaker, IDisposable
     {
-        // what the microphone still gives of the voice after it has ended
-        private static readonly TimeSpan EchoTail = TimeSpan.FromMilliseconds(300);
-
         private readonly VoiceConnection connection;
-        private readonly bool canStopByVoice;
-        private readonly Segmenter segmenter = new();
+        private readonly VoiceLink talk;
         private readonly Channel<Utterance> heard = Channel.CreateUnbounded<Utterance>();
-        private readonly ConcurrentDictionary<int, TaskCompletionSource> beingSaid = new();
-
-        // one thing is said at a time
-        private readonly SemaphoreSlim speaking = new(1);
-
         private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private volatile StopListener? stopListener;
-        private volatile bool isGone;
         private volatile bool isThinking;
-        private long spokeUntil;
-        private int lastNumber;
         private VoiceState? shownState;
 
+        /// <param name="settings">How the player wants the text to be read. They can change it later.</param>
+        /// <param name="voice">The PC's voice. Without one, the phone uses its own.</param>
         /// <param name="canStopByVoice">Whether to listen for "stop" while something is being said.</param>
-        public PhoneLink(VoiceConnection connection, bool canStopByVoice)
+        public PhoneLink(VoiceConnection connection, VoiceSettings settings, IVoice? voice, bool canStopByVoice)
         {
             this.connection = connection;
-            this.canStopByVoice = canStopByVoice;
 
-            segmenter.IsAppSpeaking = () => IsSpeaking || Environment.TickCount64 < Interlocked.Read(ref spokeUntil);
-            segmenter.Heard += utterance => heard.Writer.TryWrite(utterance);
+            talk = new VoiceLink(this, settings)
+            {
+                Voice = voice,
+                CanStopByVoice = canStopByVoice,
+            };
+            talk.Heard += utterance => heard.Writer.TryWrite(utterance);
         }
+
+        public event Action<int>? Ended;
 
         /// <summary>Completes when nothing is being done for this phone any more.</summary>
         public Task Finished => finished.Task;
-
-        private bool IsSpeaking => !beingSaid.IsEmpty;
 
         /// <summary>
         /// Plays with this phone until it's gone or the game has ended.
@@ -66,6 +58,10 @@ namespace ZorkML.Server
         {
             Task receiving = ReceiveAsync();
 
+            await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n", talk.Voice?.Narrators ?? [])));
+
+            await CheckVoiceAsync();
+
             await game.WelcomeAsync(this);
 
             await foreach (Utterance utterance in heard.Reader.ReadAllAsync())
@@ -83,7 +79,7 @@ namespace ZorkML.Server
 
                 if (line.Kind != SpokenKind.Rejected)
                 {
-                    segmenter.LearnVoice(utterance);
+                    talk.LearnVoice(utterance);
                 }
 
                 isThinking = false;
@@ -103,52 +99,45 @@ namespace ZorkML.Server
         }
 
         /// <summary>Has the phone say something, after what it's saying already. Returns when it has, or was stopped.</summary>
-        public async Task SayAsync(string text)
-        {
-            await speaking.WaitAsync();
-
-            try
-            {
-                if (isGone || text.Length == 0)
-                {
-                    return;
-                }
-
-                using StopListener? listener = canStopByVoice ? new StopListener(text) : null;
-
-                if (listener != null)
-                {
-                    listener.Heard += () => _ = SendAsync(connection.SendAsync(VoiceMessage.StopSpeaking, ""));
-                }
-
-                int number = ++lastNumber;
-                TaskCompletionSource said = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-                beingSaid[number] = said;
-                stopListener = listener;
-
-                // it may have gone before it could be told that this ended
-                if (isGone)
-                {
-                    said.TrySetResult();
-                }
-
-                await SendAsync(connection.SendAsync(VoiceMessage.Say, number, text));
-
-                await said.Task;
-
-                stopListener = null;
-                Interlocked.Exchange(ref spokeUntil, Environment.TickCount64 + (long)EchoTail.TotalMilliseconds);
-                beingSaid.TryRemove(number, out _);
-            }
-            finally
-            {
-                speaking.Release();
-            }
-        }
+        public Task SayAsync(string text) => talk.SayAsync(text);
 
         public Task ShowAsync(VoiceText kind, string text) =>
             SendAsync(connection.SendAsync(VoiceMessage.Text, (int)kind, text));
+
+        /// <summary>Tells the player if the voice they want isn't there.</summary>
+        private async Task CheckVoiceAsync()
+        {
+            if (talk.Voice == null && talk.Settings.Source == VoiceSource.PC)
+            {
+                await ShowAsync(VoiceText.Info, "The PC has no voice of its own, so this is the phone's.");
+            }
+        }
+
+        void ISpeaker.Say(int number, string text) => _ = SendAsync(connection.SendAsync(VoiceMessage.Say, number, text));
+
+        void ISpeaker.Play(int number, int sampleRate, ReadOnlySpan<float> samples)
+        {
+            const int HeaderSize = 2 * sizeof(int);
+
+            byte[] message = new byte[HeaderSize + samples.Length * sizeof(short)];
+
+            BinaryPrimitives.WriteInt32LittleEndian(message, number);
+            BinaryPrimitives.WriteInt32LittleEndian(message.AsSpan(sizeof(int)), sampleRate);
+
+            Span<short> audio = MemoryMarshal.Cast<byte, short>(message.AsSpan(HeaderSize));
+
+            for (int i = 0; i < samples.Length; i++)
+            {
+                audio[i] = (short)(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue);
+            }
+
+            SendAsync(connection.SendAsync(VoiceMessage.Speech, message)).Wait();
+        }
+
+        // the phone says when it has played it all
+        void ISpeaker.Complete(int number) => SendAsync(connection.SendAsync(VoiceMessage.SpeechComplete, number)).Wait();
+
+        void ISpeaker.StopSpeaking() => _ = SendAsync(connection.SendAsync(VoiceMessage.StopSpeaking, ""));
 
         private async Task ReceiveAsync()
         {
@@ -162,23 +151,27 @@ namespace ZorkML.Server
                         await ShowStateAsync();
                         break;
 
-                    case VoiceMessage.SpeechEnded:
-                        if (beingSaid.TryGetValue(VoiceConnection.NumberedTextOf(content).Number, out TaskCompletionSource? said))
+                    case VoiceMessage.Voice when VoiceSettings.Parse(VoiceConnection.TextOf(content)) is VoiceSettings changed:
+                        bool isOtherSource = changed.Source != talk.Settings.Source;
+
+                        talk.Settings = changed;
+
+                        if (isOtherSource)
                         {
-                            said.TrySetResult();
+                            await CheckVoiceAsync();
                         }
 
+                        break;
+
+                    case VoiceMessage.SpeechEnded:
+                        Ended?.Invoke(VoiceConnection.NumberedTextOf(content).Number);
                         break;
                 }
             }
 
-            isGone = true;
             heard.Writer.TryComplete();
 
-            foreach (TaskCompletionSource said in beingSaid.Values)
-            {
-                said.TrySetResult();
-            }
+            talk.Close();
         }
 
         private void Listen(byte[] content)
@@ -191,16 +184,14 @@ namespace ZorkML.Server
                 samples[i] = audio[i] / 32768f;
             }
 
-            stopListener?.Write(samples);
-
-            segmenter.Write(samples);
+            talk.Listen(samples);
         }
 
         /// <summary>Tells the phone what's going on, if that has changed.</summary>
         private async Task ShowStateAsync()
         {
             VoiceState state = isThinking ? VoiceState.Thinking
-                             : segmenter.IsHearing ? VoiceState.Hearing
+                             : talk.IsHearing ? VoiceState.Hearing
                              : VoiceState.Listening;
 
             if (state == shownState)

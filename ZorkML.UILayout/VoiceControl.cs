@@ -1,0 +1,401 @@
+using System.Collections.Concurrent;
+using System.Threading.Channels;
+using AudioIOSharp;
+using ZorkML.Voice;
+
+namespace ZorkML.UILayout
+{
+    /// <summary>
+    /// Playing by voice in the window: reads text aloud, and turns what the player says into text. Each can be on without
+    /// the other. The speech models are only loaded, and the audio device is only open, when they're needed; the microphone
+    /// only while listening. All the slow work is done on other threads: the window polls for what comes of it.
+    /// </summary>
+    public class VoiceControl : IDisposable
+    {
+        // Of an utterance, the silence kept before it, and a little more: a key pressed then has nothing to do with it
+        private static readonly TimeSpan BeforeSpeech = TimeSpan.FromMilliseconds(500);
+
+        private readonly AppSettings settings;
+        private readonly AudioSettings audioSettings;
+        private readonly SoundDevice device = new();
+        private readonly VoiceLink talk;
+
+        private readonly ConcurrentQueue<string> messages = new();
+        private readonly ConcurrentQueue<HeardText> heardTexts = new();
+        private readonly Channel<(string Text, int Turn)> toRead = Channel.CreateUnbounded<(string, int)>();
+        private readonly Channel<Utterance> toRecognize = Channel.CreateUnbounded<Utterance>();
+
+        // held while the models and the device are changed to what's wanted
+        private readonly SemaphoreSlim updating = new(1);
+
+        private AudioEngine? engine;
+        private EngineUse engineUse;
+        private WhisperRecognizer? recognizer;
+
+        private volatile Vocabulary? vocabulary;
+        private volatile bool isReading;
+        private volatile bool isListening;
+        private volatile bool isChoosingAudio;
+        private volatile bool isRecognizing;
+        private volatile bool isClosed;
+
+        // counts up when what's waiting to be read isn't wanted any more
+        private volatile int turn;
+
+        private long lastTyped;
+
+        public VoiceControl(AppSettings settings)
+        {
+            this.settings = settings;
+
+            audioSettings = AudioSettings.Load(AudioSettingsPath, messages.Enqueue);
+
+            talk = new VoiceLink(device, VoiceSettingsOf(settings));
+            talk.StoppedByVoice += () => Interlocked.Increment(ref turn);
+            talk.Heard += OnHeard;
+
+            _ = Task.Run(ReadAsync);
+            _ = Task.Run(RecognizeAsync);
+        }
+
+        // what the engine is running for
+        private enum EngineUse
+        {
+            None,
+            Reading,
+            Listening,
+            Choosing,
+        }
+
+        /// <summary>Something the player said, as recognized.</summary>
+        /// <param name="Utterance">For <see cref="LearnVoice"/>.</param>
+        public record HeardText(string Text, Utterance Utterance);
+
+        public bool IsReading => isReading;
+
+        public bool IsListening => isListening;
+
+        /// <summary>True while the player is saying something, and until it's known what.</summary>
+        public bool IsHearing => isListening && (talk.IsHearing || isRecognizing);
+
+        /// <summary>The usual words, once listening has started.</summary>
+        public Vocabulary? Vocabulary => vocabulary;
+
+        /// <summary>Text for the recognizer to go on from (see <see cref="GameWords.Prompt"/>).</summary>
+        public Func<string> Prompt { get; set; } = () => "";
+
+        /// <summary>The names of the voices to read with, whether the voice is loaded or not.</summary>
+        public static IReadOnlyList<string> Narrators => PocketVoice.FindNarrators(VoiceModels.DefaultVoicePath);
+
+        private static string AudioSettingsPath => Path.Combine(Path.GetDirectoryName(AppSettings.FilePath)!, "audio.json");
+
+        /// <summary>The device to use: what the player chose, or the system's own output and microphone.</summary>
+        private AudioConfig AudioConfig =>
+            audioSettings.ByDriver.Count > 0 ? audioSettings.Config : AudioEngine.DefaultConfig(inputs: true);
+
+        public void SetReading(bool isOn)
+        {
+            isReading = isOn;
+
+            if (!isOn)
+            {
+                StopReading();
+            }
+
+            _ = UpdateAsync();
+        }
+
+        public void SetListening(bool isOn)
+        {
+            isListening = isOn;
+
+            _ = UpdateAsync();
+        }
+
+        /// <summary>Changes to how the settings say to read.</summary>
+        public void ApplySettings() => talk.Settings = VoiceSettingsOf(settings);
+
+        /// <summary>Reads something, after what's being read already.</summary>
+        public void Read(string text)
+        {
+            if (isReading)
+            {
+                toRead.Writer.TryWrite((text, turn));
+            }
+        }
+
+        /// <summary>Stops reading, also what's still waiting.</summary>
+        public void StopReading()
+        {
+            Interlocked.Increment(ref turn);
+
+            talk.StopSpeaking();
+        }
+
+        /// <summary>Says that the player is typing: the microphone hears that, and it's not speech.</summary>
+        public void NoteTyping() => Interlocked.Exchange(ref lastTyped, Environment.TickCount64);
+
+        /// <summary>Says that something heard was the player's, and not a noise.</summary>
+        public void LearnVoice(Utterance utterance) => talk.LearnVoice(utterance);
+
+        public bool TryTakeHeard(out HeardText? heard) => heardTexts.TryDequeue(out heard);
+
+        /// <summary>Something to tell the player, such as what's missing.</summary>
+        public bool TryTakeMessage(out string? message) => messages.TryDequeue(out message);
+
+        /// <summary>Opens the device with everything the player has chosen for it, for the audio settings.</summary>
+        /// <returns>The engine to choose with, until <see cref="EndAudioSettings"/>.</returns>
+        public async Task<AudioEngine> BeginAudioSettingsAsync()
+        {
+            isChoosingAudio = true;
+
+            await UpdateAsync();
+
+            return engine ?? throw new InvalidOperationException("The audio device couldn't be opened.");
+        }
+
+        /// <summary>What to run on the engine while the audio settings aren't testing it.</summary>
+        public IAudioClient AudioClient => device;
+
+        /// <summary>Remembers a device the player has chosen.</summary>
+        public void SetAudioConfig(AudioConfig config)
+        {
+            audioSettings.Remember(config);
+            audioSettings.Save(AudioSettingsPath, messages.Enqueue);
+        }
+
+        public void EndAudioSettings()
+        {
+            isChoosingAudio = false;
+
+            _ = UpdateAsync();
+        }
+
+        private static VoiceSettings VoiceSettingsOf(AppSettings settings) =>
+            new(VoiceSource.PC, settings.Narrator ?? "", settings.IsVoiceWarmedUp, settings.AreSentencesJoined);
+
+        /// <summary>Loads the models and opens the device, as needed for what's on now.</summary>
+        private async Task UpdateAsync()
+        {
+            await updating.WaitAsync();
+
+            try
+            {
+                await Task.Run(async () =>
+                {
+                    if (isReading && talk.Voice == null)
+                    {
+                        isReading &= TryLoad("the voice", LoadVoice);
+                    }
+
+                    if (isListening && recognizer == null)
+                    {
+                        isListening &= TryLoad("the speech recognizer", LoadRecognizer);
+                    }
+
+                    await UpdateEngineAsync();
+                });
+            }
+            catch (Exception ex)
+            {
+                messages.Enqueue($"The sound doesn't work: {ex.Message}");
+            }
+            finally
+            {
+                updating.Release();
+            }
+        }
+
+        private bool TryLoad(string what, Action load)
+        {
+            messages.Enqueue($"Loading {what}...");
+
+            try
+            {
+                load();
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                messages.Enqueue(ex.Message);
+
+                return false;
+            }
+        }
+
+        private void LoadVoice()
+        {
+            string path = VoiceModels.DefaultVoicePath;
+
+            if (!Directory.Exists(path))
+            {
+                throw new FileNotFoundException(
+                    $"There's no voice at {path}. See \"Playing by voice\" in https://github.com/mikeoliphant/ZorkML.");
+            }
+
+            talk.Voice = new PocketVoice(path);
+        }
+
+        private void LoadRecognizer()
+        {
+            string path = VoiceModels.DefaultWhisperPath;
+
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException(VoiceModels.WhisperHelp(path));
+            }
+
+            vocabulary ??= new Vocabulary();
+            recognizer = new WhisperRecognizer(path);
+        }
+
+        private async Task UpdateEngineAsync()
+        {
+            EngineUse use = isClosed ? EngineUse.None
+                          : isChoosingAudio ? EngineUse.Choosing
+                          : isListening ? EngineUse.Listening
+                          : isReading ? EngineUse.Reading
+                          : EngineUse.None;
+
+            if (use == engineUse)
+            {
+                return;
+            }
+
+            // A new engine each time, instead of another configuration for the old one: that would refuse a device that isn't
+            // there now, while this waits for it.
+            device.StopListening();
+
+            talk.CanStopByVoice = false;
+
+            engine?.Dispose();
+            engine = null;
+            engineUse = use;
+
+            if (use == EngineUse.None)
+            {
+                return;
+            }
+
+            AudioConfig config = AudioConfig;
+
+            // opening an input shows that the microphone is used
+            if (use == EngineUse.Reading)
+            {
+                config = config with { Inputs = [] };
+            }
+
+            engine = new AudioEngine(config, AudioEngine.PlatformDrivers("ZorkML"), audioSettings.For);
+
+            await engine.Attach(device);
+
+            // the settings show themselves what's wrong
+            if (use == EngineUse.Choosing)
+            {
+                return;
+            }
+
+            AudioState state = engine.State;
+
+            if (state.Fallback)
+            {
+                messages.Enqueue($"The audio device can't be used: {state.Error}");
+            }
+            else if (state.Driver == ClockDriver.Name)
+            {
+                messages.Enqueue("There's no audio device yet: choose one with \"Audio Settings...\" in the settings.");
+            }
+            else if (use == EngineUse.Listening && state.Format?.Inputs.Count == 0)
+            {
+                messages.Enqueue("There's no microphone: choose an input with \"Audio Settings...\" in the settings.");
+            }
+
+            if (use == EngineUse.Listening)
+            {
+                talk.CanStopByVoice = StopListener.IsAvailable;
+
+                device.StartListening(samples => talk.Listen(samples));
+            }
+        }
+
+        private void OnHeard(Utterance utterance)
+        {
+            TimeSpan length = TimeSpan.FromSeconds((double)utterance.Samples.Length / VoiceProtocol.SampleRate);
+            double sinceTyped = Environment.TickCount64 - Interlocked.Read(ref lastTyped);
+            bool wasTyping = sinceTyped < (length - BeforeSpeech).TotalMilliseconds;
+
+            // the app's own voice, or "stop"; or the keys
+            if (utterance.WhileSpeaking || wasTyping)
+            {
+                return;
+            }
+
+            toRecognize.Writer.TryWrite(utterance);
+        }
+
+        private async Task RecognizeAsync()
+        {
+            await foreach (Utterance utterance in toRecognize.Reader.ReadAllAsync())
+            {
+                if (!isListening || recognizer == null)
+                {
+                    continue;
+                }
+
+                isRecognizing = true;
+
+                try
+                {
+                    string text = await recognizer.RecognizeAsync(utterance.Samples, Prompt());
+
+                    heardTexts.Enqueue(new HeardText(text, utterance));
+                }
+                catch (Exception ex)
+                {
+                    messages.Enqueue($"The speech recognizer failed: {ex.Message}");
+                }
+                finally
+                {
+                    isRecognizing = false;
+                }
+            }
+        }
+
+        private async Task ReadAsync()
+        {
+            await foreach ((string text, int textTurn) in toRead.Reader.ReadAllAsync())
+            {
+                // while the voice is loading, there's a text to wait for it
+                await updating.WaitAsync();
+                updating.Release();
+
+                bool isWanted() => isReading && textTurn == turn && !isClosed;
+
+                if (!isWanted())
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await talk.SayAsync(text, isWanted);
+                }
+                catch (Exception ex)
+                {
+                    messages.Enqueue($"The voice failed: {ex.Message}");
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            isClosed = true;
+
+            StopReading();
+
+            // the models are left to the end of the process: they may be busy
+            UpdateAsync().Wait(TimeSpan.FromSeconds(5));
+        }
+    }
+}

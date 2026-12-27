@@ -1,4 +1,4 @@
-namespace ZorkML.Server
+namespace ZorkML.Voice
 {
     /// <summary>
     /// The words the game has used, as a help for the recognizer: names that the game made up are what it gets wrong. The

@@ -168,6 +168,12 @@ namespace ZorkML
             }
         }
 
+        /// <summary>
+        /// Drops what the model is working on, for a game that's being left: a call that waits for it fails. The model
+        /// can't be used after this; <see cref="DisposeAsync"/> is still needed.
+        /// </summary>
+        public void Abandon() => ollama.Dispose();
+
         public async ValueTask DisposeAsync()
         {
             await Game.DisposeAsync();

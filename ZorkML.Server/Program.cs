@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Speech.Recognition;
 using ZorkML.Voice;
 
 namespace ZorkML.Server
@@ -12,20 +11,24 @@ namespace ZorkML.Server
     /// </summary>
     internal class Program
     {
-        private const string WhisperModel = "ggml-small.en.bin";
-
         static async Task<int> Main(string[] args)
         {
-            string? modelName = OptionOf(args, "--model");
-            string whisperPath = OptionOf(args, "--whisper") ?? DefaultWhisperPath;
-            string? storyPath = args.Where((arg, i) => !arg.StartsWith("--") && (i == 0 || !args[i - 1].StartsWith("--")))
-                                    .FirstOrDefault();
+            CommandLine commandLine = new(args);
+            string? modelName = commandLine.ValueOf("--model");
+            string whisperPath = commandLine.ValueOf("--whisper") ?? VoiceModels.DefaultWhisperPath;
+            string voicePath = commandLine.ValueOf("--voice") ?? VoiceModels.DefaultVoicePath;
+            GameLibrary library = new(commandLine.ValueOf("--games") ?? AppSettings.Load().GamesFolder);
 
-            if (storyPath == null || !int.TryParse(OptionOf(args, "--port") ?? $"{VoiceProtocol.DefaultPort}", out int port))
+            if (library.FindOne(commandLine.Game, out string message) is not string storyPath ||
+                !int.TryParse(commandLine.ValueOf("--port") ?? $"{VoiceProtocol.DefaultPort}", out int port))
             {
-                Console.WriteLine("Usage: ZorkML.Server <story file> [--model <name>] [--whisper <file>] [--port <number>]");
+                Console.WriteLine($"{message}{Environment.NewLine}");
+                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <name>] [--whisper <file>] [--voice <folder>] [--port <number>]");
+                Console.WriteLine("  <game>            a story file, or the name of one in the games folder (the start is enough)");
+                Console.WriteLine("  --games <folder>  the games folder to use this time");
                 Console.WriteLine($"  --model <name>    the Ollama model to use (default {GameSession.DefaultModelName})");
-                Console.WriteLine($"  --whisper <file>  the Whisper model to use (default {DefaultWhisperPath})");
+                Console.WriteLine($"  --whisper <file>  the Whisper model to use (default {VoiceModels.DefaultWhisperPath})");
+                Console.WriteLine($"  --voice <folder>  the Pocket TTS model to read with (default {VoiceModels.DefaultVoicePath})");
                 Console.WriteLine($"  --port <number>   the port to listen on (default {VoiceProtocol.DefaultPort})");
 
                 return 1;
@@ -33,8 +36,7 @@ namespace ZorkML.Server
 
             if (!File.Exists(whisperPath))
             {
-                Console.WriteLine($"There's no Whisper model at {whisperPath}. Download {WhisperModel} from");
-                Console.WriteLine("https://huggingface.co/ggerganov/whisper.cpp, and put it there.");
+                Console.WriteLine(VoiceModels.WhisperHelp(whisperPath));
 
                 return 1;
             }
@@ -61,26 +63,21 @@ namespace ZorkML.Server
                 return 1;
             }
 
-            // Vosk's words are good for something else too: what isn't one of them is a name that the game made up
-            using Vosk.Model? vosk = canStopByVoice
-                ? new Vosk.Model(SpeechRecognitionEngine.InstalledRecognizers()[0].AdditionalInfo["ModelPath"])
-                : null;
-
-            bool isEnglish(string word) => vosk == null || vosk.FindWord(word) >= 0;
-
+            using Vocabulary vocabulary = new();
             using WhisperRecognizer recognizer = new(whisperPath);
-            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, modelName, recognizer, isEnglish);
+            using IVoice? voice = LoadVoice(voicePath);
+            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, modelName, recognizer, vocabulary);
 
             Console.WriteLine($"Waiting for the phone. Address: {string.Join(" or ", LocalAddresses())}" +
                               (port == VoiceProtocol.DefaultPort ? "" : $", port {port}"));
             Console.WriteLine($"Transcript: {game.LogPath}\nCtrl+C stops.\n");
 
-            await ServeAsync(listener, game, canStopByVoice);
+            await ServeAsync(listener, game, voice, canStopByVoice);
 
             return 0;
         }
 
-        private static async Task ServeAsync(TcpListener listener, VoiceGame game, bool canStopByVoice)
+        private static async Task ServeAsync(TcpListener listener, VoiceGame game, IVoice? voice, bool canStopByVoice)
         {
             PhoneLink? current = null;
 
@@ -109,7 +106,7 @@ namespace ZorkML.Server
 
                 VoiceConnection connection = new(await accepting);
 
-                if (!await GreetAsync(connection))
+                if (await GreetAsync(connection) is not VoiceSettings settings)
                 {
                     connection.Dispose();
 
@@ -125,13 +122,31 @@ namespace ZorkML.Server
 
                 Console.WriteLine($"{DateTime.Now:HH:mm:ss} The phone has connected.");
 
-                current = new PhoneLink(connection, canStopByVoice);
+                current = new PhoneLink(connection, settings, voice, canStopByVoice);
                 playing = current.PlayAsync(game);
             }
         }
 
-        /// <summary>Whether the other end is a ZorkML phone app that this can talk to.</summary>
-        private static async Task<bool> GreetAsync(VoiceConnection connection)
+        /// <summary>The voice for reading, or null if there's none: the phone then uses its own.</summary>
+        private static IVoice? LoadVoice(string voicePath)
+        {
+            try
+            {
+                return new PocketVoice(voicePath);
+            }
+            catch (IOException ex)
+            {
+                Console.WriteLine($"{ex.Message} The phone will read with its own voice.");
+                Console.WriteLine("For a better one, see \"Playing by voice\" in https://github.com/mikeoliphant/ZorkML.");
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// How the phone wants the text to be read, or null if the other end isn't a ZorkML phone app that this can talk to.
+        /// </summary>
+        private static async Task<VoiceSettings?> GreetAsync(VoiceConnection connection)
         {
             using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
 
@@ -141,7 +156,7 @@ namespace ZorkML.Server
 
                 if (await connection.ReceiveAsync(timeout.Token) is not (VoiceMessage.Hello, byte[] content))
                 {
-                    return false;
+                    return null;
                 }
 
                 string version = VoiceConnection.TextOf(content);
@@ -150,25 +165,20 @@ namespace ZorkML.Server
                 {
                     Console.WriteLine($"The phone app is version {version} and this is {VoiceProtocol.Version}: update both.");
 
-                    return false;
+                    return null;
                 }
 
-                return true;
+                if (await connection.ReceiveAsync(timeout.Token) is not (VoiceMessage.Voice, byte[] settings))
+                {
+                    return null;
+                }
+
+                return VoiceSettings.Parse(VoiceConnection.TextOf(settings));
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException)
             {
-                return false;
+                return null;
             }
-        }
-
-        private static string DefaultWhisperPath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "whisper", WhisperModel);
-
-        private static string? OptionOf(string[] args, string name)
-        {
-            int at = Array.IndexOf(args, name);
-
-            return (at >= 0 && at + 1 < args.Length) ? args[at + 1] : null;
         }
 
         /// <summary>This PC's addresses on networks that lead somewhere, which leaves out virtual machines' own.</summary>

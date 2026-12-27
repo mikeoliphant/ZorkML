@@ -14,9 +14,9 @@ namespace ZorkML.Android
         private const float BigButtonHeight = 64;
 
         private readonly VoiceClient client;
-        private readonly Speaker speaker;
         private readonly Func<string> getAddress;
         private readonly Action<string> setAddress;
+        private readonly Action<VoiceSettings> setVoice;
 
         private readonly FittedTextBlock status;
         private readonly TouchConsoleView console;
@@ -27,12 +27,13 @@ namespace ZorkML.Android
 
         /// <param name="getAddress">The PC's address, or nothing if it isn't known yet.</param>
         /// <param name="setAddress">Remembers a new address, and connects to it.</param>
-        public PhoneScreen(VoiceClient client, Speaker speaker, Func<string> getAddress, Action<string> setAddress)
+        /// <param name="setVoice">Remembers how to read, and changes to it.</param>
+        public PhoneScreen(VoiceClient client, Func<string> getAddress, Action<string> setAddress, Action<VoiceSettings> setVoice)
         {
             this.client = client;
-            this.speaker = speaker;
             this.getAddress = getAddress;
             this.setAddress = setAddress;
+            this.setVoice = setVoice;
 
             Layout layout = Layout.Current;
             UITheme theme = layout.Theme;
@@ -57,6 +58,8 @@ namespace ZorkML.Android
                 VerticalAlignment = EVerticalAlignment.Center,
             };
             top.Children.Add(status);
+
+            top.Children.Add(new TextButton("Voice...", ShowVoiceDialog) { HorizontalAlignment = EHorizontalAlignment.Right });
 
             top.Children.Add(new TextButton("PC...", AskAddress) { HorizontalAlignment = EHorizontalAlignment.Right });
 
@@ -107,6 +110,8 @@ namespace ZorkML.Android
                 }
             });
 
+        private void ShowVoiceDialog() => Layout.Current.ShowPopup(new VoiceDialog(client, setVoice));
+
         public override void HandleInput(InputManager inputManager)
         {
             base.HandleInput(inputManager);
@@ -116,7 +121,7 @@ namespace ZorkML.Android
                 ShowText(text.Kind, text.Text);
             }
 
-            bool isSpeaking = speaker.IsSpeaking;
+            bool isSpeaking = client.IsSpeaking;
 
             stopButton.Enabled = isSpeaking;
 

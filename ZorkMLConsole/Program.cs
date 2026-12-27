@@ -10,17 +10,19 @@ namespace ZorkMLConsole
     {
         static async Task Main(string[] args)
         {
-            bool direct = args.Contains("--direct");
-            int modelArg = Array.IndexOf(args, "--model");
-            string? modelName = (modelArg >= 0 && modelArg + 1 < args.Length) ? args[modelArg + 1] : null;
-            string? storyPath = args.Where((arg, i) => !arg.StartsWith("--") && (modelArg < 0 || i != modelArg + 1))
-                                    .FirstOrDefault();
+            CommandLine commandLine = new(args, "--direct");
+            bool direct = commandLine.Has("--direct");
+            string? modelName = commandLine.ValueOf("--model");
+            GameLibrary library = new(commandLine.ValueOf("--games") ?? AppSettings.Load().GamesFolder);
 
-            if (storyPath == null)
+            if (library.FindOne(commandLine.Game, out string message) is not string storyPath)
             {
-                Console.WriteLine("Usage: ZorkMLConsole <story file> [--direct] [--model <name>]");
-                Console.WriteLine("  --direct        play the game yourself, with no LLM");
-                Console.WriteLine($"  --model <name>  the Ollama model to use (default {GameSession.DefaultModelName})");
+                Console.WriteLine($"{message}{Environment.NewLine}");
+                Console.WriteLine("Usage: ZorkMLConsole <game> [--direct] [--model <name>] [--games <folder>]");
+                Console.WriteLine("  <game>            a story file, or the name of one in the games folder (the start is enough)");
+                Console.WriteLine("  --direct          play the game yourself, with no LLM");
+                Console.WriteLine($"  --model <name>    the Ollama model to use (default {GameSession.DefaultModelName})");
+                Console.WriteLine("  --games <folder>  the games folder to use this time");
                 return;
             }
 

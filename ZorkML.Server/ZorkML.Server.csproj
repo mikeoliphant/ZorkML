@@ -9,13 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Whisper.net" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
-    <ProjectReference Include="..\Dependencies\SpeechRecognition\SpeechRecognition\SpeechRecognition.csproj" />
+    <ProjectReference Include="..\ZorkML.Voice\ZorkML.Voice.csproj" />
   </ItemGroup>
 
 </Project>

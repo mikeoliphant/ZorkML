@@ -14,7 +14,7 @@ The LLM runs locally, using [Ollama](https://ollama.com). It answers your questi
 - Automatic mapping
 - Can also be used as a plain interpreter, with no LLM
 - Runs in a window of its own, or in a console (without the map)
-- Play by voice from the couch, with an Android phone (experimental)
+- Play by voice, at the PC or from the couch with an Android phone (experimental)
 
 # How the LLM is used
 
@@ -67,6 +67,8 @@ In a long game, the LLM only remembers the older parts as a summary, so it may h
 
 No games are included. You need a story file, such as one from a copy of an Infocom game that you own. There are also many freely available games at the [Interactive Fiction Archive](https://www.ifarchive.org) and the [Interactive Fiction Database](https://ifdb.org).
 
+Put your games in a "ZorkML" folder in your Documents folder. To keep them somewhere else, change the folder in the app's settings.
+
 # Setting up the LLM
 
 Install [Ollama](https://ollama.com/download), and download the default model:
@@ -84,16 +86,21 @@ The default model uses about 6.6GB of video memory. On my Radeon RX 6700, most a
 There are no packaged downloads yet, so you need to [build from source](#building-from-source). Then, from the ZorkML folder:
 
 ```bash
-dotnet run -c Release --project ZorkML.UILayout -- <story file>
+dotnet run -c Release --project ZorkML.UILayout
 ```
 
-Options:
+Choose a game from the list at the top. The button next to it opens one from another folder.
+
+You can also start a game directly, by adding its name after `--`. The start of the name is enough (`-- enchanter`), and the path of a story file works too.
+
+Options, which also go after `--`:
 
 - `--direct`: play without the LLM (Ollama isn't needed)
 - `--model <name>`: the Ollama model to use
+- `--games <folder>`: use another games folder this time
 - `--cheat`: start with the whole map filled in. This is one big spoiler, and is meant for testing the map. It only works with Infocom's version 3 games
 
-For the console version, use `--project ZorkMLConsole` instead. It has the same options, except for `--cheat`.
+For the console version, use `--project ZorkMLConsole` instead. It has the same options, except for `--cheat`, and needs the name of a game. Without one, it lists the games you have.
 
 The game's own SAVE and RESTORE commands use a single file next to the story file, with a .qzl extension, so each save replaces the last one. The map and what the LLM remembers are saved next to it, with .map.json and .history.json extensions.
 
@@ -101,18 +108,49 @@ When playing with the LLM, a transcript of each session is written to a "logs" f
 
 # Playing by voice
 
-This is experimental. The game runs on your PC, and an Android phone or tablet is its microphone and speaker: you talk, and it reads the game's text to you. It is made for a quiet room. There is no wake word, so it listens to everything while the app is on the screen.
+This is experimental. You talk, and it reads the game's text to you. It is made for a quiet room. There is no wake word, so it listens to everything while listening is on.
 
-On the PC, you need two speech recognition models:
+It needs some models, which you download yourself. For listening:
 
-- [ggml-small.en.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.en.bin) for Whisper, which works out what you said. Put it in a "whisper" folder in `%LOCALAPPDATA%` (on Linux, `~/.local/share`), or say where it is with `--whisper`
-- [vosk-model-small-en-us-0.15](https://alphacephei.com/vosk/models) for Vosk, which listens for "stop". Unzip it in `%LOCALAPPDATA%\vosk` (on Linux, `~/.cache/vosk`). It is optional: without it, there is still the Stop button
+- [ggml-small.en.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.en.bin) for Whisper, which works out what you said. Put it in a "whisper" folder in `%LOCALAPPDATA%` (on Linux, `~/.local/share`), or, for the server, say where it is with `--whisper`
+- [vosk-model-small-en-us-0.15](https://alphacephei.com/vosk/models) for Vosk, which listens for "stop". Unzip it in `%LOCALAPPDATA%\vosk` (on Linux, `~/.cache/vosk`). It is optional: without it, there is still a key or a button for that
 
-Then start the server, and allow it through the firewall when asked:
+For reading:
+
+- [Pocket TTS](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2), as packed for sherpa-onnx. Unpack it, and put its files in `%LOCALAPPDATA%\pocket-tts` (on Linux, `~/.local/share/pocket-tts`), or, for the server, say where they are with `--voice`
+- One or more recordings of voices to read with, 10 seconds long, such as [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero). Put them in a `narrators` folder in that one, named as you want to see them in the app (`Stuart Bell.wav`)
+
+The voice has some options, which you can change during a game:
+
+- Narrator: which of the recordings to sound like. Some work better than others
+- Warm up: the first word of a sentence often comes out garbled. This has the voice say something before it, which you don't hear. It takes a little longer to start
+- Join sentences: read several sentences in one go, so there are fewer first words
+
+What you can say, besides what you would type (pause after each command):
+
+- "stop" interrupts the reading
+- "repeat" reads the last thing again
+- Questions work too, such as "what directions can I go?"
+
+What is heard is written down in the "logs" folder beside the program, including what isn't meant for the game. The sound isn't saved.
+
+## At the PC
+
+The speaker button at the top of the window turns reading on, and the microphone button turns listening on. You can use one without the other, and go on typing. Esc, or entering a command, stops the reading.
+
+It uses your system's default sound output and microphone. To change that, press "Audio Settings..." in the settings. With speakers instead of headphones, saying "stop" may not work well, as the microphone hears the voice too.
+
+## With a phone
+
+The game runs on your PC, and an Android phone or tablet is its microphone, speaker and screen. The Pocket TTS voice is optional here: without it, the phone reads with its own.
+
+Start the server, and allow it through the firewall when asked:
 
 ```bash
-dotnet run -c Release --project ZorkML.Server -- <story file>
+dotnet run -c Release --project ZorkML.Server -- <game>
 ```
+
+The game is the name of one in your games folder, or the path of a story file.
 
 The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
 
@@ -120,13 +158,9 @@ The app needs .NET's Android workload to build (`dotnet workload install android
 dotnet build ZorkML.Android -c Release -t:Install
 ```
 
-In the app, press "PC..." and enter the address that the server shows. Then talk as you would type, pausing after each command.
+In the app, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can also choose between the PC's voice and the phone's own.
 
-- "stop" interrupts the reading
-- "repeat" reads the last thing again
-- Questions work too, such as "what directions can I go?"
-
-Your voice only goes to your own PC, over your local network. The sound isn't saved, but everything the server hears is written down in its log, in the "logs" folder beside the program, including what isn't meant for the game. The connection has no password or encryption, so only use it on a network you trust.
+Your voice only goes to your own PC, over your local network. The connection has no password or encryption, so only use it on a network you trust.
 
 # Platforms
 
@@ -157,6 +191,9 @@ The solution includes the Android app, which needs .NET's Android workload (`dot
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
 - [OllamaSharp](https://github.com/awaescher/OllamaSharp) - talking to Ollama
 - [Whisper.net](https://github.com/sandrohanea/whisper.net), [Vosk](https://alphacephei.com/vosk/) and [SpeechRecognition](https://github.com/mikeoliphant/SpeechRecognition) - speech recognition
+- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (its model is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) - the voice that reads
+- [AudioDecode](https://github.com/mikeoliphant/AudioDecode) - reading the narrator's recording
+- [AudioIOSharp](https://github.com/mikeoliphant/AudioIOSharp) and [AudioDsp](https://github.com/mikeoliphant/AudioDsp) - sound in the window
 - [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) - the fonts
 
 # License

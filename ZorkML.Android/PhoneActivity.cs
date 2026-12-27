@@ -4,6 +4,7 @@ using Android.Content.PM;
 using Android.OS;
 using Android.Runtime;
 using UILayout;
+using ZorkML.Voice;
 using Manifest = Android.Manifest;
 
 namespace ZorkML.Android
@@ -22,6 +23,7 @@ namespace ZorkML.Android
     public class PhoneActivity : Activity
     {
         private const string AddressSetting = "address";
+        private const string VoiceSetting = "voice";
 
         private readonly Microphone microphone = new();
 
@@ -39,16 +41,23 @@ namespace ZorkML.Android
             base.OnCreate(savedInstanceState);
 
             speaker = new Speaker(this);
-            client = new VoiceClient(speaker);
+
+            StreamedSpeaker pcSpeaker = new();
+
+            client = new VoiceClient(speaker, pcSpeaker)
+            {
+                Settings = VoiceSettings.Parse(Settings.GetString(VoiceSetting, "") ?? "") ?? new VoiceSettings(),
+            };
 
             speaker.Failed += client.Show;
+            pcSpeaker.Failed += client.Show;
             microphone.Failed += client.Show;
             microphone.Heard += client.Write;
 
             view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneActivity).Assembly }) { KeepScreenOn = true };
 
             // only now: its elements need the images, which the view loads
-            view.Layout.RootUIElement = new PhoneScreen(client, speaker, () => Address, SetAddress);
+            view.Layout.RootUIElement = new PhoneScreen(client, () => Address, SetAddress, SetVoice);
 
             SetContentView(view);
 
@@ -111,6 +120,16 @@ namespace ZorkML.Android
             {
                 microphone.Start();
             }
+        }
+
+        private void SetVoice(VoiceSettings voice)
+        {
+            using ISharedPreferencesEditor editor = Settings.Edit()!;
+
+            editor.PutString(VoiceSetting, voice.ToString());
+            editor.Apply();
+
+            client.Settings = voice;
         }
 
         private void SetAddress(string address)

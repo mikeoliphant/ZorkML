@@ -1,6 +1,5 @@
-using ZorkML.Voice;
 
-namespace ZorkML.Server
+namespace ZorkML.Voice
 {
     /// <summary>Something that was said: mono, at <see cref="VoiceProtocol.SampleRate"/>, with a little silence around it.</summary>
     /// <param name="WhileSpeaking">It began while the app itself was speaking.</param>

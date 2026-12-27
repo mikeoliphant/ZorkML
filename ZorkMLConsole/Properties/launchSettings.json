@@ -2,11 +2,11 @@
   "profiles": {
     "Sorcerer (LLM)": {
       "commandName": "Project",
-      "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\sorcerer-r15-s851108.z3\""
+      "commandLineArgs": "sorcerer"
     },
     "Sorcerer (direct)": {
       "commandName": "Project",
-      "commandLineArgs": "\"C:\\Users\\oliph\\Downloads\\sorcerer-r15-s851108.z3\" --direct"
+      "commandLineArgs": "sorcerer --direct"
     },
     "Praxix (direct)": {
       "commandName": "Project",

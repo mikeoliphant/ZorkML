@@ -10,7 +10,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="AudioDsp" Version="0.1.0-preview.1" />
+    <PackageReference Include="AudioIOSharp.UILayout" Version="0.3.1-preview.2" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\ZorkML.Voice\ZorkML.Voice.csproj" />
     <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
   </ItemGroup>
 
@@ -30,6 +36,7 @@
     <ImageFont Include="Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
     <ImageFont Include="Fonts\Inter-Italic.ttf" Name="GameFontItalic" Size="14" />
     <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="MonoFont" Size="13" />
+    <ImageSource Include="Icons\*.svg" NamePrefix="Icon" ForceWhite="true" Size="24" />
   </ItemGroup>
 
   <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />

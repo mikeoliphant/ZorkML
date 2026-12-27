@@ -1,7 +1,6 @@
 using Whisper.net;
-using ZorkML.Voice;
 
-namespace ZorkML.Server
+namespace ZorkML.Voice
 {
     /// <summary>Turns speech into text, on the CPU: the graphics card is busy with the model.</summary>
     public class WhisperRecognizer : IDisposable

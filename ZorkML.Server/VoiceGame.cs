@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using ZorkML.Voice;
 
 namespace ZorkML.Server
@@ -10,10 +9,9 @@ namespace ZorkML.Server
     public class VoiceGame : IAsyncDisposable
     {
         private readonly GameSession session;
-        private readonly ShadowGame shadow;
-        private readonly Shortcuts shortcuts;
-        private readonly GameWords words;
+        private readonly LineInterpreter interpreter;
         private readonly WhisperRecognizer recognizer;
+        private readonly SpeechText speechText = new();
 
         // the phone, while there is one
         private PhoneLink? phone;
@@ -25,21 +23,23 @@ namespace ZorkML.Server
         private bool isOfferOpen;
         private bool hasBegun;
 
-        private VoiceGame(GameSession session, string storyPath, WhisperRecognizer recognizer, Func<string, bool> isEnglish)
+        private VoiceGame(GameSession session, string storyPath, WhisperRecognizer recognizer, Vocabulary vocabulary)
         {
             this.session = session;
             this.recognizer = recognizer;
 
-            GameDictionary dictionary = new(session.Game);
-
-            shadow = new ShadowGame(storyPath);
-            shortcuts = new Shortcuts(dictionary);
-            words = new GameWords(dictionary, isEnglish);
-            words.Add(session.IntroText.Text);
+            interpreter = new LineInterpreter(session.Game, storyPath, vocabulary);
+            interpreter.Add(session.IntroText.Text);
 
             lastSaid = session.IntroText.Text;
 
-            session.Agent.CommandExecuted += (_, reply, _) => printed += reply.Text.Trim() + "\n";
+            session.Agent.CommandExecuted += (_, reply, _) =>
+            {
+                printed += reply.Text.Trim() + "\n";
+
+                // for each: a line can have commands for several rooms
+                NoteRoom();
+            };
             session.Agent.Notice += message => _ = TellAsync(message);
             session.Agent.FileProblem += message => _ = TellAsync(message);
         }
@@ -48,16 +48,15 @@ namespace ZorkML.Server
 
         public string LogPath => session.LogPath;
 
-        /// <param name="isEnglish">Whether something is a usual word, and not a name that the game made up.</param>
         public static async Task<VoiceGame> StartAsync(string storyPath, string? modelName, WhisperRecognizer recognizer,
-            Func<string, bool> isEnglish)
+            Vocabulary vocabulary)
         {
             GameSession session = await GameSession.StartAsync(storyPath, modelName);
 
             // now, so that the first question doesn't have to wait for it
             _ = session.LoadModelAsync();
 
-            return new VoiceGame(session, storyPath, recognizer, isEnglish);
+            return new VoiceGame(session, storyPath, recognizer, vocabulary);
         }
 
         /// <summary>A phone has connected: it's told where the game is.</summary>
@@ -68,7 +67,9 @@ namespace ZorkML.Server
             await phone.ShowAsync(VoiceText.Game, lastSaid);
 
             // read only once: after a lost connection, the player knows where they were
-            string welcome = hasBegun ? "Ready." : ForSpeech(lastSaid);
+            NoteRoom();
+
+            string welcome = hasBegun ? "Ready." : speechText.Format(lastSaid);
 
             hasBegun = true;
 
@@ -79,9 +80,9 @@ namespace ZorkML.Server
         /// <returns>What it was taken for.</returns>
         public async Task<SpokenLine> HandleAsync(Utterance utterance)
         {
-            string heard = await recognizer.RecognizeAsync(utterance.Samples, words.Prompt);
+            string heard = await recognizer.RecognizeAsync(utterance.Samples, interpreter.Prompt);
 
-            SpokenLine line = await SpokenLine.FromAsync(heard, isOfferOpen, session.Game, shadow, shortcuts, words);
+            SpokenLine line = await interpreter.InterpretAsync(heard, isOfferOpen);
 
             Console.WriteLine($"{DateTime.Now:HH:mm:ss} {line.Kind}: {(line.Text.Length > 0 ? line.Text : heard)}" +
                 (line.Kind == SpokenKind.Command && !IsSame(heard, line.Text) ? $" (heard: {heard})" : ""));
@@ -103,11 +104,13 @@ namespace ZorkML.Server
                 // the names from before, which the player still knows
                 foreach (string earlier in session.Agent.HistoryTexts)
                 {
-                    words.Add(earlier);
+                    interpreter.Add(earlier);
                 }
             }
 
-            words.Add(printed);
+            interpreter.Add(printed);
+
+            NoteRoom();
 
             string text = $"{printed}\n{reply}".Trim();
 
@@ -133,7 +136,7 @@ namespace ZorkML.Server
                     await phone.ShowAsync(VoiceText.Reply, reply);
                 }
 
-                await phone.SayAsync(ForSpeech(text));
+                await phone.SayAsync(speechText.Format(text));
             }
 
             return line;
@@ -184,7 +187,7 @@ namespace ZorkML.Server
 
             await filler;
 
-            isOfferOpen = reply.EndsWith("(y for yes)");
+            isOfferOpen = LineInterpreter.IsOffer(reply);
 
             return reply;
         }
@@ -202,26 +205,21 @@ namespace ZorkML.Server
 
             await phone.ShowAsync(VoiceText.Info, message);
 
-            await phone.SayAsync(message);
+            await phone.SayAsync(speechText.Format(message));
         }
 
-        /// <summary>A text as it should be read: a heading has a pause after it, and there are no keys to press.</summary>
-        private static string ForSpeech(string text)
+        private void NoteRoom()
         {
-            text = Regex.Replace(text, @"\s*\(y for yes\)", "");
-
-            IEnumerable<string> lines = text.Split('\n')
-                                            .Select(line => line.Trim(' ', '\r', '*', '>'))
-                                            .Where(line => line.Any(char.IsLetterOrDigit))
-                                            .Select(line => char.IsLetterOrDigit(line[^1]) ? line + "." : line);
-
-            return string.Join("\n", lines);
+            if (session.Game.Location is ZLocation room)
+            {
+                speechText.AddRoom(room.Name);
+            }
         }
 
         public async ValueTask DisposeAsync()
         {
             await session.DisposeAsync();
-            await shadow.DisposeAsync();
+            await interpreter.DisposeAsync();
         }
     }
 }

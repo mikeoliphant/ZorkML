@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -19,6 +20,7 @@ namespace ZorkML.Android
         private const int MaxWaitingAudio = 50;
 
         private readonly Speaker speaker;
+        private readonly StreamedSpeaker pcSpeaker;
         private readonly ConcurrentQueue<(VoiceText Kind, string Text)> texts = new();
         private readonly Channel<byte[]> audio =
             Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxWaitingAudio) { FullMode = BoundedChannelFullMode.DropOldest });
@@ -27,13 +29,19 @@ namespace ZorkML.Android
         private volatile VoiceConnection? connection;
         private volatile VoiceState state;
         private volatile string problem = "";
+        private volatile VoiceSettings settings = new();
+        private volatile string[] narrators = [];
         private volatile bool isMuted;
 
-        public VoiceClient(Speaker speaker)
+        /// <param name="speaker">The phone's own voice.</param>
+        /// <param name="pcSpeaker">Plays the PC's.</param>
+        public VoiceClient(Speaker speaker, StreamedSpeaker pcSpeaker)
         {
             this.speaker = speaker;
+            this.pcSpeaker = pcSpeaker;
 
-            speaker.Ended += number => _ = SendAsync(VoiceMessage.SpeechEnded, number);
+            speaker.Ended += number => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
+            pcSpeaker.Ended += number => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
         }
 
         public bool IsConnected => connection != null;
@@ -43,6 +51,24 @@ namespace ZorkML.Android
 
         /// <summary>Why there's no connection, if there isn't one.</summary>
         public string Problem => problem;
+
+        /// <summary>Whether something is being read, with either voice.</summary>
+        public bool IsSpeaking => speaker.IsSpeaking || pcSpeaker.IsSpeaking;
+
+        /// <summary>How to read. A change is heard from the next sentence on, or the next text if it's another voice.</summary>
+        public VoiceSettings Settings
+        {
+            get => settings;
+            set
+            {
+                settings = value;
+
+                _ = SendAsync(SendSettingsAsync);
+            }
+        }
+
+        /// <summary>Who the PC's voice can speak as. None if it has no voice, or there's no connection yet.</summary>
+        public IReadOnlyList<string> Narrators => narrators;
 
         /// <summary>While muted, the PC gets silence.</summary>
         public bool IsMuted
@@ -80,11 +106,15 @@ namespace ZorkML.Android
 
             connection?.Dispose();
 
-            speaker.StopSpeaking();
+            Stop();
         }
 
         /// <summary>Stops the voice, as saying "stop" does.</summary>
-        public void Stop() => speaker.StopSpeaking();
+        public void Stop()
+        {
+            speaker.StopSpeaking();
+            pcSpeaker.StopSpeaking();
+        }
 
         /// <summary>Passes on what the microphone hears.</summary>
         public void Write(short[] samples)
@@ -112,7 +142,7 @@ namespace ZorkML.Android
 
                 connection = null;
 
-                speaker.StopSpeaking();
+                Stop();
 
                 try
                 {
@@ -151,6 +181,10 @@ namespace ZorkML.Android
 
                 return;
             }
+
+            await SendSettingsAsync(talking);
+
+            pcSpeaker.Reset();
 
             // from before there was anyone to hear it
             while (audio.Reader.TryRead(out _))
@@ -195,8 +229,23 @@ namespace ZorkML.Android
                     speaker.Say(number, said);
                     break;
 
+                case VoiceMessage.Narrators:
+                    narrators = VoiceConnection.TextOf(content).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                    break;
+
+                case VoiceMessage.Speech:
+                    const int HeaderSize = 2 * sizeof(int);
+
+                    pcSpeaker.Add(BinaryPrimitives.ReadInt32LittleEndian(content),
+                        BinaryPrimitives.ReadInt32LittleEndian(content.AsSpan(sizeof(int))), content[HeaderSize..]);
+                    break;
+
+                case VoiceMessage.SpeechComplete:
+                    pcSpeaker.Complete(VoiceConnection.NumberedTextOf(content).Number);
+                    break;
+
                 case VoiceMessage.StopSpeaking:
-                    speaker.StopSpeaking();
+                    Stop();
                     break;
             }
         }
@@ -216,7 +265,10 @@ namespace ZorkML.Android
             }
         }
 
-        private async Task SendAsync(VoiceMessage type, int number)
+        private Task SendSettingsAsync(VoiceConnection talking) => talking.SendAsync(VoiceMessage.Voice, settings.ToString());
+
+        /// <summary>Sends something if there's a connection.</summary>
+        private async Task SendAsync(Func<VoiceConnection, Task> send)
         {
             if (connection is not VoiceConnection talking)
             {
@@ -225,7 +277,7 @@ namespace ZorkML.Android
 
             try
             {
-                await talking.SendAsync(type, number);
+                await send(talking);
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {

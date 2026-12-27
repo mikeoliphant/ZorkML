@@ -7,6 +7,9 @@ namespace ZorkML.Android
     /// <summary>Android's own voice, reading texts that each have a number.</summary>
     public class Speaker : UtteranceProgressListener, TextToSpeech.IOnInitListener
     {
+        // after a heading, such as a room's name
+        private const long HeadingPauseMilliseconds = 800;
+
         private readonly TextToSpeech speech;
         private readonly Lock speechLock = new();
 
@@ -72,6 +75,7 @@ namespace ZorkML.Android
             }
         }
 
+        /// <param name="text">A heading in it has an empty line after it.</param>
         public void Say(int number, string text)
         {
             lock (speechLock)
@@ -94,13 +98,26 @@ namespace ZorkML.Android
                 return;
             }
 
-            List<string> parts = Split(text, TextToSpeech.MaxSpeechInputLength - 1);
+            // an empty one is a pause
+            List<string> parts = [];
+
+            foreach (string block in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (parts.Count > 0)
+                {
+                    parts.Add("");
+                }
+
+                parts.AddRange(Split(block, TextToSpeech.MaxSpeechInputLength - 1));
+            }
 
             for (int i = 0; i < parts.Count; i++)
             {
-                bool isLast = i == parts.Count - 1;
+                string id = (i == parts.Count - 1) ? $"{number}" : $"{number}+";
 
-                OperationResult result = speech.Speak(parts[i], QueueMode.Add, Bundle.Empty, isLast ? $"{number}" : $"{number}+");
+                OperationResult result = parts[i].Length == 0
+                    ? speech.PlaySilentUtterance(HeadingPauseMilliseconds, QueueMode.Add, id)
+                    : speech.Speak(parts[i], QueueMode.Add, Bundle.Empty, id);
 
                 if (result != OperationResult.Success)
                 {

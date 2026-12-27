@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace ZorkML.Server
+namespace ZorkML.Voice
 {
     public enum SpokenKind
     {

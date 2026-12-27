@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace ZorkML.Server
+namespace ZorkML.Voice
 {
     /// <summary>
     /// How alike two words sound. For names that a game made up: the recognizer writes those down as it thinks they would be

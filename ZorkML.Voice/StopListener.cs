@@ -1,8 +1,7 @@
 using System.Speech.AudioFormat;
 using System.Speech.Recognition;
-using ZorkML.Voice;
 
-namespace ZorkML.Server
+namespace ZorkML.Voice
 {
     /// <summary>Listens for "stop" while the app is speaking, over its own voice.</summary>
     public class StopListener : IDisposable
