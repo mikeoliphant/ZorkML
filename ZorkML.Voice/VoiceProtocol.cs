@@ -70,8 +70,7 @@ namespace ZorkML.Voice
     /// first word often comes out wrong.</param>
     /// <param name="IsJoined">For the PC's voice: whether it reads several sentences in one go, but for the first.</param>
     /// <param name="Model">For the PC's voice: the speech model.</param>
-    /// <param name="IsOnGraphicsCard">For the PC's voice, with Kokoro: whether it runs on the graphics card, and not on the
-    /// CPU.</param>
+    /// <param name="IsOnGraphicsCard">For the PC's voice: whether it runs on the graphics card, and not on the CPU.</param>
     public record VoiceSettings(VoiceSource Source = VoiceSource.PC, string Narrator = "", bool IsWarmedUp = false, bool IsJoined = false,
                                 VoiceModel Model = VoiceModel.PocketTts, bool IsOnGraphicsCard = false)
     {

@@ -37,9 +37,7 @@ namespace ZorkML.Voice
         private static readonly SortedDictionary<string, string> IdsByNarrator =
             new(VoiceIds.ToDictionary(NarratorOf), StringComparer.OrdinalIgnoreCase);
 
-        private readonly AudioCppRegistry registry;
-        private readonly AudioCppModel model;
-        private readonly AudioCppSession session;
+        private readonly SpeechModel model;
         private readonly Lock speechLock = new();
 
         /// <param name="modelPath">The folder with the model, a .gguf file.</param>
@@ -48,23 +46,10 @@ namespace ZorkML.Voice
         /// <exception cref="AudioCppException">It can't be run, such as when there's no graphics card that can.</exception>
         public KokoroVoice(string modelPath, bool isOnGraphicsCard)
         {
-            string file = FindModel(modelPath) ?? throw new FileNotFoundException($"There's no Kokoro model in {modelPath}.");
-
-            try
-            {
-                registry = AudioCppRegistry.Create();
-            }
-            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
-            {
-                // Without audiocpp.dll, Windows finds the C# library AudioCpp.dll instead, which has none of its functions
-                throw new FileNotFoundException("Kokoro needs audio.cpp, which this ZorkML was built without.", ex);
-            }
+            string file = SpeechModel.Find(modelPath) ?? throw new FileNotFoundException($"There's no Kokoro model in {modelPath}.");
 
             // with half of the processor's threads, which is one for each core: more are no faster
-            BackendConfig backend = new(isOnGraphicsCard ? "vulkan" : "cpu", 0, Math.Max(1, Environment.ProcessorCount / 2));
-
-            model = registry.Load(file, "kokoro_tts");
-            session = model.CreateSession("tts", "offline", backend);
+            model = new SpeechModel(file, "kokoro_tts", "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
 
             // the first time takes longer, which the player shouldn't have to wait for
             Speak("Ready.", DefaultNarrator, false, _ => true);
@@ -75,10 +60,6 @@ namespace ZorkML.Voice
         public int SampleRate => 24000;
 
         public IReadOnlyList<string> Narrators => AllNarrators;
-
-        /// <summary>The model in a folder, or null if there's none.</summary>
-        public static string? FindModel(string modelPath) =>
-            Directory.Exists(modelPath) ? Directory.GetFiles(modelPath, "*.gguf").Order().FirstOrDefault() : null;
 
         /// <param name="isWarmedUp">Does nothing: its sentences start well.</param>
         public void Speak(string sentence, string narrator, bool isWarmedUp, Func<ReadOnlySpan<float>, bool> onAudio)
@@ -115,7 +96,7 @@ namespace ZorkML.Voice
 
             lock (speechLock)
             {
-                using AudioCppResult result = session.Run(request);
+                using AudioCppResult result = model.Session.Run(request);
 
                 return result.Audio?.Samples ?? [];
             }
@@ -153,9 +134,7 @@ namespace ZorkML.Voice
         {
             lock (speechLock)
             {
-                session.Dispose();
                 model.Dispose();
-                registry.Dispose();
             }
         }
     }

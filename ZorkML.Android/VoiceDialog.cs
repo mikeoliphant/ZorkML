@@ -45,7 +45,6 @@ namespace ZorkML.Android
 
             narrators.SelectAction = () => Change(settings => settings with { Narrator = narrators.Value });
 
-            // Pocket TTS always runs on the CPU
             TextToggleButton processor = CreateToggle("Graphics Card", "CPU", settings.IsOnGraphicsCard,
                 isOnGraphicsCard => Change(settings => settings with { IsOnGraphicsCard = isOnGraphicsCard }));
             processor.HighlightOn = false;
@@ -85,7 +84,6 @@ namespace ZorkML.Android
                 narrators.NoSelectionText = names.Count > 0 ? "Default" : client.IsConnected ? "None on the PC" : "Not connected";
                 narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(client.Settings.Narrator));
 
-                processor.Enabled = models.Value == VoiceModel.Kokoro;
                 warmUp.Enabled = models.Value == VoiceModel.PocketTts;
             }
         }

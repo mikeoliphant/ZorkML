@@ -9,7 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="AudioDecode" Version="0.1.0" />
-    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <PackageReference Include="AudioDsp" Version="0.1.0-preview.1" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
   </ItemGroup>
@@ -20,7 +20,8 @@
     <ProjectReference Include="..\Dependencies\SpeechRecognition\SpeechRecognition\SpeechRecognition.csproj" />
   </ItemGroup>
 
-  <!-- audio.cpp, for Kokoro, if it was built (Dependencies/build-audiocpp.ps1). It looks for espeak-ng's data beside the program. -->
+  <!-- audio.cpp, for the voices, if it was built (Dependencies/build-audiocpp.ps1). It looks for the data of espeak-ng, which
+       Kokoro uses, beside the program. -->
   <ItemGroup>
     <None Include="..\Dependencies\audiocpp-build\native\*.dll" Link="audiocpp\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="..\Dependencies\audiocpp-build\native\espeak-ng-data*.bin" Link="espeak-ng-data.bin" CopyToOutputDirectory="PreserveNewest" Visible="false" />

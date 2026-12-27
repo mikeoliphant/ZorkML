@@ -28,8 +28,8 @@ namespace ZorkML.Voice
         /// <summary>Who a model can speak as, whether it's loaded or not. None if it isn't on this PC.</summary>
         public IReadOnlyList<string> NarratorsOf(VoiceModel model) => model switch
         {
-            VoiceModel.Kokoro => KokoroVoice.FindModel(kokoroPath) != null ? KokoroVoice.AllNarrators : [],
-            _ => PocketVoice.FindNarrators(pocketPath),
+            VoiceModel.Kokoro => SpeechModel.Find(kokoroPath) != null ? KokoroVoice.AllNarrators : [],
+            _ => SpeechModel.Find(pocketPath) != null ? PocketVoice.FindNarrators(pocketPath) : [],
         };
 
         /// <summary>Whether the voice loaded is the one these settings ask for.</summary>
@@ -56,7 +56,7 @@ namespace ZorkML.Voice
                     return;
                 }
 
-                IVoice next = wanted.Model == VoiceModel.Kokoro ? LoadKokoro(wanted.IsOnGraphicsCard) : LoadPocket();
+                IVoice next = Load(wanted.Model, wanted.IsOnGraphicsCard);
 
                 IVoice? last;
 
@@ -80,28 +80,21 @@ namespace ZorkML.Voice
             }
         }
 
-        // Pocket TTS only runs on the CPU, whatever is chosen
         private static (VoiceModel Model, bool IsOnGraphicsCard) KeyOf(VoiceSettings settings) =>
-            (settings.Model, settings.Model == VoiceModel.Kokoro && settings.IsOnGraphicsCard);
+            (settings.Model, settings.IsOnGraphicsCard);
 
-        private PocketVoice LoadPocket()
+        private IVoice Load(VoiceModel model, bool isOnGraphicsCard)
         {
-            if (!Directory.Exists(pocketPath))
+            string path = model == VoiceModel.Kokoro ? kokoroPath : pocketPath;
+
+            if (SpeechModel.Find(path) == null)
             {
-                throw new FileNotFoundException($"Pocket TTS isn't at {pocketPath}. {Help}");
+                string name = VoiceProtocol.Models.First(item => item.Model == model).Name;
+
+                throw new FileNotFoundException($"There's no {name} model (.gguf) in {path}. {Help}");
             }
 
-            return new PocketVoice(pocketPath);
-        }
-
-        private KokoroVoice LoadKokoro(bool isOnGraphicsCard)
-        {
-            if (KokoroVoice.FindModel(kokoroPath) == null)
-            {
-                throw new FileNotFoundException($"Kokoro isn't at {kokoroPath}. {Help}");
-            }
-
-            return new KokoroVoice(kokoroPath, isOnGraphicsCard);
+            return model == VoiceModel.Kokoro ? new KokoroVoice(path, isOnGraphicsCard) : new PocketVoice(path, isOnGraphicsCard);
         }
 
         public void Dispose()

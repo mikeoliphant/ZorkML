@@ -75,7 +75,7 @@ namespace ZorkML.UILayout
             TextToggleButton processor = new("Graphics Card", "CPU", highlightOn: false)
             {
                 DesiredWidth = ProcessorWidth,
-                ToolTip = "What Kokoro runs on. Pocket TTS always runs on the CPU",
+                ToolTip = "What the voice runs on",
             };
 
             processor.SetPressed(settings.IsVoiceOnGraphicsCard);
@@ -120,7 +120,6 @@ namespace ZorkML.UILayout
 
                 narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(settings.Narrator ?? ""));
 
-                processor.Enabled = models.Value == VoiceModel.Kokoro;
                 warmUp.Enabled = models.Value == VoiceModel.PocketTts;
             }
 

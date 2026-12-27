@@ -6,7 +6,7 @@
 # The result runs on the CPU, with the code picked that suits the processor, or on a graphics card through Vulkan.
 
 param(
-    [string]$Models = "kokoro_tts",
+    [string]$Models = "kokoro_tts,pocket_tts",
     [int]$Jobs = [Math]::Max(1, [Environment]::ProcessorCount - 2)
 )
 

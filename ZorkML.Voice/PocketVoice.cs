@@ -1,17 +1,18 @@
 using System.Runtime.InteropServices;
+using AudioCpp;
 using AudioDecode;
-using SherpaOnnx;
+using AudioDsp;
 
 namespace ZorkML.Voice
 {
     /// <summary>
-    /// Kyutai's Pocket TTS, run by sherpa-onnx on the CPU. It speaks with the voice of a recording, and reads a sentence a
+    /// Kyutai's Pocket TTS, run by audio.cpp on the CPU or the graphics card. It speaks with the voice of a recording, and reads a sentence a
     /// little differently each time. The first word often comes out wrong, for some narrators more than others.
     /// </summary>
     public class PocketVoice : IVoice
     {
-        // more of them are no faster
-        private const int DefaultThreads = 2;
+        // twice as many are hardly faster
+        private const int DefaultThreads = 4;
 
         // of those tried, the one whose sentences start best
         private const string DefaultNarrator = "Stuart Bell";
@@ -35,43 +36,35 @@ namespace ZorkML.Voice
         private const float MinLettersPerSecond = 10;
         private const float FramesPerSecond = 12.5f;
 
-        private static readonly string[] ModelFiles =
-        [
-            "lm_flow.int8.onnx", "lm_main.int8.onnx", "encoder.onnx", "decoder.int8.onnx", "text_conditioner.onnx", "vocab.json",
-            "token_scores.json",
-        ];
+        // How much of a recording is used. More takes longer for the first sentence.
+        private const int MaxRecordingSeconds = 10;
 
-        private readonly OfflineTts speech;
+        // The most text it makes at once, in tokens. Its default of 50 would cut long sentences; SentenceSplitter does that
+        // better.
+        private const string MaxTextTokens = "1000";
+
+        private readonly SpeechModel model;
         private readonly Lock speechLock = new();
-        private readonly SortedDictionary<string, OfflineTtsGenerationConfig> narrators = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <param name="modelPath">The folder with the model, as sherpa-onnx packs it. In it, a folder "narrators" with a
-        /// recording for each voice to speak with, named after it. The first 10 seconds are used.</param>
-        public PocketVoice(string modelPath, int threads = DefaultThreads)
+        // their recordings, at the model's sample rate
+        private readonly SortedDictionary<string, float[]> narrators = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <param name="modelPath">The folder with the model, a .gguf file. In it, a folder "narrators" with a recording for
+        /// each voice to speak with, named after it. The first 10 seconds are used.</param>
+        /// <param name="isOnGraphicsCard">Whether it runs on the graphics card, through Vulkan, and not on the CPU.</param>
+        /// <exception cref="IOException">The model, the recordings or audio.cpp aren't there.</exception>
+        /// <exception cref="AudioCppException">It can't be run, such as when there's no graphics card that can.</exception>
+        public PocketVoice(string modelPath, bool isOnGraphicsCard, int threads = DefaultThreads)
         {
-            // sherpa-onnx itself doesn't report what's missing, and crashes later
-            string? missing = ModelFiles.Select(file => Path.Combine(modelPath, file))
-                                        .FirstOrDefault(path => !File.Exists(path));
-
-            if (missing != null)
-            {
-                throw new FileNotFoundException($"There's no {missing}.", missing);
-            }
+            string file = SpeechModel.Find(modelPath)
+                ?? throw new FileNotFoundException($"There's no Pocket TTS model for audio.cpp (.gguf) in {modelPath}.");
 
             LoadNarrators(NarratorsFolder(modelPath));
 
-            OfflineTtsConfig config = new();
+            // it remembers what it found out about each recording
+            Dictionary<string, string> options = new() { ["pocket_tts.voice_state_cache_slots"] = $"{narrators.Count}" };
 
-            config.Model.Pocket.LmFlow = Path.Combine(modelPath, "lm_flow.int8.onnx");
-            config.Model.Pocket.LmMain = Path.Combine(modelPath, "lm_main.int8.onnx");
-            config.Model.Pocket.Encoder = Path.Combine(modelPath, "encoder.onnx");
-            config.Model.Pocket.Decoder = Path.Combine(modelPath, "decoder.int8.onnx");
-            config.Model.Pocket.TextConditioner = Path.Combine(modelPath, "text_conditioner.onnx");
-            config.Model.Pocket.VocabJson = Path.Combine(modelPath, "vocab.json");
-            config.Model.Pocket.TokenScoresJson = Path.Combine(modelPath, "token_scores.json");
-            config.Model.NumThreads = threads;
-
-            speech = new OfflineTts(config);
+            model = new SpeechModel(file, "pocket_tts", "streaming", isOnGraphicsCard, threads, options);
 
             // the recording is only analyzed the first time, which the player shouldn't have to wait for
             Speak("Ready.", DefaultNarrator, false, _ => true);
@@ -89,33 +82,33 @@ namespace ZorkML.Voice
 
         private static string NarratorsFolder(string modelPath) => Path.Combine(modelPath, "narrators");
 
-        public int SampleRate => speech.SampleRate;
+        public int SampleRate => 24000;
 
         public IReadOnlyList<string> Narrators => [.. narrators.Keys];
 
         public void Speak(string sentence, string narrator, bool isWarmedUp, Func<ReadOnlySpan<float>, bool> onAudio)
         {
-            OfflineTtsGenerationConfig settings = narrators.GetValueOrDefault(narrator)
+            float[] recording = narrators.GetValueOrDefault(narrator)
                 ?? narrators.GetValueOrDefault(DefaultNarrator)
                 ?? narrators.Values.First();
 
             lock (speechLock)
             {
-                if (!isWarmedUp || !SpeakWarmedUp(sentence, settings, onAudio))
+                if (!isWarmedUp || !SpeakWarmedUp(sentence, recording, onAudio))
                 {
-                    Generate(sentence, settings, onAudio);
+                    Generate(sentence, recording, onAudio);
                 }
             }
         }
 
         /// <summary>Speaks with something before the sentence, which isn't handed over.</summary>
         /// <returns>False if it's not clear where the sentence starts. Nothing was handed over then.</returns>
-        private bool SpeakWarmedUp(string sentence, OfflineTtsGenerationConfig settings, Func<ReadOnlySpan<float>, bool> onAudio)
+        private bool SpeakWarmedUp(string sentence, float[] recording, Func<ReadOnlySpan<float>, bool> onAudio)
         {
             List<float> held = [];
             bool hasStarted = false;
 
-            Generate(WarmUp + sentence, settings, samples =>
+            Generate(WarmUp + sentence, recording, samples =>
             {
                 if (hasStarted)
                 {
@@ -180,36 +173,42 @@ namespace ZorkML.Voice
             return peak;
         }
 
-        private void Generate(string text, OfflineTtsGenerationConfig settings, Func<ReadOnlySpan<float>, bool> onAudio)
+        private void Generate(string text, float[] recording, Func<ReadOnlySpan<float>, bool> onAudio)
         {
-            Exception? error = null;
+            int maxFrames = (int)((SpareSeconds + text.Length / MinLettersPerSecond) * FramesPerSecond);
 
-            settings.Extra["max_frames"] = (int)((SpareSeconds + text.Length / MinLettersPerSecond) * FramesPerSecond);
+            using AudioCppRequest request = new();
 
-            int OnSamples(IntPtr samples, int count, float progress, IntPtr arg)
+            request.SetText(text);
+            request.SetVoiceAudio(recording, SampleRate);
+            request.SetOption("max_frames", $"{maxFrames}");
+            request.SetOption("text_chunk_tokens", MaxTextTokens);
+
+            model.Session.StartStream(request);
+
+            try
             {
-                float[] audio = new float[count];
-                Marshal.Copy(samples, audio, 0, count);
-
-                try
+                while (true)
                 {
-                    return onAudio(audio) ? 1 : 0;
-                }
-                catch (Exception ex)
-                {
-                    // it can't pass through native code
-                    error = ex;
+                    using AudioCppStreamEvent? made = model.Session.NextStreamEvent();
 
-                    return 0;
+                    if (made == null)
+                    {
+                        break;
+                    }
+
+                    foreach (NamedAudio piece in made.Result.NamedAudio)
+                    {
+                        if (!onAudio(piece.Samples))
+                        {
+                            return;
+                        }
+                    }
                 }
             }
-
-            OfflineTtsGeneratedAudio all = speech.GenerateWithConfig(text, settings, OnSamples);
-            all.Dispose();
-
-            if (error != null)
+            finally
             {
-                throw new InvalidOperationException("The audio couldn't be handed over.", error);
+                model.Session.ResetStream();
             }
         }
 
@@ -230,27 +229,36 @@ namespace ZorkML.Voice
                     continue;
                 }
 
-                OfflineTtsGenerationConfig settings = new()
+                float[] mono = ToMono(recording);
+
+                // audio.cpp would do this too, but not as well
+                if (recording.SampleRate != SampleRate)
                 {
-                    ReferenceAudio = ToMono(recording),
-                    ReferenceSampleRate = recording.SampleRate,
+                    mono = Resample(mono, recording.SampleRate);
+                }
 
-                    // what the model is made for; sherpa-onnx's default of 5 is for others
-                    NumSteps = 1,
-                };
-
-                // It would cut at every "!" and "?", also in the middle of a sentence with a quote. SentenceSplitter does that
-                // better.
-                settings.Extra["min_char_in_sentence"] = 10000;
-                settings.Extra["max_char_in_sentence"] = 10000;
-
-                narrators[Path.GetFileNameWithoutExtension(path)] = settings;
+                narrators[Path.GetFileNameWithoutExtension(path)] = mono[..Math.Min(mono.Length, MaxRecordingSeconds * SampleRate)];
             }
 
             if (narrators.Count == 0)
             {
                 throw new FileNotFoundException($"There are no recordings of narrators in {folder}.");
             }
+        }
+
+        /// <summary>Changes a recording to the model's sample rate. It starts a few milliseconds later, and loses as much at its
+        /// end.</summary>
+        private float[] Resample(float[] samples, int sampleRate)
+        {
+            using Resampler<float> resampler = new();
+
+            resampler.Init(sampleRate, SampleRate, samples.Length, ResamplerOptions.Default);
+
+            float[] converted = new float[resampler.GetMaxOutputSamples(samples.Length)];
+
+            int count = resampler.Process(samples, converted);
+
+            return converted[..count];
         }
 
         private static float[] ToMono(DecodedAudio audio)
@@ -268,6 +276,12 @@ namespace ZorkML.Voice
             return mono;
         }
 
-        public void Dispose() => speech.Dispose();
+        public void Dispose()
+        {
+            lock (speechLock)
+            {
+                model.Dispose();
+            }
+        }
     }
 }
