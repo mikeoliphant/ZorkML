@@ -271,6 +271,23 @@ namespace ZorkML.UILayout
             Changed();
         }
 
+        /// <summary>Changes the colours of all the text there is, keeping the place in it. Others than those given stay.</summary>
+        public void ReplaceColors(IReadOnlyDictionary<UIColor, UIColor> newColors)
+        {
+            foreach (Paragraph paragraph in paragraphs)
+            {
+                for (int i = 0; i < paragraph.Runs.Length; i++)
+                {
+                    if (newColors.TryGetValue(paragraph.Runs[i].Color, out UIColor color))
+                    {
+                        paragraph.Runs[i] = paragraph.Runs[i] with { Color = color };
+                    }
+                }
+            }
+
+            Changed();
+        }
+
         public void SetScrollBar(VerticalScrollBar scrollBar)
         {
             this.scrollBar = scrollBar;

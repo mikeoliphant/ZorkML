@@ -13,7 +13,7 @@ The LLM runs locally, using [Ollama](https://ollama.com). It answers your questi
 - When the game doesn't understand a command, the LLM suggests one that it would
 - Automatic mapping
 - Can also be used as a plain interpreter, with no LLM
-- Runs in a window of its own, or in a console (without the map)
+- Runs in a window of its own, with light or dark colors, or in a console (without the map)
 - Play by voice, at the PC or from the couch with an Android phone (experimental)
 
 # How the LLM is used

@@ -20,8 +20,10 @@ namespace ZorkML.UILayout
 
         /// <param name="gamesFolder">The games folder now. It can be another one than in the settings, for one run.</param>
         /// <param name="setGamesFolder">Changes to another games folder, and remembers it; null for the default one.</param>
+        /// <param name="setLightMode">Changes to light or dark colors, remembers it, and shows the settings again in them.</param>
         /// <param name="save">Saves the settings.</param>
-        public SettingsDialog(AppSettings settings, VoiceControl voice, string gamesFolder, Action<string?> setGamesFolder, Action save)
+        public SettingsDialog(AppSettings settings, VoiceControl voice, string gamesFolder, Action<string?> setGamesFolder,
+                              Action<bool> setLightMode, Action save)
         {
             this.setGamesFolder = setGamesFolder;
 
@@ -42,6 +44,21 @@ namespace ZorkML.UILayout
             };
             rows.Children.Add(folderRow);
             rows.Children.Add(note);
+
+            // neither is "on"
+            TextToggleButton mode = new("Light", "Dark", highlightOn: false);
+
+            mode.SetPressed(settings.IsLightMode);
+            mode.ClickAction = () =>
+            {
+                // a path typed but not entered would be gone
+                ApplyFolder();
+
+                Exit();
+
+                setLightMode(mode.IsPressed);
+            };
+            rows.Children.Add(CreateRow("Colors:", mode));
 
             DropDown<string> narrators = new()
             {

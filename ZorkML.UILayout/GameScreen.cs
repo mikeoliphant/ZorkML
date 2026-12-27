@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using UILayout;
 using ZorkML.Voice;
 
@@ -14,6 +15,8 @@ namespace ZorkML.UILayout
     /// or the game wants a single key, the tail says so instead. When there's more new text than fits, the console
     /// pauses at each screenful, and the next key only continues. What's said (<see cref="VoiceControl"/>) is shown as if it
     /// had been typed.
+    /// <para>For other colors, everything is made again but the <see cref="ConsoleView"/> and the <see cref="MapView"/>,
+    /// which have what the player sees of the game (<see cref="SetLightMode"/>).</para>
     /// </remarks>
     public class GameScreen : VerticalStack
     {
@@ -31,21 +34,18 @@ namespace ZorkML.UILayout
         private readonly AppSettings settings;
         private readonly PlayOptions options;
         private readonly VoiceControl voice;
-        private readonly GameList gameList;
-        private readonly ImageToggleButton readButton;
-        private readonly ImageToggleButton listenButton;
-        private readonly UpperWindowView upperWindow;
         private readonly ConsoleView console;
         private readonly MapView map;
         private readonly CommandHistory history = new();
 
-        private readonly UIColor gameColor;
-        private readonly UIColor headingColor;
-        private readonly UIColor commandColor;
-        private readonly UIColor playerColor;
-        private readonly UIColor replyColor;
-        private readonly UIColor infoColor;
-        private readonly UIColor errorColor;
+        // made again for other colors
+        private GameList gameList;
+        private ImageToggleButton readButton;
+        private ImageToggleButton listenButton;
+        private UpperWindowView upperWindow;
+        private HorizontalSplitPanel split;
+
+        private GameColors colors;
 
         // the game text's fonts (Inter regular and italic, from our image sheets; see the project file)
         private readonly UIFont gameFont;
@@ -73,22 +73,66 @@ namespace ZorkML.UILayout
             voice.Prompt = () => runner.SpeechPrompt;
 
             Layout layout = Layout.Current;
-            UITheme theme = layout.Theme;
 
             gameFont = layout.GetFont("GameFont");
             italicFont = layout.GetFont("GameFontItalic");
 
-            gameColor = theme.Text;
-            headingColor = new UIColor(110, 205, 170);
-            commandColor = theme.MutedText;
-            playerColor = theme.Accent;
-            replyColor = theme.Warning;
-            infoColor = theme.MutedText;
-            errorColor = new UIColor(255, 90, 90);
-
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             VerticalAlignment = EVerticalAlignment.Stretch;
+
+            console = new ConsoleView
+            {
+                Margin = new LayoutPadding(8, 4),
+                TextFont = gameFont,
+            };
+
+            map = new MapView
+            {
+                RoomMoved = (room, dx, dy) =>
+                {
+                    runner.MoveRoom(room, dx, dy);
+                    map!.SetMap(runner.Map);
+                },
+                RoomUnpinned = room =>
+                {
+                    runner.UnpinRoom(room);
+                    map!.SetMap(runner.Map);
+                },
+            };
+
+            Build(library);
+
+            runner.ShowMessage(OutputKind.Info, WelcomeText);
+
+            voice.SetReading(settings.IsReadingAloud);
+            voice.SetListening(settings.IsListening);
+        }
+
+        /// <summary>Makes everything but the console and the map, and puts those in it, in the colors that are set.</summary>
+        [MemberNotNull(nameof(gameList), nameof(readButton), nameof(listenButton), nameof(upperWindow), nameof(split), nameof(colors))]
+        private void Build(GameLibrary library)
+        {
+            Layout layout = Layout.Current;
+            UITheme theme = layout.Theme;
+
+            // from before, if this isn't the first time
+            string? shownGame = gameList?.Shown;
+            float? share = split?.Share;
+
+            ThemeColors themeColors = settings.IsLightMode ? ThemeColors.Light : ThemeColors.Dark;
+
+            // first: what's made below takes them
+            themeColors.ApplyTo(theme);
+
+            colors = GameColors.For(themeColors, settings.IsLightMode);
+
             BackgroundColor = theme.Background;
+
+            console.PauseColor = theme.Accent;
+            console.CursorColor = colors.Player;
+            map.BackgroundColor = theme.Background;
+
+            Children.Clear();
 
             HorizontalStack bar = new()
             {
@@ -105,6 +149,7 @@ namespace ZorkML.UILayout
                 HorizontalAlignment = EHorizontalAlignment.Left,
                 DesiredWidth = GameListWidth,
             };
+            gameList.ShowGame(shownGame);
             gameList.SelectAction = () => ChangeGame(gameList.Value);
             bar.Children.Add(gameList);
 
@@ -125,12 +170,14 @@ namespace ZorkML.UILayout
                 BackgroundColor = theme.Surface,
                 Visible = false,
             };
+            upperWindow.SetLines(runner.UpperWindow);
             Children.Add(upperWindow);
 
             readButton = new ImageToggleButton("IconSpeaker", "IconSpeaker")
             {
                 ToolTip = "Read the text aloud (Esc stops)",
             };
+            readButton.SetPressed(voice.IsReading);
             readButton.ClickAction = () => SetReading(readButton.IsPressed);
             bar.Children.Add(readButton);
 
@@ -138,6 +185,7 @@ namespace ZorkML.UILayout
             {
                 ToolTip = "Listen for what you say",
             };
+            listenButton.SetPressed(voice.IsListening);
             listenButton.ClickAction = () => SetListening(listenButton.IsPressed);
             bar.Children.Add(listenButton);
 
@@ -145,13 +193,13 @@ namespace ZorkML.UILayout
             {
                 ToolTip = "Show or hide the map of where you've been",
             };
-            mapButton.SetPressed(true);
+            mapButton.SetPressed(map.Visible);
             bar.Children.Add(mapButton);
 
             bar.Children.Add(new ImageButton(Icons.Settings)
             {
                 ToolTip = "Settings",
-                ClickAction = () => Layout.Current.ShowPopup(new SettingsDialog(settings, voice, gameList.Library.Folder, SetGamesFolder, SaveSettings)),
+                ClickAction = ShowSettings,
             });
 
             HorizontalStack middle = new()
@@ -160,26 +208,17 @@ namespace ZorkML.UILayout
                 VerticalAlignment = EVerticalAlignment.Stretch,
             };
 
-            map = new MapView
-            {
-                RoomMoved = (room, dx, dy) =>
-                {
-                    runner.MoveRoom(room, dx, dy);
-                    map!.SetMap(runner.Map);
-                },
-                RoomUnpinned = room =>
-                {
-                    runner.UnpinRoom(room);
-                    map!.SetMap(runner.Map);
-                },
-            };
-
-            HorizontalSplitPanel split = new(middle, map)
+            split = new HorizontalSplitPanel(middle, map)
             {
                 DefaultShare = ConsoleShare,
                 MinFirstSize = 300,
                 MinSecondSize = 150,
             };
+            if (share != null)
+            {
+                split.Share = share;
+            }
+
             Children.Add(split);
 
             mapButton.ClickAction = () =>
@@ -190,23 +229,46 @@ namespace ZorkML.UILayout
                 split.InvalidateVisual();
             };
 
-            console = new ConsoleView
-            {
-                Margin = new LayoutPadding(8, 4),
-                TextFont = gameFont,
-                CursorColor = playerColor,
-            };
             middle.Children.Add(console);
 
             VerticalScrollBarWithArrows scrollBar = new();
             middle.Children.Add(scrollBar);
             console.SetScrollBar(scrollBar.ScrollBar);
-
-            runner.ShowMessage(OutputKind.Info, WelcomeText);
-
-            voice.SetReading(settings.IsReadingAloud);
-            voice.SetListening(settings.IsListening);
         }
+
+        /// <summary>Changes to light or dark colors, with the settings still open.</summary>
+        private void SetLightMode(bool isLight)
+        {
+            GameColors before = colors;
+
+            settings.IsLightMode = isLight;
+
+            Build(gameList.Library);
+
+            console.ReplaceColors(new Dictionary<UIColor, UIColor>
+            {
+                [before.Game] = colors.Game,
+                [before.Heading] = colors.Heading,
+                [before.Player] = colors.Player,
+                [before.Reply] = colors.Reply,
+                [before.Info] = colors.Info,
+                [before.Error] = colors.Error,
+            });
+
+            shownTail = null;
+
+            UpdateTail();
+
+            Layout.Current.UpdateLayout();
+
+            SaveSettings();
+
+            // the old one has the old colors
+            ShowSettings();
+        }
+
+        private void ShowSettings() => Layout.Current.ShowPopup(
+            new SettingsDialog(settings, voice, gameList.Library.Folder, SetGamesFolder, SetLightMode, SaveSettings));
 
         /// <summary>Called with the path of a game when it's started.</summary>
         public Action<string>? GameStarted { get; set; }
@@ -357,7 +419,7 @@ namespace ZorkML.UILayout
         {
             while (voice.TryTakeMessage(out string? message))
             {
-                console.AddText($"({message})", infoColor);
+                console.AddText($"({message})", colors.Info);
             }
 
             // they go off by themselves if something is missing
@@ -554,11 +616,11 @@ namespace ZorkML.UILayout
         {
             history.Add(line);
 
-            console.AddText("", gameColor);
+            console.AddText("", colors.Game);
 
             // a long answer pauses with the line at the top
             console.MarkRead();
-            console.AddText(Prompt + line, playerColor);
+            console.AddText(Prompt + line, colors.Player);
         }
 
         /// <summary>
@@ -569,7 +631,7 @@ namespace ZorkML.UILayout
         {
             string? text = null;
             int at = -1;
-            UIColor color = playerColor;
+            UIColor color = colors.Player;
 
             if (runner.IsFinished)
             {
@@ -578,12 +640,12 @@ namespace ZorkML.UILayout
             else if (runner.IsBusy || runner.WantsKey)
             {
                 text = "\n" + (runner.IsBusy ? ThinkingText : KeyText);
-                color = infoColor;
+                color = colors.Info;
             }
             else if (voice.IsHearing && input.Length == 0)
             {
                 text = "\n" + Prompt + HearingText;
-                color = infoColor;
+                color = colors.Info;
             }
             else
             {
@@ -639,7 +701,7 @@ namespace ZorkML.UILayout
                 UIFont font = isItalic ? italicFont : gameFont;
 
                 segments.Add(new ConsoleSegment(text.Text.Substring(run.Start, run.Length),
-                    isBold ? headingColor : color, font));
+                    isBold ? colors.Heading : color, font));
             }
 
             console.AddText(segments);
@@ -647,11 +709,10 @@ namespace ZorkML.UILayout
 
         private UIColor ColorFor(OutputKind kind) => kind switch
         {
-            OutputKind.Game => gameColor,
-            OutputKind.Command => commandColor,
-            OutputKind.Reply => replyColor,
-            OutputKind.Error => errorColor,
-            _ => infoColor,
+            OutputKind.Game => colors.Game,
+            OutputKind.Reply => colors.Reply,
+            OutputKind.Error => colors.Error,
+            _ => colors.Info,
         };
     }
 }

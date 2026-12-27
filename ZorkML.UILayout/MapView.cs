@@ -42,7 +42,6 @@ namespace ZorkML.UILayout
         private readonly record struct Box(MapRoom Room, List<string> Lines);
 
         private readonly UIFont font;
-        private readonly UIColor pathColor;
 
         private MapSnapshot map = MapSnapshot.Empty;
         private Dictionary<ushort, Box> boxes = [];
@@ -64,7 +63,6 @@ namespace ZorkML.UILayout
             UITheme theme = Layout.Current.Theme;
 
             font = theme.SmallFont;
-            pathColor = theme.MutedText;
 
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             VerticalAlignment = EVerticalAlignment.Stretch;
@@ -374,6 +372,7 @@ namespace ZorkML.UILayout
             }
 
             GraphicsContext2D graphics = Layout.Current.GraphicsContext;
+            UIColor pathColor = Layout.Current.Theme.MutedText;
             int count = Math.Max(1, (int)(Vector2.Distance(from, to) / spacing));
 
             for (int i = 0; i <= count; i++)

@@ -18,6 +18,9 @@ namespace ZorkML
         /// <summary>Where the player keeps their games; null for <see cref="GameLibrary.DefaultFolder"/>.</summary>
         public string? GamesFolder { get; set; }
 
+        /// <summary>Whether the window has light colors, and not dark ones.</summary>
+        public bool IsLightMode { get; set; }
+
         /// <summary>Whether text is read aloud, in the window.</summary>
         public bool IsReadingAloud { get; set; }
 
