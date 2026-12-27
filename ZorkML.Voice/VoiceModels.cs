@@ -8,7 +8,10 @@ namespace ZorkML.Voice
         public static string DefaultWhisperPath => Path.Combine(LocalFolder, "whisper", WhisperModel);
 
         /// <summary>The Pocket TTS model's folder (see <see cref="PocketVoice"/>).</summary>
-        public static string DefaultVoicePath => Path.Combine(LocalFolder, "pocket-tts");
+        public static string DefaultPocketPath => Path.Combine(LocalFolder, "pocket-tts");
+
+        /// <summary>The Kokoro model's folder (see <see cref="KokoroVoice"/>).</summary>
+        public static string DefaultKokoroPath => Path.Combine(LocalFolder, "kokoro");
 
         /// <summary>What to do about a Whisper model that isn't there.</summary>
         public static string WhisperHelp(string path) =>

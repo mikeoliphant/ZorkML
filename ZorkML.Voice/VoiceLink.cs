@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace ZorkML.Voice
 {
@@ -16,6 +17,15 @@ namespace ZorkML.Voice
         private const float PauseBeforeHeading = 0.4f;
         private const float PauseAfterHeading = 0.8f;
 
+        // besides what the voice itself leaves after a sentence
+        private const float PauseAfterParagraph = 0.4f;
+
+        // How long before the sound runs out the next has to be there
+        private const double SpareSeconds = 0.3;
+
+        // the voice's speed is measured with texts of at least this length: short ones take longer for each letter
+        private const int MinMeasuredLength = 40;
+
         private readonly ISpeaker speaker;
         private readonly Segmenter segmenter = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource> beingSaid = new();
@@ -29,6 +39,9 @@ namespace ZorkML.Voice
         private volatile bool isClosed;
         private long spokeUntil;
         private int lastNumber;
+
+        // how long the voice takes before the first sound, for each letter of a text; 0 until it's known
+        private double secondsPerLetter;
 
         /// <param name="settings">How the player wants the text to be read.</param>
         public VoiceLink(ISpeaker speaker, VoiceSettings settings)
@@ -140,7 +153,7 @@ namespace ZorkML.Voice
                     }
                     else
                     {
-                        speaker.Say(number, text);
+                        speaker.Say(number, text.Replace($"{SpeechText.ParagraphEnd}", ""));
                     }
                 }
 
@@ -188,9 +201,14 @@ namespace ZorkML.Voice
         /// <summary>Speaks, playing it while it's being made.</summary>
         private void Speak(IVoice voice, int number, string text, Func<bool> isOver)
         {
+            // when what's been made so far will have been played
+            Stopwatch clock = Stopwatch.StartNew();
+            double soundEnd = 0;
+
             try
             {
                 bool isFirst = true;
+                bool isNewParagraph = false;
 
                 foreach (SpokenPart part in SentenceSplitter.Split(text, settings.IsJoined))
                 {
@@ -198,17 +216,33 @@ namespace ZorkML.Voice
                     {
                         Play(new float[(int)(PauseBeforeHeading * voice.SampleRate)], 1);
                     }
+                    else if (isNewParagraph)
+                    {
+                        Play(new float[(int)(PauseAfterParagraph * voice.SampleRate)], 1);
+                    }
 
                     if (isOver())
                     {
                         break;
                     }
 
-                    // for each part, so that a change is heard at once
-                    VoiceSettings current = settings;
+                    string rest = part.Text;
 
-                    voice.Speak(part.Text, current.Narrator, current.IsWarmedUp,
-                        samples => Play(samples, part.IsHeading ? HeadingGain : 1));
+                    while (rest.Length > 0 && !isOver())
+                    {
+                        string next = rest;
+                        double untilSilence = soundEnd - clock.Elapsed.TotalSeconds - SpareSeconds;
+
+                        rest = "";
+
+                        // It would be silent in the middle of the text: better a part of the sentence in time
+                        if (!isFirst && !part.IsHeading && secondsPerLetter > 0 && next.Length * secondsPerLetter > untilSilence)
+                        {
+                            (next, rest) = SentenceSplitter.Cut(next, (int)(Math.Max(0, untilSilence) / secondsPerLetter));
+                        }
+
+                        SpeakPart(next, part.IsHeading ? HeadingGain : 1);
+                    }
 
                     if (part.IsHeading)
                     {
@@ -216,11 +250,32 @@ namespace ZorkML.Voice
                     }
 
                     isFirst = false;
+                    isNewParagraph = part.EndsParagraph;
                 }
             }
             finally
             {
                 speaker.Complete(number);
+            }
+
+            void SpeakPart(string spoken, float gain)
+            {
+                // for each part, so that a change is heard at once
+                VoiceSettings current = settings;
+                Stopwatch making = Stopwatch.StartNew();
+                bool hasSound = false;
+
+                voice.Speak(spoken, current.Narrator, current.IsWarmedUp, samples =>
+                {
+                    if (!hasSound && spoken.Length >= MinMeasuredLength)
+                    {
+                        secondsPerLetter = making.Elapsed.TotalSeconds / spoken.Length;
+                    }
+
+                    hasSound = true;
+
+                    return Play(samples, gain);
+                });
             }
 
             bool Play(ReadOnlySpan<float> samples, float gain)
@@ -229,6 +284,8 @@ namespace ZorkML.Voice
                 {
                     return false;
                 }
+
+                soundEnd = Math.Max(soundEnd, clock.Elapsed.TotalSeconds) + (double)samples.Length / voice.SampleRate;
 
                 if (gain == 1)
                 {

@@ -12,6 +12,7 @@ namespace ZorkML.Server
     public class PhoneLink : ISpeaker, IDisposable
     {
         private readonly VoiceConnection connection;
+        private readonly SwitchableVoice voice;
         private readonly VoiceLink talk;
         private readonly Channel<Utterance> heard = Channel.CreateUnbounded<Utterance>();
         private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -20,15 +21,15 @@ namespace ZorkML.Server
         private VoiceState? shownState;
 
         /// <param name="settings">How the player wants the text to be read. They can change it later.</param>
-        /// <param name="voice">The PC's voice. Without one, the phone uses its own.</param>
+        /// <param name="voice">The PC's voice. If what the player wants can't be loaded, the phone uses its own.</param>
         /// <param name="canStopByVoice">Whether to listen for "stop" while something is being said.</param>
-        public PhoneLink(VoiceConnection connection, VoiceSettings settings, IVoice? voice, bool canStopByVoice)
+        public PhoneLink(VoiceConnection connection, VoiceSettings settings, SwitchableVoice voice, bool canStopByVoice)
         {
             this.connection = connection;
+            this.voice = voice;
 
             talk = new VoiceLink(this, settings)
             {
-                Voice = voice,
                 CanStopByVoice = canStopByVoice,
             };
             talk.Heard += utterance => heard.Writer.TryWrite(utterance);
@@ -58,9 +59,10 @@ namespace ZorkML.Server
         {
             Task receiving = ReceiveAsync();
 
-            await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n", talk.Voice?.Narrators ?? [])));
+            await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n",
+                VoiceProtocol.Models.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
 
-            await CheckVoiceAsync();
+            await LoadVoiceAsync();
 
             await game.WelcomeAsync(this);
 
@@ -104,12 +106,33 @@ namespace ZorkML.Server
         public Task ShowAsync(VoiceText kind, string text) =>
             SendAsync(connection.SendAsync(VoiceMessage.Text, (int)kind, text));
 
-        /// <summary>Tells the player if the voice they want isn't there.</summary>
-        private async Task CheckVoiceAsync()
+        /// <summary>Loads the PC's voice that the player wants, if it's another one, and tells them if it can't be.</summary>
+        private async Task LoadVoiceAsync()
         {
-            if (talk.Voice == null && talk.Settings.Source == VoiceSource.PC)
+            if (talk.Settings.Source != VoiceSource.PC)
             {
-                await ShowAsync(VoiceText.Info, "The PC has no voice of its own, so this is the phone's.");
+                return;
+            }
+
+            string? problem = null;
+
+            try
+            {
+                await Task.Run(() => voice.Load(talk.Settings));
+            }
+            catch (Exception ex)
+            {
+                problem = ex.Message;
+            }
+
+            talk.Voice = voice.IsLoaded ? voice : null;
+
+            if (problem != null)
+            {
+                Console.WriteLine(problem);
+
+                await ShowAsync(VoiceText.Info, voice.IsLoaded ? $"The voice couldn't be changed. {problem}"
+                                                               : $"This is the phone's own voice. {problem}");
             }
         }
 
@@ -152,15 +175,10 @@ namespace ZorkML.Server
                         break;
 
                     case VoiceMessage.Voice when VoiceSettings.Parse(VoiceConnection.TextOf(content)) is VoiceSettings changed:
-                        bool isOtherSource = changed.Source != talk.Settings.Source;
-
                         talk.Settings = changed;
 
-                        if (isOtherSource)
-                        {
-                            await CheckVoiceAsync();
-                        }
-
+                        // not waited for: the microphone's sound keeps coming
+                        _ = LoadVoiceAsync();
                         break;
 
                     case VoiceMessage.SpeechEnded:

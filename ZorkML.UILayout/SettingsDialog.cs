@@ -1,4 +1,5 @@
 using UILayout;
+using ZorkML.Voice;
 
 namespace ZorkML.UILayout
 {
@@ -10,6 +11,9 @@ namespace ZorkML.UILayout
 
         private const float LabelWidth = 150;
         private const float NarratorWidth = 220;
+
+        // for the longer one: the button doesn't grow with its text
+        private const float ProcessorWidth = 140;
 
         private readonly Action<string?> setGamesFolder;
         private readonly FileRow folderRow;
@@ -66,15 +70,37 @@ namespace ZorkML.UILayout
                 NoSelectionText = "Default",
             };
 
-            List<string> names = [.. VoiceControl.Narrators];
-
-            narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(settings.Narrator ?? ""));
             narrators.SelectAction = () => ChangeVoice(() => settings.Narrator = narrators.Value);
-            rows.Children.Add(CreateRow("Narrator:", narrators));
 
-            rows.Children.Add(CreateRow("Warm up voice:", CreateToggle(settings.IsVoiceWarmedUp,
-                "Say something before each sentence that isn't heard, as the first word can come out wrong",
-                isOn => ChangeVoice(() => settings.IsVoiceWarmedUp = isOn))));
+            TextToggleButton processor = new("Graphics Card", "CPU", highlightOn: false)
+            {
+                DesiredWidth = ProcessorWidth,
+                ToolTip = "What Kokoro runs on. Pocket TTS always runs on the CPU",
+            };
+
+            processor.SetPressed(settings.IsVoiceOnGraphicsCard);
+            processor.ClickAction = () => ChangeVoice(() => settings.IsVoiceOnGraphicsCard = processor.IsPressed);
+
+            TextToggleButton warmUp = CreateToggle(settings.IsVoiceWarmedUp,
+                "For Pocket TTS: say something before each sentence that isn't heard, as the first word can come out wrong",
+                isOn => ChangeVoice(() => settings.IsVoiceWarmedUp = isOn));
+
+            DropDown<VoiceModel> models = new() { DesiredWidth = NarratorWidth };
+
+            models.SetItems(VoiceProtocol.Models, VoiceProtocol.Models.ToList().FindIndex(item => item.Model == VoiceControl.ModelOf(settings)));
+            models.SelectAction = () =>
+            {
+                ChangeVoice(() => settings.VoiceModel = $"{models.Value}");
+
+                ShowModel();
+            };
+
+            ShowModel();
+
+            rows.Children.Add(CreateRow("Voice:", models));
+            rows.Children.Add(CreateRow("Voice runs on:", processor));
+            rows.Children.Add(CreateRow("Narrator:", narrators));
+            rows.Children.Add(CreateRow("Warm up voice:", warmUp));
 
             rows.Children.Add(CreateRow("Join sentences:", CreateToggle(settings.AreSentencesJoined,
                 "Read several sentences in one go",
@@ -86,6 +112,17 @@ namespace ZorkML.UILayout
             }));
 
             SetContents(rows);
+
+            // what goes with the speech model
+            void ShowModel()
+            {
+                List<string> names = [.. voice.NarratorsOf(models.Value)];
+
+                narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(settings.Narrator ?? ""));
+
+                processor.Enabled = models.Value == VoiceModel.Kokoro;
+                warmUp.Enabled = models.Value == VoiceModel.PocketTts;
+            }
 
             void ChangeVoice(Action change)
             {

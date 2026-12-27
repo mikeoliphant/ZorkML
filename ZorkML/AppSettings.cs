@@ -27,6 +27,12 @@ namespace ZorkML
         /// <summary>Whether the window listens for what the player says.</summary>
         public bool IsListening { get; set; }
 
+        /// <summary>The speech model to read with; null for the default one.</summary>
+        public string? VoiceModel { get; set; }
+
+        /// <summary>Whether the speech model runs on the graphics card, if it can.</summary>
+        public bool IsVoiceOnGraphicsCard { get; set; }
+
         /// <summary>Whose voice to read with; null for a default.</summary>
         public string? Narrator { get; set; }
 

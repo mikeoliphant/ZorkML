@@ -10,9 +10,9 @@ namespace ZorkML.UILayout
     /// </summary>
     public class SoundDevice : IAudioClient, ISpeaker
     {
-        // Samples at the device's rate, in rings: a few seconds of speech ahead, and far more input than is ever waiting.
-        // A power of two each.
-        private const int OutputSize = 1 << 18;
+        // Samples at the device's rate, in rings: half of the first is the speech ahead, about 20 seconds, so that the next
+        // sentence is made well before it's needed. The second is far more input than is ever waiting. A power of two each.
+        private const int OutputSize = 1 << 21;
         private const int InputSize = 1 << 17;
 
         // the most that's converted, or put in a ring, in one go

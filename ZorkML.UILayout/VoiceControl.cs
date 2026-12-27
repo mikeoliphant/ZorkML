@@ -18,6 +18,7 @@ namespace ZorkML.UILayout
         private readonly AppSettings settings;
         private readonly AudioSettings audioSettings;
         private readonly SoundDevice device = new();
+        private readonly SwitchableVoice voice = new(VoiceModels.DefaultPocketPath, VoiceModels.DefaultKokoroPath);
         private readonly VoiceLink talk;
 
         private readonly ConcurrentQueue<string> messages = new();
@@ -50,7 +51,7 @@ namespace ZorkML.UILayout
 
             audioSettings = AudioSettings.Load(AudioSettingsPath, messages.Enqueue);
 
-            talk = new VoiceLink(device, VoiceSettingsOf(settings));
+            talk = new VoiceLink(device, VoiceSettingsOf(settings)) { Voice = voice };
             talk.StoppedByVoice += () => Interlocked.Increment(ref turn);
             talk.Heard += OnHeard;
 
@@ -84,9 +85,6 @@ namespace ZorkML.UILayout
         /// <summary>Text for the recognizer to go on from (see <see cref="GameWords.Prompt"/>).</summary>
         public Func<string> Prompt { get; set; } = () => "";
 
-        /// <summary>The names of the voices to read with, whether the voice is loaded or not.</summary>
-        public static IReadOnlyList<string> Narrators => PocketVoice.FindNarrators(VoiceModels.DefaultVoicePath);
-
         private static string AudioSettingsPath => Path.Combine(Path.GetDirectoryName(AppSettings.FilePath)!, "audio.json");
 
         /// <summary>The device to use: what the player chose, or the system's own output and microphone.</summary>
@@ -112,8 +110,20 @@ namespace ZorkML.UILayout
             _ = UpdateAsync();
         }
 
-        /// <summary>Changes to how the settings say to read.</summary>
-        public void ApplySettings() => talk.Settings = VoiceSettingsOf(settings);
+        /// <summary>Who a speech model can read as, whether it's loaded or not. None if it isn't there.</summary>
+        public IReadOnlyList<string> NarratorsOf(VoiceModel model) => voice.NarratorsOf(model);
+
+        /// <summary>The speech model that the settings say to read with.</summary>
+        public static VoiceModel ModelOf(AppSettings settings) =>
+            Enum.TryParse(settings.VoiceModel, out VoiceModel model) ? model : VoiceModel.PocketTts;
+
+        /// <summary>Changes to how the settings say to read. Another speech model is loaded first.</summary>
+        public void ApplySettings()
+        {
+            talk.Settings = VoiceSettingsOf(settings);
+
+            _ = UpdateAsync();
+        }
 
         /// <summary>Reads something, after what's being read already.</summary>
         public void Read(string text)
@@ -172,7 +182,8 @@ namespace ZorkML.UILayout
         }
 
         private static VoiceSettings VoiceSettingsOf(AppSettings settings) =>
-            new(VoiceSource.PC, settings.Narrator ?? "", settings.IsVoiceWarmedUp, settings.AreSentencesJoined);
+            new(VoiceSource.PC, settings.Narrator ?? "", settings.IsVoiceWarmedUp, settings.AreSentencesJoined, ModelOf(settings),
+                settings.IsVoiceOnGraphicsCard);
 
         /// <summary>Loads the models and opens the device, as needed for what's on now.</summary>
         private async Task UpdateAsync()
@@ -183,9 +194,10 @@ namespace ZorkML.UILayout
             {
                 await Task.Run(async () =>
                 {
-                    if (isReading && talk.Voice == null)
+                    if (isReading && !voice.IsFor(talk.Settings))
                     {
-                        isReading &= TryLoad("the voice", LoadVoice);
+                        // if it fails, there may still be the one before
+                        isReading &= TryLoad("the voice", () => voice.Load(talk.Settings)) || voice.IsLoaded;
                     }
 
                     if (isListening && recognizer == null)
@@ -222,19 +234,6 @@ namespace ZorkML.UILayout
 
                 return false;
             }
-        }
-
-        private void LoadVoice()
-        {
-            string path = VoiceModels.DefaultVoicePath;
-
-            if (!Directory.Exists(path))
-            {
-                throw new FileNotFoundException(
-                    $"There's no voice at {path}. See \"Playing by voice\" in https://github.com/mikeoliphant/ZorkML.");
-            }
-
-            talk.Voice = new PocketVoice(path);
         }
 
         private void LoadRecognizer()

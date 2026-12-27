@@ -361,3 +361,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# audio.cpp, built by Dependencies/build-audiocpp.ps1
+/Dependencies/audiocpp-build/

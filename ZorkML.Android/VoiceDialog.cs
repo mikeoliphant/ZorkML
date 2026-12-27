@@ -11,6 +11,9 @@ namespace ZorkML.Android
 
         private const float NarratorWidth = 170;
 
+        // for the longer one: the button doesn't grow with its text
+        private const float ProcessorWidth = 140;
+
         private readonly VoiceClient client;
         private readonly Action<VoiceSettings> setVoice;
 
@@ -38,15 +41,53 @@ namespace ZorkML.Android
 
             rows.Children.Add(new TextBlock("For the PC's voice") { TextColor = Layout.Current.Theme.MutedText });
 
-            rows.Children.Add(CreateRow("Narrator:", CreateNarratorList(settings.Narrator)));
+            DropDown<string> narrators = new() { DesiredWidth = NarratorWidth };
 
-            rows.Children.Add(CreateRow("Warm up:", CreateToggle("On", "Off", settings.IsWarmedUp,
-                isOn => Change(settings => settings with { IsWarmedUp = isOn }))));
+            narrators.SelectAction = () => Change(settings => settings with { Narrator = narrators.Value });
+
+            // Pocket TTS always runs on the CPU
+            TextToggleButton processor = CreateToggle("Graphics Card", "CPU", settings.IsOnGraphicsCard,
+                isOnGraphicsCard => Change(settings => settings with { IsOnGraphicsCard = isOnGraphicsCard }));
+            processor.HighlightOn = false;
+            processor.DesiredWidth = ProcessorWidth;
+
+            // only Pocket TTS needs it
+            TextToggleButton warmUp = CreateToggle("On", "Off", settings.IsWarmedUp,
+                isOn => Change(settings => settings with { IsWarmedUp = isOn }));
+
+            DropDown<VoiceModel> models = new() { DesiredWidth = NarratorWidth };
+
+            models.SetItems(VoiceProtocol.Models, VoiceProtocol.Models.ToList().FindIndex(item => item.Model == settings.Model));
+            models.SelectAction = () =>
+            {
+                Change(settings => settings with { Model = models.Value });
+
+                ShowModel();
+            };
+
+            ShowModel();
+
+            rows.Children.Add(CreateRow("Model:", models));
+            rows.Children.Add(CreateRow("Runs on:", processor));
+            rows.Children.Add(CreateRow("Narrator:", narrators));
+            rows.Children.Add(CreateRow("Warm up:", warmUp));
 
             rows.Children.Add(CreateRow("Join sentences:", CreateToggle("On", "Off", settings.IsJoined,
                 isOn => Change(settings => settings with { IsJoined = isOn }))));
 
             SetContents(rows);
+
+            // what goes with the speech model
+            void ShowModel()
+            {
+                List<string> names = [.. client.NarratorsOf(models.Value)];
+
+                narrators.NoSelectionText = names.Count > 0 ? "Default" : client.IsConnected ? "None on the PC" : "Not connected";
+                narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(client.Settings.Narrator));
+
+                processor.Enabled = models.Value == VoiceModel.Kokoro;
+                warmUp.Enabled = models.Value == VoiceModel.PocketTts;
+            }
         }
 
         private void Change(Func<VoiceSettings, VoiceSettings> change) => setVoice(change(client.Settings));
@@ -81,20 +122,5 @@ namespace ZorkML.Android
             return toggle;
         }
 
-        private DropDown<string> CreateNarratorList(string chosen)
-        {
-            IReadOnlyList<string> narrators = client.Narrators;
-
-            DropDown<string> list = new()
-            {
-                DesiredWidth = NarratorWidth,
-                NoSelectionText = narrators.Count > 0 ? "Default" : client.IsConnected ? "None on the PC" : "Not connected",
-            };
-
-            list.SetItems(narrators.Select(name => (name, name)), narrators.ToList().IndexOf(chosen));
-            list.SelectAction = () => Change(settings => settings with { Narrator = list.Value });
-
-            return list;
-        }
     }
 }

@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/Dependencies/">
+    <Project Path="Dependencies/AudioCpp/AudioCpp.csproj" />
     <Project Path="Dependencies/zlr/ZLR.VM/ZLR.VM.csproj" />
     <Project Path="Dependencies/SpeechRecognition/SpeechRecognition/SpeechRecognition.csproj" />
     <Project Path="Dependencies/UILayout/UILayout/UILayout.shproj" Id="7da2b397-a39f-4e5b-96ed-f206329982c9" />

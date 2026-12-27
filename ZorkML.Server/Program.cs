@@ -16,19 +16,21 @@ namespace ZorkML.Server
             CommandLine commandLine = new(args);
             string? modelName = commandLine.ValueOf("--model");
             string whisperPath = commandLine.ValueOf("--whisper") ?? VoiceModels.DefaultWhisperPath;
-            string voicePath = commandLine.ValueOf("--voice") ?? VoiceModels.DefaultVoicePath;
+            string voicePath = commandLine.ValueOf("--voice") ?? VoiceModels.DefaultPocketPath;
+            string kokoroPath = commandLine.ValueOf("--kokoro") ?? VoiceModels.DefaultKokoroPath;
             GameLibrary library = new(commandLine.ValueOf("--games") ?? AppSettings.Load().GamesFolder);
 
             if (library.FindOne(commandLine.Game, out string message) is not string storyPath ||
                 !int.TryParse(commandLine.ValueOf("--port") ?? $"{VoiceProtocol.DefaultPort}", out int port))
             {
                 Console.WriteLine($"{message}{Environment.NewLine}");
-                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <name>] [--whisper <file>] [--voice <folder>] [--port <number>]");
+                Console.WriteLine("Usage: ZorkML.Server <game> [--games <folder>] [--model <name>] [--whisper <file>] [--voice <folder>] [--kokoro <folder>] [--port <number>]");
                 Console.WriteLine("  <game>            a story file, or the name of one in the games folder (the start is enough)");
                 Console.WriteLine("  --games <folder>  the games folder to use this time");
                 Console.WriteLine($"  --model <name>    the Ollama model to use (default {GameSession.DefaultModelName})");
                 Console.WriteLine($"  --whisper <file>  the Whisper model to use (default {VoiceModels.DefaultWhisperPath})");
-                Console.WriteLine($"  --voice <folder>  the Pocket TTS model to read with (default {VoiceModels.DefaultVoicePath})");
+                Console.WriteLine($"  --voice <folder>  the Pocket TTS model to read with (default {VoiceModels.DefaultPocketPath})");
+                Console.WriteLine($"  --kokoro <folder> the Kokoro model to read with (default {VoiceModels.DefaultKokoroPath})");
                 Console.WriteLine($"  --port <number>   the port to listen on (default {VoiceProtocol.DefaultPort})");
 
                 return 1;
@@ -65,7 +67,7 @@ namespace ZorkML.Server
 
             using Vocabulary vocabulary = new();
             using WhisperRecognizer recognizer = new(whisperPath);
-            using IVoice? voice = LoadVoice(voicePath);
+            using SwitchableVoice voice = new(voicePath, kokoroPath);
             await using VoiceGame game = await VoiceGame.StartAsync(storyPath, modelName, recognizer, vocabulary);
 
             Console.WriteLine($"Waiting for the phone. Address: {string.Join(" or ", LocalAddresses())}" +
@@ -77,7 +79,7 @@ namespace ZorkML.Server
             return 0;
         }
 
-        private static async Task ServeAsync(TcpListener listener, VoiceGame game, IVoice? voice, bool canStopByVoice)
+        private static async Task ServeAsync(TcpListener listener, VoiceGame game, SwitchableVoice voice, bool canStopByVoice)
         {
             PhoneLink? current = null;
 
@@ -124,22 +126,6 @@ namespace ZorkML.Server
 
                 current = new PhoneLink(connection, settings, voice, canStopByVoice);
                 playing = current.PlayAsync(game);
-            }
-        }
-
-        /// <summary>The voice for reading, or null if there's none: the phone then uses its own.</summary>
-        private static IVoice? LoadVoice(string voicePath)
-        {
-            try
-            {
-                return new PocketVoice(voicePath);
-            }
-            catch (IOException ex)
-            {
-                Console.WriteLine($"{ex.Message} The phone will read with its own voice.");
-                Console.WriteLine("For a better one, see \"Playing by voice\" in https://github.com/mikeoliphant/ZorkML.");
-
-                return null;
             }
         }
 

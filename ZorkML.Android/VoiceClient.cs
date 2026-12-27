@@ -30,7 +30,7 @@ namespace ZorkML.Android
         private volatile VoiceState state;
         private volatile string problem = "";
         private volatile VoiceSettings settings = new();
-        private volatile string[] narrators = [];
+        private volatile (VoiceModel Model, string Name)[] narrators = [];
         private volatile bool isMuted;
 
         /// <param name="speaker">The phone's own voice.</param>
@@ -67,8 +67,10 @@ namespace ZorkML.Android
             }
         }
 
-        /// <summary>Who the PC's voice can speak as. None if it has no voice, or there's no connection yet.</summary>
-        public IReadOnlyList<string> Narrators => narrators;
+        /// <summary>Who the PC's voice can speak as with a speech model. None if the PC doesn't have it, or there's no
+        /// connection yet.</summary>
+        public IReadOnlyList<string> NarratorsOf(VoiceModel model) =>
+            [.. narrators.Where(narrator => narrator.Model == model).Select(narrator => narrator.Name)];
 
         /// <summary>While muted, the PC gets silence.</summary>
         public bool IsMuted
@@ -230,7 +232,10 @@ namespace ZorkML.Android
                     break;
 
                 case VoiceMessage.Narrators:
-                    narrators = VoiceConnection.TextOf(content).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                    narrators = [.. VoiceConnection.TextOf(content).Split('\n')
+                        .Select(line => line.Split('\t'))
+                        .Where(parts => parts.Length == 2 && Enum.TryParse(parts[0], out VoiceModel _))
+                        .Select(parts => (Enum.Parse<VoiceModel>(parts[0]), parts[1]))];
                     break;
 
                 case VoiceMessage.Speech:

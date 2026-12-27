@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 namespace ZorkML.Voice
 {
     /// <param name="IsHeading">Whether it's a line with an empty one after it, such as a room's name.</param>
-    public record SpokenPart(string Text, bool IsHeading);
+    /// <param name="EndsParagraph">Whether it's the last of a paragraph.</param>
+    public record SpokenPart(string Text, bool IsHeading, bool EndsParagraph = false);
 
     /// <summary>Cuts a text into what's spoken in one go, so that the first part can be heard while the next is made.</summary>
     public static class SentenceSplitter
@@ -46,6 +47,13 @@ namespace ZorkML.Voice
                 else
                 {
                     joined = joined.Length == 0 ? part.Text : $"{joined} {part.Text}";
+
+                    if (part.EndsParagraph)
+                    {
+                        yield return new SpokenPart(joined, false, true);
+
+                        joined = "";
+                    }
                 }
 
                 isFirst = isFirst && part.IsHeading;
@@ -57,39 +65,52 @@ namespace ZorkML.Voice
             }
         }
 
+        /// <summary>Cuts a sentence between two clauses, for a first part of at most a length if there's one like that, or else the
+        /// shortest that sounds right. The rest is empty if it can't be cut.</summary>
+        public static (string First, string Remainder) Cut(string sentence, int length)
+        {
+            int cut = -1;
+
+            foreach (Match space in ClauseEnd.Matches(sentence))
+            {
+                bool isLongEnough = space.Index >= MinLength && sentence.Length - space.Index > MinLength;
+
+                if (isLongEnough && (cut < 0 || space.Index <= length))
+                {
+                    cut = space.Index;
+                }
+            }
+
+            return cut < 0 ? (sentence, "") : (sentence[..cut], sentence[cut..].TrimStart());
+        }
+
         private static IEnumerable<SpokenPart> SplitSentences(string text)
         {
-            string[] lines = text.Trim().Split('\n', StringSplitOptions.TrimEntries);
+            string[] lines = text.Trim().Split('\n');
 
             for (int i = 0; i < lines.Length; i++)
             {
-                string line = lines[i];
+                string line = lines[i].Trim();
+                bool endsParagraph = lines[i].EndsWith(SpeechText.ParagraphEnd);
 
                 if (line.Length == 0)
                 {
                     continue;
                 }
 
-                if (i + 1 < lines.Length && lines[i + 1].Length == 0)
+                if (i + 1 < lines.Length && string.IsNullOrWhiteSpace(lines[i + 1]))
                 {
                     yield return new SpokenPart(line, true);
 
                     continue;
                 }
 
-                foreach (string sentence in Join(SentenceEnd.Split(line), MinLength))
+                List<string> parts = [.. Join(SentenceEnd.Split(line), MinLength)
+                    .SelectMany(sentence => sentence.Length <= MaxLength ? [sentence] : Join(ClauseEnd.Split(sentence), MaxLength / 2))];
+
+                for (int part = 0; part < parts.Count; part++)
                 {
-                    if (sentence.Length <= MaxLength)
-                    {
-                        yield return new SpokenPart(sentence, false);
-
-                        continue;
-                    }
-
-                    foreach (string part in Join(ClauseEnd.Split(sentence), MaxLength / 2))
-                    {
-                        yield return new SpokenPart(part, false);
-                    }
+                    yield return new SpokenPart(parts[part], false, endsParagraph && part == parts.Count - 1);
                 }
             }
         }

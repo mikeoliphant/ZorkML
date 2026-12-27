@@ -16,7 +16,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\Dependencies\AudioCpp\AudioCpp.csproj" />
     <ProjectReference Include="..\Dependencies\SpeechRecognition\SpeechRecognition\SpeechRecognition.csproj" />
+  </ItemGroup>
+
+  <!-- audio.cpp, for Kokoro, if it was built (Dependencies/build-audiocpp.ps1). It looks for espeak-ng's data beside the program. -->
+  <ItemGroup>
+    <None Include="..\Dependencies\audiocpp-build\native\*.dll" Link="audiocpp\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="..\Dependencies\audiocpp-build\native\espeak-ng-data*.bin" Link="espeak-ng-data.bin" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
 </Project>
