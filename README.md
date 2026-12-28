@@ -180,7 +180,9 @@ It uses your system's default sound output and microphone. To change that, press
 
 The Android app plays games on the phone itself, by typing and without a language model. The bar at the top is like the window's: the list of your games, Find Games, the map, and the settings. "Open a File..." in Find Games adds a story file, or a zip with one, from the phone. Tap the text to close the keyboard, and the text box to open it again. The game continues where you left it, also after Android has closed the app. `undo` can't go back further than that.
 
-The speaker button reads the game's text aloud, with Android's own text-to-speech. It is always there, with nothing to download. The settings have its narrators: the English voices that are installed on the phone. Sending a command stops the reading. The phone doesn't listen while it plays a game itself.
+The speaker button reads the game's text aloud, with Android's own text-to-speech. It is always there, with nothing to download. The settings have its narrators: the English voices that are installed on the phone. Sending a command stops the reading.
+
+The microphone button has the phone listen for what you say, with Android's own speech recognition. It runs on the phone, and nothing you say leaves it. The button is only there if the phone has it, which takes Android 13 or later. It knows ordinary words, but not the names that a game made up: type those. As on the PC, you can talk while it's reading, and "stop" ends that.
 
 The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
 

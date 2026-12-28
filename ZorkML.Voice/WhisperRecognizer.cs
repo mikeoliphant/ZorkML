@@ -1,9 +1,10 @@
 using Whisper.net;
+using ZorkML.Speech;
 
 namespace ZorkML.Voice
 {
     /// <summary>Turns speech into text, on the CPU: the graphics card is busy with the model.</summary>
-    public class WhisperRecognizer : IDisposable
+    public class WhisperRecognizer : IRecognizer
     {
         // Whisper counts audio in fiftieths of a second, and is made for 30 seconds of it, whatever is said in them
         private const int ContextPerSecond = 50;
@@ -23,7 +24,6 @@ namespace ZorkML.Voice
             factory = WhisperFactory.FromPath(modelPath);
         }
 
-        /// <param name="prompt">Text to go on from, for its style and its words.</param>
         public async Task<string> RecognizeAsync(float[] speech, string prompt)
         {
             float[] samples = new float[Math.Max(speech.Length, (int)(MinSeconds * SpeechAudio.SampleRate))];

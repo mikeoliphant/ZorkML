@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using ZorkML.Remote;
 using ZorkML.Speech;
@@ -7,20 +8,27 @@ using ZorkML.Speech;
 namespace ZorkML.UI
 {
     /// <summary>
-    /// Reads the text of a game that's played on the phone aloud, with a speech model that runs there. It doesn't listen.
+    /// Reads the text of a game that's played on the phone aloud, and listens to the player, with what the phone has for both. The
+    /// microphone is the app's: it passes on what that hears (<see cref="Listen"/>).
     /// </summary>
-    public class ReadingVoice : IGameVoice
+    public class PhoneVoice : IGameVoice
     {
         private readonly IVoice voice;
+        private readonly IRecognizer? recognizer;
         private readonly VoiceLink talk;
 
         private readonly ConcurrentQueue<string> messages = new();
+        private readonly ConcurrentQueue<HeardText> heardTexts = new();
         private readonly Channel<(string Text, int Turn)> toRead = Channel.CreateUnbounded<(string, int)>();
+        private readonly Channel<(Utterance Utterance, string SpokenText)> toRecognize = Channel.CreateUnbounded<(Utterance, string)>();
 
         private Task warmingUp = Task.CompletedTask;
         private bool isWarm;
 
+        private volatile Vocabulary? vocabulary;
         private volatile bool isReading;
+        private volatile bool isListening;
+        private volatile bool isRecognizing;
 
         // counts up when what's waiting to be read isn't wanted any more
         private volatile int turn;
@@ -28,17 +36,23 @@ namespace ZorkML.UI
         /// <param name="speaker">What it's played on, and nothing else is.</param>
         /// <param name="models">The speech models that the player can choose from.</param>
         /// <param name="settings">How to read. The model is one of those.</param>
-        public ReadingVoice(IVoice voice, IPhoneSpeaker speaker, IReadOnlyList<(string Name, VoiceModel Model)> models, VoiceSettings settings)
+        /// <param name="recognizer">What to listen with. Null if the phone has nothing for that.</param>
+        public PhoneVoice(IVoice voice, IPhoneSpeaker speaker, IReadOnlyList<(string Name, VoiceModel Model)> models, VoiceSettings settings,
+            IRecognizer? recognizer = null)
         {
             this.voice = voice;
+            this.recognizer = recognizer;
 
             Models = models;
 
             talk = new VoiceLink(speaker, settings) { Voice = voice };
 
+            talk.Heard += utterance => toRecognize.Writer.TryWrite((utterance, talk.SpokenText));
+
             speaker.Failed += messages.Enqueue;
 
             _ = Task.Run(ReadAsync);
+            _ = Task.Run(RecognizeAsync);
         }
 
         public IReadOnlyList<(string Name, VoiceModel Model)> Models { get; }
@@ -55,13 +69,14 @@ namespace ZorkML.UI
 
         public bool IsReading => isReading;
 
-        public bool IsListening => false;
+        public bool IsListening => isListening;
 
-        public bool CanListen => false;
+        public bool CanListen => recognizer != null;
 
-        public bool IsHearing => false;
+        public bool IsHearing => isListening && (talk.IsHearing || isRecognizing);
 
-        public Vocabulary? Vocabulary => null;
+        /// <summary>Knows every word as a usual one: what the recognizer has trouble with isn't known.</summary>
+        public Vocabulary? Vocabulary => vocabulary;
 
         public Func<string> Prompt { get; set; } = () => "";
 
@@ -84,6 +99,22 @@ namespace ZorkML.UI
 
         public void SetListening(bool isOn)
         {
+            isListening = isOn && CanListen;
+
+            if (isListening)
+            {
+                vocabulary ??= new Vocabulary();
+            }
+        }
+
+        /// <summary>Takes in what the microphone hears: mono, at <see cref="SpeechAudio.SampleRate"/>. Always called on the same
+        /// thread, or at least never on two at a time.</summary>
+        public void Listen(ReadOnlySpan<short> samples)
+        {
+            if (isListening)
+            {
+                talk.Listen(SpeechAudio.ToFloats(MemoryMarshal.AsBytes(samples)));
+            }
         }
 
         public void Read(string text)
@@ -101,16 +132,12 @@ namespace ZorkML.UI
             talk.StopSpeaking();
         }
 
+        /// <summary>Does nothing: a keyboard on the screen makes no noise.</summary>
         public void NoteTyping()
         {
         }
 
-        public bool TryTakeHeard([NotNullWhen(true)] out HeardText? heard)
-        {
-            heard = null;
-
-            return false;
-        }
+        public bool TryTakeHeard([NotNullWhen(true)] out HeardText? heard) => heardTexts.TryDequeue(out heard);
 
         public bool TryTakeMessage([NotNullWhen(true)] out string? message) => messages.TryDequeue(out message);
 
@@ -129,6 +156,40 @@ namespace ZorkML.UI
                 messages.Enqueue(ex.Message);
 
                 isReading = false;
+            }
+        }
+
+        private async Task RecognizeAsync()
+        {
+            await foreach ((Utterance utterance, string spokenText) in toRecognize.Reader.ReadAllAsync())
+            {
+                if (!isListening)
+                {
+                    continue;
+                }
+
+                isRecognizing = true;
+
+                try
+                {
+                    string text = await recognizer!.RecognizeAsync(utterance.Samples, Prompt());
+
+                    bool isOwn = utterance.WhileSpeaking && OwnVoice.IsHeardIn(text, spokenText);
+
+                    // it may have been turned off meanwhile
+                    if (isListening && text.Length > 0 && !isOwn)
+                    {
+                        heardTexts.Enqueue(new HeardText(text, utterance.WhileSpeaking, () => talk.LearnVoice(utterance)));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    messages.Enqueue($"The speech recognizer failed: {ex.Message}");
+                }
+                finally
+                {
+                    isRecognizing = false;
+                }
             }
         }
 

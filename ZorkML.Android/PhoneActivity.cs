@@ -39,11 +39,16 @@ namespace ZorkML.Android
         private readonly Microphone microphone = new();
 
         private AndroidVoice voice = null!;
-        private ReadingVoice reader = null!;
+        private IRecognizer? recognizer;
+        private PhoneVoice phoneVoice = null!;
         private PhoneApp app = null!;
         private LayoutView view = null!;
         private KeyboardLayout content = null!;
         private LineBox lineBox = null!;
+
+        // someone who talks to it, or watches it, doesn't touch it
+        private bool isFromPC;
+        private bool isMicrophoneOn;
 
         private AlertDialog? connectionDialog;
         private AlertDialog? serverDialog;
@@ -62,7 +67,7 @@ namespace ZorkML.Android
 
         public bool IsAskingConnection => connectionDialog?.IsShowing == true;
 
-        public IGameVoice? GameVoice => reader;
+        public IGameVoice? GameVoice => phoneVoice;
 
         public IVoice? OwnVoice => voice;
 
@@ -86,12 +91,18 @@ namespace ZorkML.Android
 
             voice = new AndroidVoice(ApplicationContext!);
 
-            reader = new ReadingVoice(voice, new StreamedSpeaker(), VoiceModels.OnAndroid, VoiceSettings.Of(settings, VoiceModels.OnAndroid));
+            if (OperatingSystem.IsAndroidVersionAtLeast(33) && AndroidRecognizer.IsAvailable(this))
+            {
+                recognizer = new AndroidRecognizer(ApplicationContext!);
+            }
+
+            phoneVoice = new PhoneVoice(voice, new StreamedSpeaker(), VoiceModels.OnAndroid,
+                VoiceSettings.Of(settings, VoiceModels.OnAndroid), recognizer);
 
             app = new PhoneApp(this, view.Layout, settings, new LocalGame(settings, new GameLibrary()));
 
-            microphone.Failed += problem => app.Client.Show(problem);
-            microphone.Heard += samples => app.Client.Write(samples);
+            microphone.Failed += problem => RunOnUiThread(() => app.ShowMicrophoneProblem(problem));
+            microphone.Heard += samples => app.Listen(samples);
             content.KeyboardChanged += app.UpdateScreen;
 
             SetContentView(content);
@@ -121,6 +132,8 @@ namespace ZorkML.Android
 
             // not waited for: it may be in the middle of a sentence
             _ = Task.Run(voice.Dispose);
+
+            recognizer?.Dispose();
 
             base.OnDestroy();
         }
@@ -167,13 +180,16 @@ namespace ZorkML.Android
 
         public void PrepareScreen(bool isDisplayOnly, bool isFromPC, bool isLight)
         {
-            // someone who types touches it often enough
-            view.KeepScreenOn = isFromPC;
+            this.isFromPC = isFromPC;
+
+            UpdateScreenOn();
 
             content.ApplyTheme(view.Layout.Theme);
 
             ShowSystemBars(isLight);
         }
+
+        private void UpdateScreenOn() => view.KeepScreenOn = isFromPC || isMicrophoneOn;
 
         /// <summary>Gives the system's bars, which are over the app's background, symbols that can be seen there.</summary>
         private void ShowSystemBars(bool isLight)
@@ -226,7 +242,7 @@ namespace ZorkML.Android
             }
             else
             {
-                app.Client.Show("ZorkML can't hear you without the microphone. Allow it in Android's settings for the app.");
+                app.ShowMicrophoneProblem("ZorkML can't hear you without the microphone. Allow it in Android's settings for the app.");
             }
         }
 
@@ -235,10 +251,21 @@ namespace ZorkML.Android
             if (MayListen)
             {
                 microphone.Start();
+
+                isMicrophoneOn = true;
+
+                UpdateScreenOn();
             }
         }
 
-        public void StopMicrophone() => microphone.Stop();
+        public void StopMicrophone()
+        {
+            microphone.Stop();
+
+            isMicrophoneOn = false;
+
+            UpdateScreenOn();
+        }
 
         /// <summary>Has the player choose a story file, with Android's file picker.</summary>
         public void ChooseStory()

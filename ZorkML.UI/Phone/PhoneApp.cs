@@ -191,12 +191,44 @@ namespace ZorkML.UI
             screen?.ArrangeMap(settings.IsMapShown, IsTyping && platform.IsKeyboardOpen);
         }
 
+        /// <summary>Whether what the player says is wanted: by the PC, or by the game here.</summary>
+        private bool IsMicrophoneWanted => IsFromPC ? !IsDisplayOnly && !IsTyping : platform.GameVoice?.IsListening == true;
+
         /// <summary>Listens, if this is the time for it. To be called when the app is allowed to, too.</summary>
         public void StartMicrophone()
         {
-            if (isVisible && IsFromPC && !IsDisplayOnly && !IsTyping)
+            if (isVisible && IsMicrophoneWanted)
             {
                 platform.StartMicrophone();
+            }
+        }
+
+        /// <summary>To be called when the microphone can't be used.</summary>
+        /// <param name="problem">What to tell the player.</param>
+        public void ShowMicrophoneProblem(string problem)
+        {
+            if (IsFromPC)
+            {
+                Client.Show(problem);
+
+                return;
+            }
+
+            SetListening(false);
+
+            AddNote($"({problem})");
+        }
+
+        /// <summary>Passes on what the platform's microphone hears, on its thread.</summary>
+        public void Listen(short[] samples)
+        {
+            if (IsFromPC)
+            {
+                Client.Write(samples);
+            }
+            else
+            {
+                (platform.GameVoice as PhoneVoice)?.Listen(samples);
             }
         }
 
@@ -300,7 +332,7 @@ namespace ZorkML.UI
 
             ShowTextBox();
 
-            if (IsFromPC && !IsDisplayOnly && !IsTyping)
+            if (IsMicrophoneWanted)
             {
                 platform.AskForMicrophone();
             }
@@ -412,6 +444,17 @@ namespace ZorkML.UI
             platform.GameVoice?.SetListening(isOn);
 
             Game.SaveSettings();
+
+            if (IsMicrophoneWanted)
+            {
+                platform.AskForMicrophone();
+
+                StartMicrophone();
+            }
+            else
+            {
+                platform.StopMicrophone();
+            }
         }
 
         /// <summary>Plays a game here, or goes over to the PC's.</summary>
@@ -476,7 +519,7 @@ namespace ZorkML.UI
         /// <summary>Makes the options for reading a game that's played here. A PC's game has its own.</summary>
         private VoiceOptions? CreateVoiceOptions()
         {
-            if (IsFromPC || platform.GameVoice is not ReadingVoice reader)
+            if (IsFromPC || platform.GameVoice is not PhoneVoice reader)
             {
                 return null;
             }
