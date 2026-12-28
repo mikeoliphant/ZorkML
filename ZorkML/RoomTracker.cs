@@ -1,5 +1,8 @@
 namespace ZorkML
 {
+    /// <summary>What a <see cref="RoomTracker"/> has learned, to go on from in another run of the game.</summary>
+    public record KeptRooms(ushort Player, int RoomDepth, ushort NamedRoom);
+
     /// <summary>
     /// Works out which room the player is in from the object tree, for games of any version: V1-3 games keep the
     /// location in global 0, but later ones keep it wherever they like. Every game keeps the player inside the room
@@ -64,6 +67,22 @@ namespace ZorkML
                 List<ushort> chain = Chain(player, Parent);
 
                 return roomDepth < chain.Count ? chain[roomDepth] : namedRoom;
+            }
+        }
+
+        public KeptRooms Keep() => new(player, roomDepth, namedRoom);
+
+        public void Restore(KeptRooms kept)
+        {
+            player = kept.Player;
+            roomDepth = kept.RoomDepth;
+            namedRoom = kept.NamedRoom;
+
+            votes.Clear();
+
+            if (player != 0)
+            {
+                votes[player] = 1;
             }
         }
 

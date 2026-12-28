@@ -59,6 +59,10 @@ namespace ZorkML.UILayout
         private int tailCursor = -1;
         private float blinkSecs;
 
+        // how far it was dragged that hasn't been scrolled yet
+        private float dragged;
+        private float lastDragY;
+
         public ConsoleView()
         {
             TextFont = Layout.Current.Theme.Font;
@@ -314,6 +318,66 @@ namespace ZorkML.UILayout
             SetTopLine(followEnd ? FollowTopLine : topLine);
 
             UpdateScrollBar();
+        }
+
+        /// <summary>Whether dragging the text scrolls it, as on a touch screen.</summary>
+        public bool ScrollsByDragging { get; set; }
+
+        public override bool HandleTouch(in Touch touch)
+        {
+            if (!ScrollsByDragging)
+            {
+                return base.HandleTouch(touch);
+            }
+
+            switch (touch.TouchState)
+            {
+                case ETouchState.Pressed:
+                    CaptureTouch(touch);
+
+                    lastDragY = touch.Position.Y;
+                    dragged = 0;
+                    break;
+
+                case ETouchState.Moved:
+                    if (HaveTouchCapture && touch.TouchID == CapturedTouchID)
+                    {
+                        dragged += lastDragY - touch.Position.Y;
+                        lastDragY = touch.Position.Y;
+
+                        ScrollDragged();
+                    }
+
+                    break;
+
+                case ETouchState.Released:
+                case ETouchState.Invalid:
+                    if (HaveTouchCapture)
+                    {
+                        ReleaseTouch();
+                    }
+
+                    break;
+            }
+
+            return true;
+        }
+
+        private void ScrollDragged()
+        {
+            float lineHeight = LineHeight;
+
+            while (dragged >= lineHeight)
+            {
+                ScrollForward();
+                dragged -= lineHeight;
+            }
+
+            while (dragged <= -lineHeight)
+            {
+                ScrollBackward();
+                dragged += lineHeight;
+            }
         }
 
         public override bool HandleMouseWheel(int delta)

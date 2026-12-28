@@ -4,7 +4,7 @@ namespace ZorkML.UILayout
 {
     /// <summary>
     /// Finds games on IFDB: a search, what it found, and what there is on the selected one, with a button that downloads it to
-    /// the games folder, and then plays it.
+    /// the games folder, and then plays it. In a narrow window, as on a phone, it's either the list or the selected game.
     /// </summary>
     /// <remarks>
     /// Everything from the network comes from tasks that <see cref="HandleInput"/> looks at each frame. A task that isn't wanted
@@ -14,11 +14,20 @@ namespace ZorkML.UILayout
     {
         // around the dialog, which takes the rest of the window
         private const float Margins = 24;
+        private const float NarrowMargins = 6;
+
+        // with less than this, there's no room for the list and a game side by side
+        private const float MinWidthForBoth = 640;
+
+        // with less than this, such as a phone held sideways, everything has to be small
+        private const float MinUsualHeight = 500;
 
         // the list's part of the width, until the divider is dragged
         private const float ListShare = 0.4f;
 
         private const float CoverSize = 150;
+        private const float NarrowCoverSize = 100;
+        private const float LowCoverSize = 80;
 
         // fits most file names
         private const float StoryListWidth = 280;
@@ -36,6 +45,18 @@ namespace ZorkML.UILayout
         private readonly FoundGameList list;
         private readonly FittedTextBlock status;
         private readonly TextButton moreButton;
+
+        private readonly HorizontalStack searchRow;
+        private readonly TextButton backButton;
+        private readonly VerticalStack contents;
+        private readonly SplitPanel split;
+        private readonly VerticalStack found;
+        private readonly Dock right;
+
+        // whether there's no room for both sides, and if so, whether it's the game that shows; null before the first time
+        private bool? isNarrow;
+        private bool isLow;
+        private bool isGameShown;
 
         private readonly VerticalStack details;
         private readonly CoverView cover;
@@ -83,15 +104,13 @@ namespace ZorkML.UILayout
 
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             VerticalAlignment = EVerticalAlignment.Stretch;
-            Margin = new LayoutPadding(Margins);
-
             searchBox = new TextBox(200)
             {
                 Prompt = "Find games",
                 EnterAction = () => Search(),
             };
 
-            HorizontalStack searchRow = new()
+            searchRow = new HorizontalStack
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 ChildSpacing = 8,
@@ -101,7 +120,16 @@ namespace ZorkML.UILayout
             searchRow.Children.Add(searchBox);
             searchRow.Children.Add(new TextButton("Search", () => Search()) { ToolTip = "Search IFDB. Leave the box empty for the best rated games" });
 
-            list = new FoundGameList { SelectAction = _ => ShowSelected() };
+            backButton = new TextButton("Back to the List", ShowList) { Visible = false };
+
+            list = new FoundGameList
+            {
+                SelectAction = _ =>
+                {
+                    ShowSelected();
+                    ShowGame();
+                },
+            };
 
             status = CreateLine(theme.SmallFont, theme.MutedText);
             status.VerticalAlignment = EVerticalAlignment.Center;
@@ -119,7 +147,7 @@ namespace ZorkML.UILayout
             VerticalScrollBarWithArrows listBar = new();
             list.SetScrollBar(listBar.ScrollBar);
 
-            VerticalStack found = new()
+            found = new VerticalStack
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Stretch,
@@ -159,6 +187,7 @@ namespace ZorkML.UILayout
             {
                 TextFont = Layout.Current.GetFont("GameFont"),
                 PausesForUnread = false,
+                ScrollsByDragging = true,
                 Margin = new LayoutPadding(6, 4),
             };
 
@@ -207,22 +236,25 @@ namespace ZorkML.UILayout
             details.Children.Add(note);
 
             // the divider stays while there are no details
-            Dock right = new();
+            right = new Dock();
             right.Children.Add(details);
 
-            VerticalStack contents = new()
+            contents = new VerticalStack
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Stretch,
                 ChildSpacing = 10,
             };
             contents.Children.Add(searchRow);
-            contents.Children.Add(new HorizontalSplitPanel(found, right)
+            contents.Children.Add(backButton);
+
+            split = new HorizontalSplitPanel(found, right)
             {
                 DefaultShare = ListShare,
                 MinFirstSize = 220,
                 MinSecondSize = 320,
-            });
+            };
+            contents.Children.Add(split);
 
             SetContents(contents);
 
@@ -233,9 +265,65 @@ namespace ZorkML.UILayout
         {
             base.Opened();
 
+            Arrange();
+
             Search();
 
-            searchBox.Focus();
+            // there, a tap on it opens the system's keyboard
+            if (!OperatingSystem.IsAndroid())
+            {
+                searchBox.Focus();
+            }
+        }
+
+        /// <summary>Fits everything to the window's width, and height, if they have changed much, as when a phone is turned.</summary>
+        private void Arrange()
+        {
+            bool isNarrowNow = Layout.Current.Bounds.Width < MinWidthForBoth;
+            bool isLowNow = Layout.Current.Bounds.Height < MinUsualHeight;
+
+            if (isNarrowNow == isNarrow && isLowNow == isLow)
+            {
+                return;
+            }
+
+            isNarrow = isNarrowNow;
+            isLow = isLowNow;
+
+            float coverSize = isLow ? LowCoverSize : isNarrowNow ? NarrowCoverSize : CoverSize;
+
+            Margin = new LayoutPadding(isNarrowNow || isLow ? NarrowMargins : Margins);
+            cover.DesiredWidth = coverSize;
+            cover.DesiredHeight = coverSize;
+
+            ShowSides();
+        }
+
+        /// <summary>Shows the selected game, where there's only room for that or the list.</summary>
+        private void ShowGame()
+        {
+            isGameShown = true;
+
+            ShowSides();
+        }
+
+        private void ShowList()
+        {
+            isGameShown = false;
+
+            ShowSides();
+        }
+
+        private void ShowSides()
+        {
+            bool isOnlyGame = isNarrow == true && isGameShown;
+
+            searchRow.Visible = !isOnlyGame;
+            backButton.Visible = isOnlyGame;
+            found.Visible = !isOnlyGame;
+            right.Visible = isNarrow != true || isGameShown;
+
+            Layout.Current.UpdateLayout();
         }
 
         public override void Exit()
@@ -249,10 +337,26 @@ namespace ZorkML.UILayout
 
         public override void HandleInput(InputManager inputManager)
         {
+            Arrange();
+
+            // first back to the list, then out
+            if (isNarrow == true && isGameShown && inputManager.WasPressed("Cancel"))
+            {
+                ShowList();
+
+                return;
+            }
+
             // the search box gives up the focus as it takes Enter
             bool isTyping = Layout.Current.FocusedElement != null;
 
             base.HandleInput(inputManager);
+
+            // the system's keyboard, which has no Enter for the box
+            if (OperatingSystem.IsAndroid() && searchBox.GetText() != words)
+            {
+                Search();
+            }
 
             TakeResults();
 

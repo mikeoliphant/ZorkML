@@ -1,18 +1,24 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Database;
 using Android.OS;
+using Android.Provider;
 using Android.Runtime;
 using Android.Views;
 using UILayout;
+using ZorkML.UILayout;
 using ZorkML.Voice;
+using AndroidUri = Android.Net.Uri;
 using Manifest = Android.Manifest;
 
 namespace ZorkML.Android
 {
     /// <summary>
-    /// The app. It listens as long as it's on the screen, which it keeps on; in the background it hears nothing. The player can
-    /// also type, and then it doesn't listen at all. On a TV, or if the player wants, it only shows the game: the text and the map.
+    /// The app. It plays games on the phone itself, by typing, and goes on where the player left them. It can also play from the PC:
+    /// then it listens as long as it's on the screen, which it keeps on; in the background it hears nothing. The player can also
+    /// type there, and then it doesn't listen at all. On a TV, or if the player wants, it only shows the PC's game: the text and the
+    /// map.
     /// </summary>
     [Activity(
         Label = "@string/app_name",
@@ -29,6 +35,18 @@ namespace ZorkML.Android
         private const string VoiceSetting = "voice";
         private const string DisplayOnlySetting = "displayOnly";
         private const string TypingSetting = "typing";
+        private const string FromPCSetting = "fromPC";
+        private const string GameSetting = "game";
+        private const string MapSetting = "map";
+        private const string LightModeSetting = "lightMode";
+
+        private const int OpenGameRequest = 1;
+
+        // for a story file to be read, with its extras; a Blorb with much sound can be some tens of megabytes
+        private const int MaxFileSize = 128 << 20;
+
+        // for a game to end, when the app does
+        private static readonly TimeSpan MaxEndTime = TimeSpan.FromSeconds(2);
 
         private readonly Microphone microphone = new();
 
@@ -38,9 +56,17 @@ namespace ZorkML.Android
         private VoiceClient client = null!;
         private LayoutView view = null!;
         private KeyboardLayout content = null!;
+        private LineBox lineBox = null!;
+        private GameLibrary library = null!;
+
+        private readonly IfdbClient ifdb = new();
 
         // null while the device only shows the game
-        private PhoneScreen? screen;
+        private StoryScreen? screen;
+
+        // the game that's played on the phone itself, if there is one, and its path
+        private GameRunner? runner;
+        private string? gamePath;
 
         private bool isVisible;
 
@@ -59,8 +85,16 @@ namespace ZorkML.Android
         /// <summary>Whether this device only shows the game: a TV, unless the player wants something else.</summary>
         private bool IsDisplayOnly => Settings.GetBoolean(DisplayOnlySetting, IsTv);
 
-        /// <summary>Whether the player types, and doesn't talk.</summary>
-        private bool IsTyping => !IsDisplayOnly && Settings.GetBoolean(TypingSetting, false);
+        /// <summary>Whether it's the PC that plays the game.</summary>
+        private bool IsFromPC => IsDisplayOnly || Settings.GetBoolean(FromPCSetting, false);
+
+        /// <summary>Whether the player types, and doesn't talk, while playing from the PC.</summary>
+        private bool IsTypingToPC => IsFromPC && !IsDisplayOnly && Settings.GetBoolean(TypingSetting, false);
+
+        /// <summary>Whether there's something to type into.</summary>
+        private bool IsTyping => IsFromPC ? IsTypingToPC : runner is { IsFinished: false };
+
+        private bool IsLightMode => Settings.GetBoolean(LightModeSetting, false);
 
         protected override void OnCreate(Bundle? savedInstanceState)
         {
@@ -69,13 +103,19 @@ namespace ZorkML.Android
             microphone.Failed += problem => client.Show(problem);
             microphone.Heard += samples => client.Write(samples);
 
-            view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneActivity).Assembly }) { KeepScreenOn = true };
+            view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneActivity).Assembly }) ;
 
-            LineBox lineBox = new(this, view.Layout.Theme, () => client.WantsKey, line => client.SendLine(line), key => client.SendKey(key),
-                () => SetTyping(false));
+            library = new GameLibrary();
+
+            lineBox = new LineBox(this, () => IsFromPC ? client.WantsKey : runner is { WantsKey: true }, SendLine, SendKey, () => SetTyping(false));
 
             content = new KeyboardLayout(this, view, lineBox);
             content.KeyboardChanged += UpdateScreen;
+
+            if (!IsFromPC && Settings.GetString(GameSetting, "") is { Length: > 0 } lastGame && File.Exists(lastGame))
+            {
+                StartRunner(lastGame);
+            }
 
             // only now: the screen's elements need the images, which the view loads
             CreateScreen();
@@ -88,6 +128,22 @@ namespace ZorkML.Android
         {
             // little changes there, and a TV's GPU can be slow
             view.Host.RedrawOnlyWhenDirty = IsDisplayOnly;
+
+            // someone who types touches it often enough
+            view.KeepScreenOn = IsFromPC;
+
+            // first: what's made below takes them
+            (IsLightMode ? ThemeColors.Light : ThemeColors.Dark).ApplyTo(view.Layout.Theme);
+            StoryText.IsLight = IsLightMode;
+            content.ApplyTheme(view.Layout.Theme);
+            ShowSystemBars();
+
+            if (!IsFromPC)
+            {
+                CreateLocalScreen();
+
+                return;
+            }
 
             if (IsDisplayOnly)
             {
@@ -110,7 +166,7 @@ namespace ZorkML.Android
             client = new VoiceClient(speaker, pcSpeaker)
             {
                 Settings = VoiceSettings.Parse(Settings.GetString(VoiceSetting, "") ?? "") ?? new VoiceSettings(),
-                IsTyping = IsTyping,
+                IsTyping = IsTypingToPC,
             };
 
             WatchConnection();
@@ -118,7 +174,7 @@ namespace ZorkML.Android
             speaker.Failed += client.Show;
             pcSpeaker.Failed += client.Show;
 
-            screen = new PhoneScreen(client, () => Address, AskConnection, () => SetTyping(true), SetVoice, GetMapShare, SetMapShare);
+            screen = new PhoneScreen(CreateBar(GameList.LastValue), client, () => Address, AskConnection, () => SetTyping(true), SetVoice, GetMapShare, SetMapShare);
             view.Layout.RootUIElement = screen;
 
             ShowLineBox();
@@ -127,6 +183,288 @@ namespace ZorkML.Android
             {
                 AskForMicrophone();
             }
+        }
+
+        /// <summary>Gives the system's bars, which are over the app's background, symbols that can be seen there.</summary>
+        private void ShowSystemBars()
+        {
+            if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                return;
+            }
+
+            const int both = (int)(WindowInsetsControllerAppearance.LightStatusBars | WindowInsetsControllerAppearance.LightNavigationBars);
+
+            // makes the window's contents, which has the controller
+            _ = Window!.DecorView;
+
+            Window.InsetsController?.SetSystemBarsAppearance(IsLightMode ? both : 0, both);
+        }
+
+        private void CreateLocalScreen()
+        {
+            // it stays unconnected
+            client = new VoiceClient();
+
+            // it may have been on another screen before
+            runner?.ShowAgain();
+
+            screen = new LocalScreen(CreateBar(gamePath), library, runner, ShowLineBox, IsLightMode, GetMapShare, SetMapShare);
+            view.Layout.RootUIElement = screen;
+
+            ShowLineBox();
+        }
+
+        private PhoneBar CreateBar(string? shownGame) =>
+            new(library, shownGame, new PhoneActions(ChangeGame, FindGames, OpenGame, ShowMap, ShowSettings));
+
+        /// <summary>Plays a game on the phone, or goes over to the PC's.</summary>
+        private void ChangeGame(string path)
+        {
+            bool isFromPC = path == GameList.LastValue;
+
+            using ISharedPreferencesEditor editor = Settings.Edit()!;
+
+            editor.PutBoolean(FromPCSetting, isFromPC);
+
+            if (!isFromPC)
+            {
+                editor.PutString(GameSetting, path);
+            }
+
+            editor.Apply();
+
+            if (isFromPC)
+            {
+                // its place is kept
+                runner?.Stop(MaxEndTime);
+                runner = null;
+                gamePath = null;
+            }
+            else
+            {
+                StartRunner(path);
+            }
+
+            lineBox.Clear();
+
+            ChangeUse();
+
+            if (isFromPC && isVisible)
+            {
+                Connect();
+            }
+        }
+
+        private void StartRunner(string path)
+        {
+            GameRunner? previous = runner;
+
+            gamePath = path;
+            runner = new GameRunner { KeepsPlace = true };
+            runner.Start(path, null, previous: previous);
+        }
+
+        private bool SendLine(string line)
+        {
+            if (IsFromPC)
+            {
+                return client.SendLine(line);
+            }
+
+            if (runner is not { IsBusy: false, IsFinished: false })
+            {
+                return false;
+            }
+
+            runner.Submit(line);
+
+            return true;
+        }
+
+        private void SendKey(string key)
+        {
+            if (IsFromPC)
+            {
+                client.SendKey(key);
+
+                return;
+            }
+
+            runner?.Submit(key);
+        }
+
+        private void FindGames()
+        {
+            content.CloseKeyboard();
+
+            view.Layout.ShowPopup(new FindGamesDialog(ifdb, library, ChangeGame));
+        }
+
+        /// <summary>Has the player choose a story file, with Android's file picker.</summary>
+        private void OpenGame()
+        {
+            Intent intent = new(Intent.ActionOpenDocument);
+
+            intent.AddCategory(Intent.CategoryOpenable);
+
+            // Android has no type for these files
+            intent.SetType("*/*");
+
+            try
+            {
+                StartActivityForResult(intent, OpenGameRequest);
+            }
+            catch (ActivityNotFoundException)
+            {
+                view.Layout.ShowContinuePopup("This device has no app to choose a file with.");
+            }
+        }
+
+        protected override void OnActivityResult(int requestCode, [GeneratedEnum] Result resultCode, Intent? data)
+        {
+            base.OnActivityResult(requestCode, resultCode, data);
+
+            if (requestCode == OpenGameRequest && resultCode == Result.Ok && data?.Data is AndroidUri file)
+            {
+                _ = AddGameAsync(file);
+            }
+        }
+
+        /// <summary>Copies a story file, or a zip with one, to the games on the phone, and plays it.</summary>
+        private async Task AddGameAsync(AndroidUri file)
+        {
+            string problem;
+
+            try
+            {
+                IReadOnlyList<string> stories = await Task.Run(() => AddGame(file));
+
+                // another activity can have taken over meanwhile
+                if (IsDestroyed)
+                {
+                    return;
+                }
+
+                if (stories.Count == 1)
+                {
+                    ChangeGame(stories[0]);
+                }
+                else
+                {
+                    view.Layout.ShowContinuePopup($"{stories.Count} games were added. Choose one at the top.");
+                }
+
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Java.IO.IOException or Java.Lang.SecurityException)
+            {
+                problem = ex.Message;
+            }
+
+            if (!IsDestroyed)
+            {
+                view.Layout.ShowContinuePopup($"The game couldn't be added.\n{problem}");
+            }
+        }
+
+        private IReadOnlyList<string> AddGame(AndroidUri file)
+        {
+            string name = NameOf(file);
+
+            using Stream source = ContentResolver!.OpenInputStream(file) ?? throw new IOException("The file can't be read.");
+            using MemoryStream contents = new();
+
+            byte[] buffer = new byte[1 << 16];
+            int count;
+
+            while ((count = source.Read(buffer)) > 0)
+            {
+                contents.Write(buffer, 0, count);
+
+                if (contents.Length > MaxFileSize)
+                {
+                    throw new IOException("The file is too large.");
+                }
+            }
+
+            GameInstaller installer = new(library);
+
+            if (GameArchive.IsZip(contents.ToArray()))
+            {
+                return installer.Install(new GameInfo(Path.GetFileNameWithoutExtension(name), "", null), name, contents.ToArray(), null, null);
+            }
+
+            // for its name, and to find out whether it's there already
+            string folder = Path.Combine(CacheDir!.AbsolutePath, $"add-{Guid.NewGuid():N}");
+            string copy = Path.Combine(folder, FileNames.MakeSafe(name));
+
+            Directory.CreateDirectory(folder);
+
+            try
+            {
+                File.WriteAllBytes(copy, contents.ToArray());
+
+                return [installer.InstallCopy(copy)];
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        /// <summary>What a file that the player chose is called.</summary>
+        private string NameOf(AndroidUri file)
+        {
+            using ICursor? cursor = ContentResolver!.Query(file, [IOpenableColumns.DisplayName], null, null, null);
+
+            return cursor?.MoveToFirst() == true && cursor.GetString(0) is { Length: > 0 } name ? name : "Game";
+        }
+
+        /// <summary>Shows the map or hides it, and remembers it.</summary>
+        private void ShowMap(bool isShown)
+        {
+            using ISharedPreferencesEditor editor = Settings.Edit()!;
+
+            editor.PutBoolean(MapSetting, isShown);
+            editor.Apply();
+
+            // there's no room for both; a tap on the text box brings the keyboard back
+            if (isShown && content.IsKeyboardOpen)
+            {
+                content.CloseKeyboard();
+            }
+
+            UpdateScreen();
+        }
+
+        private void ShowSettings()
+        {
+            content.CloseKeyboard();
+
+            PhoneSettingsDialog? dialog = null;
+
+            dialog = new PhoneSettingsDialog(IsLightMode, isLight =>
+            {
+                using ISharedPreferencesEditor editor = Settings.Edit()!;
+
+                editor.PutBoolean(LightModeSetting, isLight);
+                editor.Apply();
+
+                // everything is made again, in the other colors
+                dialog!.Exit();
+
+                ChangeUse();
+
+                if (isVisible && IsFromPC)
+                {
+                    Connect();
+                }
+
+                ShowSettings();
+            });
+
+            view.Layout.ShowPopup(dialog);
         }
 
         private void AskForMicrophone()
@@ -167,12 +505,36 @@ namespace ZorkML.Android
             // for when the app comes back: the keyboard is there again
             Window!.SetSoftInputMode(SoftInput.AdjustResize | (IsTyping ? SoftInput.StateAlwaysVisible : SoftInput.StateAlwaysHidden));
 
+            lineBox.CanTalk = IsFromPC;
+
             content.ShowLineBox(IsTyping);
 
             UpdateScreen();
         }
 
-        private void UpdateScreen() => screen?.SetTyping(IsTyping, IsTyping && content.IsKeyboardOpen);
+        private void UpdateScreen()
+        {
+            (screen as PhoneScreen)?.SetTyping(IsTyping);
+
+            screen?.ArrangeMap(Settings.GetBoolean(MapSetting, true), IsTyping && content.IsKeyboardOpen);
+        }
+
+        // Closes what's open in the layout, as Escape does on a PC, before it leaves the app
+        // (Newer versions of Android have another way, which the manifest turns off for now.)
+#pragma warning disable CS0672, CA1422
+        public override void OnBackPressed()
+        {
+            if (view.Layout.ActiveUIElement != view.Layout.RootUIElement)
+            {
+                view.Host.Key(InputKey.Escape, true);
+                view.Host.Key(InputKey.Escape, false);
+
+                return;
+            }
+
+            base.OnBackPressed();
+        }
+#pragma warning restore CS0672, CA1422
 
         // The OK button of a remote control, which UILayout leaves to the app. When it's pressed, not released: the release of the
         // one that closes the dialog must not open it again.
@@ -214,6 +576,8 @@ namespace ZorkML.Android
             connectionDialog?.Dismiss();
             serverDialog?.Dismiss();
 
+            runner?.Stop(MaxEndTime);
+
             view.Close();
             speaker?.Dispose();
 
@@ -237,7 +601,7 @@ namespace ZorkML.Android
 
         private void StartMicrophone()
         {
-            if (isVisible && !IsDisplayOnly && !IsTyping && CheckSelfPermission(Manifest.Permission.RecordAudio) == Permission.Granted)
+            if (isVisible && IsFromPC && !IsDisplayOnly && !IsTyping && CheckSelfPermission(Manifest.Permission.RecordAudio) == Permission.Granted)
             {
                 microphone.Start();
             }
@@ -276,6 +640,11 @@ namespace ZorkML.Android
 
         private void Connect()
         {
+            if (!IsFromPC)
+            {
+                return;
+            }
+
             offeredServers = "";
 
             client.Connect(Address);
@@ -348,6 +717,9 @@ namespace ZorkML.Android
             using ISharedPreferencesEditor editor = Settings.Edit()!;
 
             editor.PutBoolean(DisplayOnlySetting, isDisplayOnly);
+
+            // it was the PC's game before, and stays that
+            editor.PutBoolean(FromPCSetting, true);
             editor.Apply();
 
             if (isOtherUse)

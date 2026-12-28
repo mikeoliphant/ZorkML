@@ -118,6 +118,16 @@ namespace ZorkML
             return lines.All(line => line.Length == 0) ? [] : lines;
         }
 
+        /// <summary>All of its lines, also blank ones, for <see cref="Restore"/>.</summary>
+        public string[] Keep() => [.. rows.Select(row => new string(row).TrimEnd())];
+
+        /// <summary>Makes it as high as it was, with what was in it.</summary>
+        public void Restore(IReadOnlyList<string> lines)
+        {
+            rows.Clear();
+            rows.AddRange(lines.Select(line => line.PadRight(width)[..width].ToCharArray()));
+        }
+
         private char[] BlankRow()
         {
             char[] row = new char[width];

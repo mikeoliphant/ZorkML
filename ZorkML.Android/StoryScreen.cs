@@ -1,0 +1,156 @@
+using UILayout;
+using ZorkML.UILayout;
+
+namespace ZorkML.Android
+{
+    /// <summary>
+    /// What the phone's screens have in common: the bar at the top, the game's status line, and the map and the story so far under
+    /// it. The map is above the story, or beside it when the phone is held sideways. It makes room for the keyboard, and the
+    /// player can hide it.
+    /// </summary>
+    public abstract class StoryScreen : VerticalStack
+    {
+        // the strip between the map and the story, to drag with a finger
+        private const float DividerSize = 24;
+
+        // the map's part of the height, or of the width
+        private const float MapShareAbove = 0.35f;
+        private const float MapShareBeside = 0.45f;
+
+        private readonly Func<bool, float?> getMapShare;
+        private readonly Action<bool, float?> setMapShare;
+        private readonly UpperWindowView upperWindow;
+
+        private SplitPanel split;
+        private bool isMapBeside;
+        private bool isMapWanted = true;
+        private bool isKeyboardOpen;
+
+        /// <param name="getMapShare">How much of the room the player gave the map, or null if they left it: beside the story (true),
+        /// or above it.</param>
+        /// <param name="setMapShare">Remembers that.</param>
+        protected StoryScreen(PhoneBar bar, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
+        {
+            this.getMapShare = getMapShare;
+            this.setMapShare = setMapShare;
+
+            Bar = bar;
+
+            Layout layout = Layout.Current;
+            UITheme theme = layout.Theme;
+
+            HorizontalAlignment = EHorizontalAlignment.Stretch;
+            VerticalAlignment = EVerticalAlignment.Stretch;
+            BackgroundColor = theme.Background;
+            Padding = new LayoutPadding(12);
+            ChildSpacing = 8;
+
+            StoryConsole = new TouchConsoleView
+            {
+                TextFont = layout.GetFont("GameFont"),
+                PauseText = "Swipe up for more",
+            };
+
+            Map = new MapView { BackgroundColor = theme.Background };
+
+            // the game's status line; hidden while there's none
+            upperWindow = new UpperWindowView(layout.GetFont("MonoFont"), layout.GetFont("SmallMonoFont"))
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                Padding = new LayoutPadding(8, 4),
+                BackgroundColor = theme.Surface,
+                Visible = false,
+            };
+
+            split = CreateSplit();
+
+            Children.Add(bar);
+            Children.Add(upperWindow);
+            Children.Add(split);
+        }
+
+        public PhoneBar Bar { get; }
+
+        protected TouchConsoleView StoryConsole { get; }
+
+        protected MapView Map { get; }
+
+        /// <summary>Shows the map or not, as the player wants it, but never with the keyboard: there's no room for both.</summary>
+        public void ArrangeMap(bool isMapWanted, bool isKeyboardOpen)
+        {
+            this.isMapWanted = isMapWanted;
+            this.isKeyboardOpen = isKeyboardOpen;
+
+            bool isShown = isMapWanted && !isKeyboardOpen;
+
+            Bar.SetMapShown(isShown);
+
+            if (Map.Visible == isShown)
+            {
+                return;
+            }
+
+            Map.Visible = isShown;
+
+            split.UpdateContentLayout();
+            split.InvalidateVisual();
+        }
+
+        private SplitPanel CreateSplit()
+        {
+            // reading goes from left to right, and from the map to the story below it
+            SplitPanel panel = isMapBeside ? new HorizontalSplitPanel(StoryConsole, Map) : new VerticalSplitPanel(Map, StoryConsole);
+            bool isBeside = isMapBeside;
+
+            // the panel counts from the left, where the story is
+            float? toPanel(float? share) => isBeside ? 1 - share : share;
+
+            panel.DividerSize = DividerSize;
+            panel.DefaultShare = toPanel(isBeside ? MapShareBeside : MapShareAbove);
+            panel.Share = toPanel(getMapShare(isBeside));
+            panel.ShareChanged = () => setMapShare(isBeside, toPanel(panel.Share));
+
+            return panel;
+        }
+
+        /// <summary>Puts the map where there's room for it, when the phone was turned.</summary>
+        private void PlaceMap()
+        {
+            bool isWide = LayoutBounds.Width > LayoutBounds.Height;
+
+            // the keyboard can make any screen wide
+            if (isWide == isMapBeside || isKeyboardOpen)
+            {
+                return;
+            }
+
+            isMapBeside = isWide;
+
+            int index = Children.IndexOf(split);
+
+            split = CreateSplit();
+            Children[index] = split;
+
+            UpdateContentLayout();
+            InvalidateVisual();
+        }
+
+        /// <summary>Shows the top of the game's screen.</summary>
+        protected void ShowUpperWindow(string[] lines)
+        {
+            // a change in its height moves everything below it
+            if (upperWindow.SetLines(lines))
+            {
+                UpdateContentLayout();
+                InvalidateVisual();
+            }
+        }
+
+        public override void HandleInput(InputManager inputManager)
+        {
+            base.HandleInput(inputManager);
+
+            PlaceMap();
+        }
+    }
+}

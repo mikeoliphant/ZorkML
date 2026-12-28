@@ -53,8 +53,12 @@ namespace ZorkML
             ?? throw new MissingMethodException("UndoState", "Restore");
 
         private readonly string storyPath;
+        private readonly bool canSave;
 
         private ZGame? copy;
+
+        // for the copy's SAVE; otherwise null, so that it can't
+        private string? savePath;
 
         // where the copy's code waits for an ordinary command. At any other prompt (a yes/no question, or what to do
         // after dying), "look" would be taken as the answer.
@@ -69,9 +73,11 @@ namespace ZorkML
         private int textDepth;
 
         /// <param name="storyPath">The story file the player's game is running.</param>
-        public ShadowGame(string storyPath)
+        /// <param name="canSave">Whether <see cref="SaveAsync"/> is going to be used.</param>
+        public ShadowGame(string storyPath, bool canSave = false)
         {
             this.storyPath = storyPath;
+            this.canSave = canSave;
         }
 
         /// <summary>
@@ -95,6 +101,24 @@ namespace ZorkML
             string? shown = await RunInCopyAsync(game, "look", room);
 
             return string.IsNullOrEmpty(shown) ? null : shown;
+        }
+
+        /// <summary>
+        /// Saves the player's game to a file, with the game's own SAVE command, without the game knowing. False if it couldn't be
+        /// done, as for <see cref="AskAsync"/>.
+        /// </summary>
+        public async Task<bool> SaveAsync(ZGame game, string path)
+        {
+            savePath = path;
+
+            try
+            {
+                return await RunInCopyAsync(game, "save") != null && copy is { WasSaved: true };
+            }
+            finally
+            {
+                savePath = null;
+            }
         }
 
         /// <summary>
@@ -207,8 +231,8 @@ namespace ZorkML
 
             await DiscardCopyAsync();
 
-            // it only tries things out: that mustn't save anything, or ask the player for a file
-            copy = new ZGame(storyPath, canSave: false);
+            // it only tries things out: that mustn't save anything (but in SaveAsync), or ask the player for a file
+            copy = new ZGame(storyPath, canSave) { AskForFile = request => Task.FromResult(request.IsSaving ? savePath : null) };
 
             await copy.StartAsync();
 

@@ -13,7 +13,7 @@ namespace ZorkML.Android
 {
     /// <summary>
     /// Where the player types: a text box of Android's own, for its keyboard with everything that has (swiping, dictation), and a
-    /// button to go back to talking. The keyboard stays open from one line to the next.
+    /// button to go back to talking, where there is that. The keyboard stays open from one line to the next.
     /// </summary>
     public class LineBox : LinearLayout
     {
@@ -23,6 +23,7 @@ namespace ZorkML.Android
         private const int CornerRadius = 4;
 
         private readonly EditText edit;
+        private readonly Button talkButton;
         private readonly Func<bool> wantsKey;
         private readonly Func<string, bool> sendLine;
         private readonly Action<string> sendKey;
@@ -31,7 +32,7 @@ namespace ZorkML.Android
         /// <param name="sendLine">Sends a line. If it returns false, the line stays in the box.</param>
         /// <param name="sendKey">Sends a key: a character, or empty for Enter.</param>
         /// <param name="talk">Changes to talking.</param>
-        public LineBox(Context context, UITheme theme, Func<bool> wantsKey, Func<string, bool> sendLine, Action<string> sendKey, Action talk)
+        public LineBox(Context context, Func<bool> wantsKey, Func<string, bool> sendLine, Action<string> sendKey, Action talk)
             : base(context)
         {
             this.wantsKey = wantsKey;
@@ -46,13 +47,9 @@ namespace ZorkML.Android
                 // would cover the whole screen with a text box of its own.
                 InputType = InputTypes.ClassText,
                 ImeOptions = ImeAction.Send | (ImeAction)(ImeFlags.NoExtractUi | ImeFlags.NoFullscreen),
-                Background = CreateBox(theme),
             };
 
             edit.SetSingleLine(true);
-            edit.SetTextColor(ToColor(theme.Text));
-            edit.SetHintTextColor(ToColor(theme.MutedText));
-            edit.SetPadding(ToPixels(BoxPadding), ToPixels(BoxPadding), ToPixels(BoxPadding), ToPixels(BoxPadding));
 
             edit.EditorAction += (_, e) =>
             {
@@ -64,10 +61,9 @@ namespace ZorkML.Android
 
             edit.AfterTextChanged += (_, _) => SendKeyIfWanted();
 
-            Button talkButton = new(context) { Text = "Talk", Background = CreateBox(theme) };
+            talkButton = new Button(context) { Text = "Talk" };
 
             talkButton.SetAllCaps(false);
-            talkButton.SetTextColor(ToColor(theme.Text));
             talkButton.Click += (_, _) => talk();
 
             AddView(edit, new LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
@@ -78,6 +74,30 @@ namespace ZorkML.Android
 
             SetSideInsets(0, 0);
         }
+
+        /// <summary>Whether there's a button to change to talking.</summary>
+        public bool CanTalk
+        {
+            get => talkButton.Visibility == ViewStates.Visible;
+            set => talkButton.Visibility = value ? ViewStates.Visible : ViewStates.Gone;
+        }
+
+        /// <summary>Takes the colors of the theme.</summary>
+        public void ApplyTheme(UITheme theme)
+        {
+            edit.Background = CreateBox(theme);
+            edit.SetTextColor(ToColor(theme.Text));
+            edit.SetHintTextColor(ToColor(theme.MutedText));
+
+            // a new background brings its own
+            edit.SetPadding(ToPixels(BoxPadding), ToPixels(BoxPadding), ToPixels(BoxPadding), ToPixels(BoxPadding));
+
+            talkButton.Background = CreateBox(theme);
+            talkButton.SetTextColor(ToColor(theme.Text));
+        }
+
+        /// <summary>Drops what was typed, as for another game.</summary>
+        public void Clear() => edit.Text = "";
 
         /// <summary>Keeps clear of what's at the screen's sides, in pixels.</summary>
         public void SetSideInsets(int left, int right) =>

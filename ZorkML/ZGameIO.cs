@@ -214,8 +214,12 @@ namespace ZorkML
             return true;
         }
 
+        public string[] KeepUpper() => upper.Keep();
+
+        public void RestoreUpper(IReadOnlyList<string> lines) => upper.Restore(lines);
+
         /// <summary>The status line (V1-3) and the upper window's lines, as shown at the top of the screen.</summary>
-        private string[] UpperLines()
+        public string[] UpperLines()
         {
             string[] lines = upper.Lines();
 

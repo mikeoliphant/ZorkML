@@ -7,17 +7,20 @@ namespace ZorkML.Android
     /// <summary>How the PC's texts look in a console.</summary>
     public static class StoryText
     {
+        /// <summary>Whether the theme has light colors.</summary>
+        public static bool IsLight { get; set; }
+
         /// <summary>For the end of the text: a prompt, or as much room without one, so that the text stays where it is.</summary>
         public static ConsoleSegment Prompt(bool isShown)
         {
-            GameColors colors = GameColors.For(ThemeColors.Of(Layout.Current.Theme), isLight: false);
+            GameColors colors = GameColors.For(ThemeColors.Of(Layout.Current.Theme), IsLight);
 
             return new ConsoleSegment(isShown ? "\n> " : "\n ", colors.Player);
         }
 
         public static void Add(ConsoleView console, VoiceText kind, ZText text)
         {
-            GameColors colors = GameColors.For(ThemeColors.Of(Layout.Current.Theme), isLight: false);
+            GameColors colors = GameColors.For(ThemeColors.Of(Layout.Current.Theme), IsLight);
 
             if (kind == VoiceText.Player)
             {

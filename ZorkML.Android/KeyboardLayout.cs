@@ -25,9 +25,6 @@ namespace ZorkML.Android
 
             Orientation = Orientation.Vertical;
 
-            UIColor background = view.Layout.Theme.Background;
-            SetBackgroundColor(new Color(background.R, background.G, background.B));
-
             lineBox.Visibility = ViewStates.Gone;
 
             AddView(view, new LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
@@ -38,6 +35,17 @@ namespace ZorkML.Android
         public event Action? KeyboardChanged;
 
         public bool IsKeyboardOpen { get; private set; }
+
+        /// <summary>Takes the colors of the theme, for the box too.</summary>
+        public void ApplyTheme(UITheme theme)
+        {
+            SetBackgroundColor(new Color(theme.Background.R, theme.Background.G, theme.Background.B));
+
+            lineBox.ApplyTheme(theme);
+        }
+
+        /// <summary>Closes the keyboard. The box stays: a tap on it opens it again.</summary>
+        public void CloseKeyboard() => lineBox.Close();
 
         /// <summary>Shows the box to type in, with the keyboard, or hides them.</summary>
         public void ShowLineBox(bool isShown)

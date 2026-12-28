@@ -17,6 +17,7 @@ namespace ZorkML
 
         public const string MapSection = "ZMmp";
         public const string HistorySection = "ZMhi";
+        public const string PlaceSection = "ZMpl";
 
         private const int HeaderLength = 12;
         private const int SectionHeaderLength = 8;

@@ -170,9 +170,21 @@ The speaker button at the top of the window turns reading on, and the microphone
 
 It uses your system's default sound output and microphone. To change that, press "Audio Settings..." in the settings. Headphones work best: with speakers, the microphone hears the voice too, which can interrupt itself, and you may need Esc to stop it.
 
-## With a phone
+## On a phone
 
-The game runs on your PC, and an Android phone or tablet is its microphone, speaker and screen. Pocket TTS and Kokoro are optional here: without them, the phone reads with its own.
+The Android app plays games on the phone itself, by typing and without a language model. The bar at the top is like the window's: the list of your games, Find Games, a button to add a story file (or a zip with one) from the phone, the map, and the settings. The game continues where you left it, also after Android has closed the app. `undo` can't go back further than that.
+
+The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
+
+```bash
+dotnet build ZorkML.Android -c Release -t:Install
+```
+
+Uninstalling the app deletes its games and saves.
+
+### Playing from your PC
+
+With "Play from PC..." in the list of games, the game runs on your PC, with the language model, and the phone or tablet is its microphone, speaker and screen. Pocket TTS and Kokoro are optional here: without them, the phone reads with its own.
 
 Start the server, and allow it through the firewall when asked:
 
@@ -181,12 +193,6 @@ dotnet run -c Release --project ZorkML.Server -- <game>
 ```
 
 The game is the name of one in your games folder, or the path of a story file.
-
-The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
-
-```bash
-dotnet build ZorkML.Android -c Release -t:Install
-```
 
 The app finds the server by itself, if both are on the same network. If it doesn't, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can also choose between the PC's voice and the phone's own.
 

@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Playing by voice from the couch: an Android app that is only the microphone, the speaker and the screen for a game
-    running on a PC (ZorkML.Server), or on a TV only a screen with the map. Needs .NET's Android workload.
+    ZorkML for Android: plays games on the phone itself, without a language model. It can also be the microphone, the speaker and
+    the screen for a game running on a PC (ZorkML.Server), or on a TV only a screen with the map. Needs .NET's Android workload.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0-android</TargetFramework>
@@ -27,6 +27,7 @@
   -->
   <ItemGroup>
     <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
+    <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,8 +35,17 @@
     <Compile Include="..\ZorkML.Voice\MapMessage.cs" Link="MapMessage.cs" />
     <Compile Include="..\ZorkML.Voice\TextMessage.cs" Link="TextMessage.cs" />
     <Compile Include="..\ZorkML.Voice\ServerSearch.cs" Link="ServerSearch.cs" />
-    <Compile Include="..\ZorkML\MapSnapshot.cs" Link="MapSnapshot.cs" />
-    <Compile Include="..\ZorkML\ZText.cs" Link="ZText.cs" />
+    <Compile Include="..\ZorkML.Voice\GameWords.cs" Link="GameWords.cs" />
+    <Compile Include="..\ZorkML.Voice\LineInterpreter.cs" Link="LineInterpreter.cs" />
+    <Compile Include="..\ZorkML.Voice\SoundMatch.cs" Link="SoundMatch.cs" />
+    <Compile Include="..\ZorkML.Voice\SpeechText.cs" Link="SpeechText.cs" />
+    <Compile Include="..\ZorkML.Voice\SpokenLine.cs" Link="SpokenLine.cs" />
+    <Compile Include="..\ZorkML.Voice\Vocabulary.cs" Link="Vocabulary.cs" />
+    <Compile Include="..\ZorkML.UILayout\GameList.cs" Link="GameList.cs" />
+    <Compile Include="..\ZorkML.UILayout\GameRunner.cs" Link="GameRunner.cs" />
+    <Compile Include="..\ZorkML.UILayout\FindGamesDialog.cs" Link="FindGamesDialog.cs" />
+    <Compile Include="..\ZorkML.UILayout\FoundGameList.cs" Link="FoundGameList.cs" />
+    <Compile Include="..\ZorkML.UILayout\CoverView.cs" Link="CoverView.cs" />
     <Compile Include="..\ZorkML.UILayout\ConsoleView.cs" Link="ConsoleView.cs" />
     <Compile Include="..\ZorkML.UILayout\MapView.cs" Link="MapView.cs" />
     <Compile Include="..\ZorkML.UILayout\UpperWindowView.cs" Link="UpperWindowView.cs" />
@@ -52,6 +62,7 @@
     <ImageFont Include="..\ZorkML.UILayout\Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
     <ImageFont Include="..\ZorkML.UILayout\Fonts\JetBrainsMono-Bold.ttf" Name="MonoFont" Size="13" />
     <ImageFont Include="..\ZorkML.UILayout\Fonts\JetBrainsMono-Bold.ttf" Name="SmallMonoFont" Size="10" />
+    <ImageSource Include="..\ZorkML.UILayout\Icons\*.svg" NamePrefix="Icon" ForceWhite="true" Size="24" />
   </ItemGroup>
 
   <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />

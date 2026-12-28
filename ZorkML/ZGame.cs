@@ -232,6 +232,64 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// Starts the game as it was when it was saved to a file, instead of at its beginning (<see cref="StartAsync"/>). What it
+        /// says about that is dropped.
+        /// </summary>
+        /// <returns>False if the file isn't a save of this game. Then this can't be used any more.</returns>
+        public async Task<bool> ContinueAsync(string savePath)
+        {
+            Func<SaveRequest, Task<string?>>? askForFile = AskForFile;
+
+            AskForFile = _ => Task.FromResult<string?>(savePath);
+
+            StartWithRestore();
+
+            await StartAsync();
+
+            AskForFile = askForFile;
+
+            return !IsFinished;
+        }
+
+        /// <summary>
+        /// Makes the game start with a "restore" instruction, and then "quit" for when that fails. They're written over other data
+        /// just after the header, which comes back with the restore, as does the address that the game starts at.
+        /// </summary>
+        private void StartWithRestore()
+        {
+            const int address = 0x40;
+
+            // The result is a branch to the next instruction up to version 3, and a value, put on the stack, after that
+            byte[] instructions = Version switch
+            {
+                <= 3 => [0xB6, 0xC2, 0xBA],
+                4 => [0xB6, 0x00, 0xBA],
+                _ => [0xBE, 0x01, 0xFF, 0x00, 0xBA],
+            };
+
+            instructions.CopyTo(memory, address);
+
+            memory[0x06] = address >> 8;
+            memory[0x07] = address & 0xFF;
+        }
+
+        /// <summary>The upper window, which a save doesn't have, for <see cref="RestoreUpperWindow"/>.</summary>
+        internal string[] KeepUpperWindow() => io.KeepUpper();
+
+        /// <summary>Puts the upper window back: the game goes on as if it was still there.</summary>
+        internal void RestoreUpperWindow(IReadOnlyList<string> lines)
+        {
+            io.RestoreUpper(lines);
+
+            UpperWindow = io.UpperLines();
+        }
+
+        /// <summary>What was learned about where the game keeps the player, for <see cref="RestoreRooms"/>.</summary>
+        internal KeptRooms KeepRooms() => rooms.Keep();
+
+        internal void RestoreRooms(KeptRooms kept) => rooms.Restore(kept);
+
+        /// <summary>
         /// Sends a command (or, when <see cref="InputMode"/> is <see cref="ZInputMode.Key"/>, a key press),
         /// and returns the text the game prints in response.
         /// </summary>

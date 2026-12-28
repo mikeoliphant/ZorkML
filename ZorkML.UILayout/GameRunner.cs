@@ -45,6 +45,12 @@ namespace ZorkML.UILayout
     public class GameRunner
     {
         private readonly ConcurrentQueue<OutputEntry> output = new();
+
+        // Everything so far, if the place is kept. Locked, with the output, so that nothing is in both or in none of them.
+        private readonly List<OutputEntry> texts = [];
+        private readonly Lock textsLock = new();
+        private IReadOnlyList<OutputEntry>? earlierTexts;
+
         private readonly Channel<PlayerInput> input = Channel.CreateUnbounded<PlayerInput>();
 
         // where the game is waiting for a file, if it is
@@ -82,6 +88,12 @@ namespace ZorkML.UILayout
         /// <param name="Vocabulary">Not a line: from now on, there can be speech.</param>
         private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false,
             Vocabulary? Vocabulary = null);
+
+        /// <summary>
+        /// For a device that can end the app at any time: the player's place is kept after each line, with the text, and the game
+        /// goes on from there when it's started again. What the player enters is then part of the output. Only without the model.
+        /// </summary>
+        public bool KeepsPlace { get; init; }
 
         /// <summary>Text for the speech recognizer to go on from, with the game's words.</summary>
         public string SpeechPrompt => speechPrompt;
@@ -215,6 +227,32 @@ namespace ZorkML.UILayout
 
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
+        /// <summary>
+        /// All of the text from before, which the player has seen already: when the game goes on from where they left it, or after
+        /// <see cref="ShowAgain"/>. To be taken before the output. Only if the place is kept.
+        /// </summary>
+        public bool TryTakeEarlier([NotNullWhen(true)] out IReadOnlyList<OutputEntry>? entries)
+        {
+            lock (textsLock)
+            {
+                entries = earlierTexts;
+                earlierTexts = null;
+            }
+
+            return entries != null;
+        }
+
+        /// <summary>For a new screen, which has nothing yet: gives it everything again.</summary>
+        public void ShowAgain()
+        {
+            lock (textsLock)
+            {
+                output.Clear();
+
+                earlierTexts = [.. texts];
+            }
+        }
+
         /// <summary>A question about a save, if there's one. The game waits until it's answered.</summary>
         public bool TryTakeSaveQuestion([NotNullWhen(true)] out SaveQuestion? question) => saveQuestions.TryDequeue(out question);
 
@@ -261,21 +299,22 @@ namespace ZorkML.UILayout
         {
             try
             {
-                await using ZGame game = new(storyPath);
+                await using KeptPlace? place = KeepsPlace ? new KeptPlace(storyPath) : null;
 
-                ZText introText = await game.StartAsync();
-
-                PostGame(game, introText);
-
-                // the opening text normally describes the starting room, as a look would
                 GameMap directMap = new() { IsSavedWithGame = true };
 
-                directMap.Record(null, "look", game.Location, introText.Text);
+                await using ZGame game = await ContinueAsync(place, directMap) ?? await StartAsync(directMap);
 
                 // no command echo: the line goes to the game as the player typed it, and the screen shows that
-                await foreach (string line in ReadLinesAsync(game, directMap))
+                await foreach (string line in ReadLinesAsync(game, directMap, place))
                 {
                     bool isKey = game.InputMode == ZInputMode.Key;
+
+                    if (KeepsPlace && !isKey)
+                    {
+                        Post(OutputKind.Player, line);
+                    }
+
                     ZLocation? before = game.Location;
 
                     ZText reply = await game.SendAsync(line);
@@ -296,6 +335,78 @@ namespace ZorkML.UILayout
             finally
             {
                 await FinishAsync();
+            }
+        }
+
+        private async Task<ZGame> StartAsync(GameMap newMap)
+        {
+            ZGame game = new(storyPath);
+
+            try
+            {
+                ZText introText = await game.StartAsync();
+
+                PostGame(game, introText);
+
+                // the opening text normally describes the starting room, as a look would
+                newMap.Record(null, "look", game.Location, introText.Text);
+
+                return game;
+            }
+            catch
+            {
+                await game.DisposeAsync();
+
+                throw;
+            }
+        }
+
+        /// <summary>Starts the game where the player left it. Null if there's no such place, or if that fails.</summary>
+        private async Task<ZGame?> ContinueAsync(KeptPlace? place, GameMap newMap)
+        {
+            if (place is not { Exists: true })
+            {
+                return null;
+            }
+
+            ZGame game = new(storyPath);
+
+            if (await place.ContinueAsync(game, newMap) is not IReadOnlyList<KeptText> kept)
+            {
+                await game.DisposeAsync();
+
+                Post(OutputKind.Info, "(The place where you left the game couldn't be read. It starts from the beginning.)");
+
+                return null;
+            }
+
+            lock (textsLock)
+            {
+                texts.AddRange(kept.Select(text => new OutputEntry(Enum.Parse<OutputKind>(text.Kind), text.ToZText())));
+            }
+
+            ShowAgain();
+
+            return game;
+        }
+
+        /// <summary>Keeps the player's place, if it can be done at this point of the game.</summary>
+        private async Task KeepAsync(KeptPlace place, ZGame game, GameMap playedMap)
+        {
+            KeptText[] kept;
+
+            lock (textsLock)
+            {
+                kept = [.. texts.Select(entry => KeptText.From(entry.Kind.ToString(), entry.Text))];
+            }
+
+            try
+            {
+                await place.KeepAsync(game, playedMap, kept);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Post(OutputKind.Info, $"(Your place in the game couldn't be kept: {ex.Message})");
             }
         }
 
@@ -366,8 +477,11 @@ namespace ZorkML.UILayout
         /// The player's lines, one at a time, until the game ends or input stops. Busy is cleared while waiting for
         /// a line, and the status is updated before each wait.
         /// </summary>
-        private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap)
+        /// <param name="place">Where to keep the player's place after each line, if that's wanted.</param>
+        private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap, KeptPlace? place = null)
         {
+            bool isPlaceNew = false;
+
             gameMap = playedMap;
             game.AskForFile = AskForFileAsync;
             playedMap.FileProblem += message => Post(OutputKind.Info, $"({message})");
@@ -391,6 +505,14 @@ namespace ZorkML.UILayout
                 upperWindow = game.UpperWindow;
                 UpdateSpeechWords(game);
                 isBusy = false;
+
+                // the player can go on meanwhile
+                if (place != null && isPlaceNew)
+                {
+                    isPlaceNew = false;
+
+                    await KeepAsync(place, game, playedMap);
+                }
 
                 if (!await input.Reader.WaitToReadAsync())
                 {
@@ -420,7 +542,11 @@ namespace ZorkML.UILayout
                 lastSaid = "";
 
                 yield return line;
+
+                isPlaceNew = true;
             }
+
+            place?.Forget();
 
             status = game.Status;
             location = game.Location;
@@ -543,7 +669,20 @@ namespace ZorkML.UILayout
             Post(kind, text.Append(hint), speech);
         }
 
-        private void Post(OutputKind kind, ZText text, string speech = "") => output.Enqueue(new OutputEntry(kind, text, speech));
+        private void Post(OutputKind kind, ZText text, string speech = "")
+        {
+            OutputEntry entry = new(kind, text, speech);
+
+            lock (textsLock)
+            {
+                output.Enqueue(entry);
+
+                if (KeepsPlace)
+                {
+                    texts.Add(entry);
+                }
+            }
+        }
 
         private void Post(OutputKind kind, string text, string speech = "") => Post(kind, ZText.Plain(text), speech);
     }
