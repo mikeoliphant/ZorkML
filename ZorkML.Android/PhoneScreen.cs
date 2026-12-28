@@ -143,7 +143,6 @@ namespace ZorkML.Android
             float? toPanel(float? share) => isBeside ? 1 - share : share;
 
             panel.DividerSize = DividerSize;
-            panel.ShowGrip = true;
             panel.DefaultShare = toPanel(isBeside ? MapShareBeside : MapShareAbove);
             panel.Share = toPanel(getMapShare(isBeside));
             panel.ShareChanged = () => setMapShare(isBeside, toPanel(panel.Share));

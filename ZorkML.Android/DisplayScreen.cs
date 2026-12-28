@@ -92,7 +92,8 @@ namespace ZorkML.Android
             };
             Children.Add(upperWindow);
 
-            Children.Add(new HorizontalSplitPanel(console, map) { DefaultShare = TextShare });
+            // nothing can drag it on a TV
+            Children.Add(new HorizontalSplitPanel(console, map) { DefaultShare = TextShare, ShowGrip = !isTv });
 
             if (getAddress().Length == 0)
             {
