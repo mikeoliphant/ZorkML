@@ -16,6 +16,7 @@
   <Project Path="ZorkML.Desktop/ZorkML.Desktop.csproj" />
   <Project Path="ZorkML.Remote/ZorkML.Remote.csproj" />
   <Project Path="ZorkML.Server/ZorkML.Server.csproj" />
+  <Project Path="ZorkML.Speech/ZorkML.Speech.csproj" />
   <Project Path="ZorkML.UI/ZorkML.UI.csproj" />
   <Project Path="ZorkML.Voice/ZorkML.Voice.csproj" />
 </Solution>

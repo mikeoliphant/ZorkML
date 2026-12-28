@@ -3,115 +3,29 @@ using ZorkML.Remote;
 
 namespace ZorkML.UI
 {
-    /// <summary>How the text is read. Every change counts at once, so that it can be tried out during a game.</summary>
+    /// <summary>How the text of a PC's game is read: with one of the PC's speech models, or with the phone's own.</summary>
     public class VoiceDialog : InputDialog
     {
-        // fits the narrowest phones, upright
-        private const float Width = 280;
-
-        private const float NarratorWidth = 170;
-
-        // for the longer one: the button doesn't grow with its text
-        private const float ProcessorWidth = 140;
-
-        private readonly VoiceClient client;
-        private readonly Action<VoiceSettings> setVoice;
+        private readonly VoiceOptions options;
 
         /// <param name="setVoice">Remembers how to read, and changes to it.</param>
         public VoiceDialog(VoiceClient client, Action<VoiceSettings> setVoice)
             : base(null, new DialogInput { Text = "Close", CloseOnInput = true, IsPrimary = true, IsCancel = true })
         {
-            this.client = client;
-            this.setVoice = setVoice;
+            options = new VoiceOptions([.. VoiceModels.OnPC, .. VoiceModels.OnAndroid], client.Settings, client.NarratorsOf, DescribeNone, setVoice);
 
-            VoiceSettings settings = client.Settings;
+            SetContents(options);
 
-            VerticalStack rows = new()
-            {
-                DesiredWidth = Width,
-                ChildSpacing = 8,
-            };
-
-            // neither is "on"
-            TextToggleButton source = CreateToggle("PC", "Phone", settings.Source == VoiceSource.PC,
-                isPC => Change(settings => settings with { Source = isPC ? VoiceSource.PC : VoiceSource.Phone }));
-            source.HighlightOn = false;
-
-            rows.Children.Add(CreateRow("Voice:", source));
-
-            rows.Children.Add(new TextBlock("For the PC's voice") { TextColor = Layout.Current.Theme.MutedText });
-
-            DropDown<string> narrators = new() { DesiredWidth = NarratorWidth };
-
-            narrators.SelectAction = () => Change(settings => settings with { Narrator = narrators.Value });
-
-            TextToggleButton processor = CreateToggle("Graphics Card", "CPU", settings.IsOnGraphicsCard,
-                isOnGraphicsCard => Change(settings => settings with { IsOnGraphicsCard = isOnGraphicsCard }));
-            processor.HighlightOn = false;
-            processor.DesiredWidth = ProcessorWidth;
-
-            DropDown<VoiceModel> models = new() { DesiredWidth = NarratorWidth };
-
-            models.SetItems(VoiceModels.All, VoiceModels.All.ToList().FindIndex(item => item.Model == settings.Model));
-            models.SelectAction = () =>
-            {
-                Change(settings => settings with { Model = models.Value });
-
-                ShowModel();
-            };
-
-            ShowModel();
-
-            rows.Children.Add(CreateRow("Model:", models));
-            rows.Children.Add(CreateRow("Runs on:", processor));
-            rows.Children.Add(CreateRow("Narrator:", narrators));
-
-            rows.Children.Add(CreateRow("Join sentences:", CreateToggle("On", "Off", settings.IsJoined,
-                isOn => Change(settings => settings with { IsJoined = isOn }))));
-
-            SetContents(rows);
-
-            // what goes with the speech model
-            void ShowModel()
-            {
-                List<string> names = [.. client.NarratorsOf(models.Value)];
-
-                narrators.NoSelectionText = names.Count > 0 ? "Default" : client.IsConnected ? "None on the PC" : "Not connected";
-                narrators.SetItems(names.Select(name => (name, name)), names.IndexOf(client.Settings.Narrator));
-            }
+            string DescribeNone(VoiceModel model) => model == VoiceModel.Android || client.NarratorsOf(model).Count > 0 ? "Default"
+                                                   : client.IsConnected ? "None on the PC"
+                                                   : "Not connected";
         }
 
-        private void Change(Func<VoiceSettings, VoiceSettings> change) => setVoice(change(client.Settings));
-
-        private static HorizontalStack CreateRow(string label, UIElement control)
+        public override void HandleInput(InputManager inputManager)
         {
-            control.HorizontalAlignment = EHorizontalAlignment.Right;
+            base.HandleInput(inputManager);
 
-            HorizontalStack row = new()
-            {
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                ChildSpacing = 8,
-            };
-
-            row.Children.Add(new TextBlock(label)
-            {
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                VerticalAlignment = EVerticalAlignment.Center,
-            });
-            row.Children.Add(control);
-
-            return row;
+            options.Update();
         }
-
-        private static TextToggleButton CreateToggle(string onText, string offText, bool isOn, Action<bool> change)
-        {
-            TextToggleButton toggle = new(onText, offText);
-
-            toggle.SetPressed(isOn);
-            toggle.ClickAction = () => change(toggle.IsPressed);
-
-            return toggle;
-        }
-
     }
 }

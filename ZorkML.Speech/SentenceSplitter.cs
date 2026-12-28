@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace ZorkML.Voice
+namespace ZorkML.Speech
 {
     /// <param name="IsHeading">Whether it's a line with an empty one after it, such as a room's name.</param>
     /// <param name="EndsParagraph">Whether it's the last of a paragraph.</param>

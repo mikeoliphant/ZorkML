@@ -1,11 +1,11 @@
-namespace ZorkML.Voice
+namespace ZorkML.Speech
 {
     /// <summary>Turns text into speech.</summary>
     public interface IVoice : IDisposable
     {
         int SampleRate { get; }
 
-        /// <summary>Who it can speak as.</summary>
+        /// <summary>Who it can speak as. If finding out takes a while, it's empty until then: this doesn't wait.</summary>
         IReadOnlyList<string> Narrators { get; }
 
         /// <summary>

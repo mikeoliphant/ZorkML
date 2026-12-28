@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Reading aloud and hearing speech, for any speech model (IVoice) and anything it's played on (ISpeaker). No native libraries: the
+       models for a PC are in ZorkML.Voice, Android's own is in ZorkML.Android. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+  </ItemGroup>
+
+</Project>

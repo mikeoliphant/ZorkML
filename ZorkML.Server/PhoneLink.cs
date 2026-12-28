@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using ZorkML.Remote;
+using ZorkML.Speech;
 using ZorkML.Voice;
 
 namespace ZorkML.Server
@@ -10,7 +11,7 @@ namespace ZorkML.Server
     /// A connected phone: the microphone and speaker for a <see cref="VoiceLink"/>, and a screen. When the connection is gone,
     /// everything here is over at once, without errors.
     /// </summary>
-    public class PhoneLink : ISpeaker, IDisposable
+    public class PhoneLink : IRemoteSpeaker, IDisposable
     {
         private readonly VoiceConnection connection;
         private readonly SwitchableVoice voice;
@@ -91,7 +92,7 @@ namespace ZorkML.Server
             await ShowWantsKeyAsync(game.WantsKey);
 
             await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n",
-                VoiceModels.All.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
+                VoiceModels.OnPC.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
 
             await LoadVoiceAsync();
 
@@ -224,11 +225,14 @@ namespace ZorkML.Server
         public Task ShowWantsKeyAsync(bool wantsKey) =>
             SendAsync(connection.SendAsync(VoiceMessage.WantsKey, new[] { (byte)(wantsKey ? 1 : 0) }));
 
-        /// <summary>Loads the PC's voice that the player wants, if it's another one, and tells them if it can't be.</summary>
+        /// <summary>Loads the PC's voice that the player wants, if it's another one, and tells them if it can't be. If they want the
+        /// phone's own, that's used from now on.</summary>
         private async Task LoadVoiceAsync()
         {
-            if (talk.Settings.Source != VoiceSource.PC)
+            if (talk.Settings.IsPhonesOwn)
             {
+                talk.Voice = null;
+
                 return;
             }
 
@@ -243,7 +247,8 @@ namespace ZorkML.Server
                 problem = ex.Message;
             }
 
-            talk.Voice = voice.IsLoaded ? voice : null;
+            // they may have changed their mind meanwhile
+            talk.Voice = voice.IsLoaded && !talk.Settings.IsPhonesOwn ? voice : null;
 
             if (problem != null)
             {
@@ -254,7 +259,7 @@ namespace ZorkML.Server
             }
         }
 
-        void ISpeaker.Say(int number, string text) => _ = SendAsync(connection.SendAsync(VoiceMessage.Say, number, text));
+        void IRemoteSpeaker.Say(int number, string text) => _ = SendAsync(connection.SendAsync(VoiceMessage.Say, number, text));
 
         void ISpeaker.Play(int number, int sampleRate, ReadOnlySpan<float> samples)
         {
@@ -265,12 +270,7 @@ namespace ZorkML.Server
             BinaryPrimitives.WriteInt32LittleEndian(message, number);
             BinaryPrimitives.WriteInt32LittleEndian(message.AsSpan(sizeof(int)), sampleRate);
 
-            Span<short> audio = MemoryMarshal.Cast<byte, short>(message.AsSpan(HeaderSize));
-
-            for (int i = 0; i < samples.Length; i++)
-            {
-                audio[i] = (short)(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue);
-            }
+            SpeechAudio.ToShorts(samples, MemoryMarshal.Cast<byte, short>(message.AsSpan(HeaderSize)));
 
             SendAsync(connection.SendAsync(VoiceMessage.Speech, message)).Wait();
         }
@@ -301,7 +301,7 @@ namespace ZorkML.Server
                 switch (type)
                 {
                     case VoiceMessage.Audio:
-                        Listen(content);
+                        talk.Listen(SpeechAudio.ToFloats(content));
 
                         await ShowStateAsync(game);
                         break;
@@ -342,18 +342,6 @@ namespace ZorkML.Server
             talk.Close();
         }
 
-        private void Listen(byte[] content)
-        {
-            ReadOnlySpan<short> audio = MemoryMarshal.Cast<byte, short>(content);
-            float[] samples = new float[audio.Length];
-
-            for (int i = 0; i < samples.Length; i++)
-            {
-                samples[i] = audio[i] / 32768f;
-            }
-
-            talk.Listen(samples);
-        }
 
         /// <summary>Tells the phone and the displays what's going on, if that has changed.</summary>
         private async Task ShowStateAsync(VoiceGame game)

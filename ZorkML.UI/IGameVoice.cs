@@ -17,6 +17,9 @@ namespace ZorkML.UI
 
         bool IsListening { get; }
 
+        /// <summary>Whether it can listen at all.</summary>
+        bool CanListen => true;
+
         /// <summary>True while the player is saying something, and until it's known what.</summary>
         bool IsHearing { get; }
 

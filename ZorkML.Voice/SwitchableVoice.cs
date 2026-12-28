@@ -1,8 +1,10 @@
+using ZorkML.Speech;
+
 namespace ZorkML.Voice
 {
     /// <summary>
-    /// Speaks with whichever speech model the player has chosen, and changes to another one while it's in use. Only one is
-    /// loaded at a time.
+    /// Speaks with whichever of the PC's speech models the player has chosen, and changes to another one while it's in use. Only one
+    /// is loaded at a time.
     /// </summary>
     public class SwitchableVoice(ModelStore store) : IVoice
     {

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Playing by voice: understanding what the player says and reading to them, wherever the sound comes from and goes to -->
+  <!-- The speech models that run on a PC: Whisper to listen, and the voices of audio.cpp to read -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\ZorkML.Speech\ZorkML.Speech.csproj" />
     <ProjectReference Include="..\Dependencies\AudioCpp\AudioCpp.csproj" />
   </ItemGroup>
 

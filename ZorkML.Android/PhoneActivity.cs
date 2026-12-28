@@ -9,6 +9,7 @@ using Android.Runtime;
 using Android.Views;
 using UILayout;
 using ZorkML.Remote;
+using ZorkML.Speech;
 using ZorkML.UI;
 using AndroidUri = Android.Net.Uri;
 using Manifest = Android.Manifest;
@@ -37,6 +38,8 @@ namespace ZorkML.Android
 
         private readonly Microphone microphone = new();
 
+        private AndroidVoice voice = null!;
+        private ReadingVoice reader = null!;
         private PhoneApp app = null!;
         private LayoutView view = null!;
         private KeyboardLayout content = null!;
@@ -59,6 +62,10 @@ namespace ZorkML.Android
 
         public bool IsAskingConnection => connectionDialog?.IsShowing == true;
 
+        public IGameVoice? GameVoice => reader;
+
+        public IVoice? OwnVoice => voice;
+
         private bool MayListen => CheckSelfPermission(Manifest.Permission.RecordAudio) == Permission.Granted;
 
         protected override void OnCreate(Bundle? savedInstanceState)
@@ -76,6 +83,10 @@ namespace ZorkML.Android
 
             // only now: the screens' elements need the images, which the view loads
             AppSettings settings = AppSettings.Load();
+
+            voice = new AndroidVoice(ApplicationContext!);
+
+            reader = new ReadingVoice(voice, new StreamedSpeaker(), VoiceModels.OnAndroid, VoiceSettings.Of(settings, VoiceModels.OnAndroid));
 
             app = new PhoneApp(this, view.Layout, settings, new LocalGame(settings, new GameLibrary()));
 
@@ -107,6 +118,9 @@ namespace ZorkML.Android
 
             app.Close();
             view.Close();
+
+            // not waited for: it may be in the middle of a sentence
+            _ = Task.Run(voice.Dispose);
 
             base.OnDestroy();
         }
@@ -191,7 +205,7 @@ namespace ZorkML.Android
 
         public void CloseKeyboard() => content.CloseKeyboard();
 
-        public (IPhoneVoice? Own, IStreamedVoice? PC) CreateVoices() => (new Speaker(this), new StreamedSpeaker());
+        public IPhoneSpeaker? CreateSpeaker() => new StreamedSpeaker();
 
         public void AskForMicrophone()
         {

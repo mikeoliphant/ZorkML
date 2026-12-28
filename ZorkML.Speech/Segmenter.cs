@@ -1,4 +1,4 @@
-namespace ZorkML.Voice
+namespace ZorkML.Speech
 {
     /// <summary>Something that was said: mono, at <see cref="SpeechAudio.SampleRate"/>, with a little silence around it.</summary>
     /// <param name="WhileSpeaking">It began while the app itself was speaking.</param>

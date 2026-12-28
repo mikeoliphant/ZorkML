@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\ZorkML.Speech\ZorkML.Speech.csproj" />
   </ItemGroup>
 
 </Project>

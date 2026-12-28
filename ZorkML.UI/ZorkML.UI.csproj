@@ -11,6 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
     <ProjectReference Include="..\ZorkML.Remote\ZorkML.Remote.csproj" />
+    <ProjectReference Include="..\ZorkML.Speech\ZorkML.Speech.csproj" />
     <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
   </ItemGroup>
 

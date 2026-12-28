@@ -21,8 +21,6 @@ namespace ZorkML.UI
         // null while the device only shows the game
         private StoryScreen? screen;
 
-        // the device's own voice, while a PC's game can be heard
-        private IPhoneVoice? voice;
 
         private bool isLight;
         private bool isVisible;
@@ -105,6 +103,7 @@ namespace ZorkML.UI
             isVisible = false;
 
             platform.StopMicrophone();
+            platform.GameVoice?.StopReading();
             Client.Disconnect();
 
             SaveMapShare();
@@ -120,12 +119,21 @@ namespace ZorkML.UI
 
             Client.Disconnect();
             Game.Leave(maxTime ?? MaxEndTime);
-            voice?.Dispose();
         }
 
         /// <summary>Sends a line that the player typed.</summary>
         /// <returns>Whether the game took it.</returns>
-        public bool SendLine(string line) => IsFromPC ? Client.SendLine(line) : Game.Send(line);
+        public bool SendLine(string line)
+        {
+            if (IsFromPC)
+            {
+                return Client.SendLine(line);
+            }
+
+            platform.GameVoice?.StopReading();
+
+            return Game.Send(line);
+        }
 
         /// <summary>
         /// Sends the key that the game waits for: a character, or empty for Enter. While there's text that the player hasn't seen,
@@ -146,6 +154,8 @@ namespace ZorkML.UI
 
                 return;
             }
+
+            platform.GameVoice?.StopReading();
 
             Game.Send(key);
         }
@@ -336,24 +346,17 @@ namespace ZorkML.UI
                 return display;
             }
 
-            (IPhoneVoice? own, IStreamedVoice? pc) = platform.CreateVoices();
+            IPhoneSpeaker? speaker = platform.CreateSpeaker();
 
-            voice = own;
-
-            VoiceClient client = new(own, pc)
+            VoiceClient client = new(platform.OwnVoice, speaker)
             {
                 Settings = VoiceSettings.Parse(settings.PhoneVoice ?? "") ?? new VoiceSettings(),
                 IsTyping = IsTypingToPC,
             };
 
-            if (own != null)
+            if (speaker != null)
             {
-                own.Failed += client.Show;
-            }
-
-            if (pc != null)
-            {
-                pc.Failed += client.Show;
+                speaker.Failed += client.Show;
             }
 
             WatchConnection(client);
@@ -379,7 +382,7 @@ namespace ZorkML.UI
             {
                 OpenFolder = platform.ShowFolder != null ? OpenGameFolder : null,
                 SetReading = hasVoice ? SetReading : null,
-                SetListening = hasVoice ? SetListening : null,
+                SetListening = hasVoice && platform.GameVoice!.CanListen ? SetListening : null,
             };
 
             return new GameBar(Game.Library, shownGame, actions, platform.IsForTouch, canPlayFromPC: true)
@@ -467,7 +470,25 @@ namespace ZorkML.UI
         {
             platform.CloseKeyboard();
 
-            layout.ShowPopup(platform.CreateSettings() ?? new PhoneSettingsDialog(settings.Theme, SetTheme));
+            layout.ShowPopup(platform.CreateSettings() ?? new PhoneSettingsDialog(settings.Theme, SetTheme, CreateVoiceOptions()));
+        }
+
+        /// <summary>Makes the options for reading a game that's played here. A PC's game has its own.</summary>
+        private VoiceOptions? CreateVoiceOptions()
+        {
+            if (IsFromPC || platform.GameVoice is not ReadingVoice reader)
+            {
+                return null;
+            }
+
+            return new VoiceOptions(reader.Models, reader.Settings, _ => reader.Narrators, _ => "Default", changed =>
+            {
+                changed.ApplyTo(settings);
+
+                Game.SaveSettings();
+
+                reader.Settings = changed;
+            });
         }
 
         /// <summary>Shows the text box while the player types, if that's how they type here.</summary>
@@ -619,9 +640,6 @@ namespace ZorkML.UI
         {
             platform.StopMicrophone();
             Client.Disconnect();
-
-            voice?.Dispose();
-            voice = null;
 
             CreateScreen();
 

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using AudioIOSharp;
+using ZorkML.Speech;
 using ZorkML.UI;
 using ZorkML.Voice;
 
@@ -62,7 +63,7 @@ namespace ZorkML.Desktop
 
             audioSettings = AudioSettings.Load(AudioSettingsPath, messages.Enqueue);
 
-            talk = new VoiceLink(device, VoiceSettingsOf(settings)) { Voice = voice };
+            talk = new VoiceLink(device, VoiceSettings.Of(settings, VoiceModels.OnPC)) { Voice = voice };
             talk.Heard += OnHeard;
 
             _ = Task.Run(ReadAsync);
@@ -121,7 +122,7 @@ namespace ZorkML.Desktop
 
         /// <summary>The speech model that the settings say to read with.</summary>
         public static VoiceModel ModelOf(AppSettings settings) =>
-            Enum.TryParse(settings.VoiceModel, out VoiceModel model) ? model : VoiceModel.PocketTts;
+            VoiceSettings.Of(settings, VoiceModels.OnPC).Model;
 
         /// <summary>Uses a model that wasn't there before, or is another one now, if that's what the settings say.</summary>
         public void UseNewModel(ModelKind kind)
@@ -142,7 +143,7 @@ namespace ZorkML.Desktop
         /// <summary>Changes to how the settings say to read. Another speech model is loaded first.</summary>
         public void ApplySettings()
         {
-            talk.Settings = VoiceSettingsOf(settings);
+            talk.Settings = VoiceSettings.Of(settings, VoiceModels.OnPC);
 
             _ = UpdateAsync();
         }
@@ -200,9 +201,6 @@ namespace ZorkML.Desktop
             _ = UpdateAsync();
         }
 
-        private static VoiceSettings VoiceSettingsOf(AppSettings settings) =>
-            new(VoiceSource.PC, settings.Narrator ?? "", settings.AreSentencesJoined, ModelOf(settings),
-                settings.IsVoiceOnGraphicsCard);
 
         /// <summary>Loads the models and opens the device, as needed for what's on now.</summary>
         private async Task UpdateAsync()

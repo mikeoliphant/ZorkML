@@ -152,7 +152,6 @@ namespace ZorkML.Desktop
         {
         }
 
-        public (IPhoneVoice? Own, IStreamedVoice? PC) CreateVoices() => (null, null);
 
         public void AskForMicrophone()
         {

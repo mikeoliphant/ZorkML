@@ -1,4 +1,4 @@
-namespace ZorkML.Voice
+namespace ZorkML.Speech
 {
     /// <summary>Tells the app's own voice, as the microphone hears it, from the player's.</summary>
     public static class OwnVoice

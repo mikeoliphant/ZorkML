@@ -95,7 +95,7 @@ namespace ZorkML.Desktop
 
             models = new DropDown<VoiceModel> { DesiredWidth = NarratorWidth };
 
-            models.SetItems(VoiceModels.All, VoiceModels.All.ToList().FindIndex(item => item.Model == VoiceControl.ModelOf(settings)));
+            models.SetItems(VoiceModels.OnPC, VoiceModels.OnPC.ToList().FindIndex(item => item.Model == VoiceControl.ModelOf(settings)));
             models.SelectAction = () =>
             {
                 ChangeVoice(() => settings.VoiceModel = $"{models.Value}");

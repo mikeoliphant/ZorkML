@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace ZorkML.Voice
+namespace ZorkML.Speech
 {
     /// <summary>
     /// Talks with the player: says one text at a time, and cuts what a microphone hears into utterances, knowing which of it
@@ -47,7 +47,7 @@ namespace ZorkML.Voice
         /// <summary>Raised for each utterance, when it has ended, on the thread that calls <see cref="Listen"/>.</summary>
         public event Action<Utterance>? Heard;
 
-        /// <summary>What to read with. Without one, it's the speaker's own voice.</summary>
+        /// <summary>What to read with. Without one, an <see cref="IRemoteSpeaker"/> reads with its own, and others say nothing.</summary>
         public IVoice? Voice { get; set; }
 
         /// <summary>How to read. Another narrator is heard from the next sentence on.</summary>
@@ -108,14 +108,18 @@ namespace ZorkML.Voice
 
                 if (!stop.IsCancellationRequested)
                 {
-                    if (Voice is IVoice voice && Settings.Source == VoiceSource.PC)
+                    if (Voice is IVoice voice)
                     {
                         speech = Task.Run(() => maker.Speak(voice, number, text,
                             () => stop.IsCancellationRequested || said.Task.IsCompleted));
                     }
+                    else if (speaker is IRemoteSpeaker remote)
+                    {
+                        remote.Say(number, text);
+                    }
                     else
                     {
-                        speaker.Say(number, text.Replace($"{SpeechText.ParagraphEnd}", ""));
+                        said.TrySetResult();
                     }
                 }
 

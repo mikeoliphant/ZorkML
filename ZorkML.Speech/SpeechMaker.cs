@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace ZorkML.Voice
+namespace ZorkML.Speech
 {
     /// <summary>
     /// Reads texts with an <see cref="IVoice"/>, one at a time: a sentence is made while the ones before it are played. When the

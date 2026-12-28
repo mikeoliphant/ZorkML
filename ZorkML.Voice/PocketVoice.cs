@@ -1,6 +1,7 @@
 using AudioCpp;
 using AudioDecode;
 using AudioDsp;
+using ZorkML.Speech;
 
 namespace ZorkML.Voice
 {

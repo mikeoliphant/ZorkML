@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
+using ZorkML.Speech;
 
 namespace ZorkML.Remote
 {
@@ -19,8 +20,9 @@ namespace ZorkML.Remote
         private const int MaxWaitingAudio = 50;
 
         private readonly ClientParts parts;
-        private readonly IPhoneVoice? speaker;
-        private readonly IStreamedVoice? pcSpeaker;
+        private readonly IVoice? ownVoice;
+        private readonly IPhoneSpeaker? speaker;
+        private readonly SpeechMaker? maker;
         private readonly ConcurrentQueue<(VoiceText Kind, ZText? Text)> texts = new();
         private readonly Channel<byte[]> audio =
             Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxWaitingAudio) { FullMode = BoundedChannelFullMode.DropOldest });
@@ -39,6 +41,10 @@ namespace ZorkML.Remote
         private volatile MapSnapshot map = MapSnapshot.Empty;
         private volatile string[] upperWindow = [];
 
+        // what's read with the phone's own voice, and a number that goes up when that's to end
+        private volatile Task reading = Task.CompletedTask;
+        private volatile int turn;
+
         // the game that was connected to last
         private string? gameId;
 
@@ -49,27 +55,24 @@ namespace ZorkML.Remote
         }
 
         /// <summary>A client to play with.</summary>
-        /// <param name="speaker">The phone's own voice, or null to never hear it.</param>
-        /// <param name="pcSpeaker">Plays the PC's, or null to never hear that. Without either, <see cref="IsTyping"/> has to be
-        /// set: the PC would wait for something to be read.</param>
-        public VoiceClient(IPhoneVoice? speaker, IStreamedVoice? pcSpeaker)
+        /// <param name="ownVoice">The phone's own speech model, or null if it has none.</param>
+        /// <param name="speaker">Plays what that or the PC's makes. Without one, <see cref="IsTyping"/> has to be set: the PC would
+        /// wait for something to be read.</param>
+        public VoiceClient(IVoice? ownVoice, IPhoneSpeaker? speaker)
         {
             parts = ClientParts.All;
 
+            this.ownVoice = ownVoice;
             this.speaker = speaker;
-            this.pcSpeaker = pcSpeaker;
 
-            if (speaker != null)
+            if (speaker == null)
             {
-                speaker.Ended += SendEnded;
+                return;
             }
 
-            if (pcSpeaker != null)
-            {
-                pcSpeaker.Ended += SendEnded;
-            }
+            maker = new SpeechMaker(speaker);
 
-            void SendEnded(int number) => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
+            speaker.Ended += number => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
         }
 
         /// <summary>Raised when there's a connection, with the address. On any thread.</summary>
@@ -91,8 +94,8 @@ namespace ZorkML.Remote
         /// <summary>Why there's no connection, if there isn't one.</summary>
         public string Problem => problem;
 
-        /// <summary>Whether something is being read, with either voice.</summary>
-        public bool IsSpeaking => speaker?.IsSpeaking == true || pcSpeaker?.IsSpeaking == true;
+        /// <summary>Whether something is being read, or about to be.</summary>
+        public bool IsSpeaking => speaker?.IsSpeaking == true || !reading.IsCompleted;
 
         /// <summary>The map. It stays when the connection is lost.</summary>
         public MapSnapshot Map => map;
@@ -109,14 +112,20 @@ namespace ZorkML.Remote
             {
                 settings = value;
 
+                if (maker != null)
+                {
+                    maker.Settings = value;
+                }
+
                 _ = SendAsync(SendSettingsAsync);
             }
         }
 
-        /// <summary>Who the PC's voice can speak as with a speech model. None if the PC doesn't have it, or there's no
-        /// connection yet.</summary>
-        public IReadOnlyList<string> NarratorsOf(VoiceModel model) =>
-            [.. narrators.Where(narrator => narrator.Model == model).Select(narrator => narrator.Name)];
+        /// <summary>Who a speech model can speak as. For the PC's: none if the PC doesn't have it, or there's no connection
+        /// yet.</summary>
+        public IReadOnlyList<string> NarratorsOf(VoiceModel model) => model == VoiceModel.Android
+            ? ownVoice?.Narrators ?? []
+            : [.. narrators.Where(narrator => narrator.Model == model).Select(narrator => narrator.Name)];
 
         /// <summary>While muted, the PC gets silence.</summary>
         public bool IsMuted
@@ -219,8 +228,36 @@ namespace ZorkML.Remote
         /// <summary>Stops the voice, as saying "stop" does.</summary>
         public void Stop()
         {
+            Interlocked.Increment(ref turn);
+
             speaker?.StopSpeaking();
-            pcSpeaker?.StopSpeaking();
+        }
+
+        /// <summary>Reads a text with the phone's own voice, after the one before.</summary>
+        private async Task ReadAsync(Task previous, int number, string text)
+        {
+            int startTurn = turn;
+
+            await previous;
+
+            try
+            {
+                if (ownVoice != null && maker != null)
+                {
+                    await Task.Run(() => maker.Speak(ownVoice, number, text, () => turn != startTurn));
+
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                // the text counts as read then, and the game goes on
+                Show($"The voice failed: {ex.Message}");
+
+                return;
+            }
+
+            speaker?.Complete(number);
         }
 
         /// <summary>Passes on what the microphone hears.</summary>
@@ -367,7 +404,10 @@ namespace ZorkML.Remote
                 }
             }
 
-            pcSpeaker?.Reset();
+            // what's left of the last connection's would be taken for this one's
+            await reading;
+
+            speaker?.Reset();
 
             // from before there was anyone to hear it
             while (audio.Reader.TryRead(out _))
@@ -412,7 +452,7 @@ namespace ZorkML.Remote
                 case VoiceMessage.Say:
                     (int number, string said) = VoiceConnection.NumberedTextOf(content);
 
-                    speaker?.Say(number, said);
+                    reading = ReadAsync(reading, number, said);
                     break;
 
                 case VoiceMessage.Map:
@@ -456,32 +496,38 @@ namespace ZorkML.Remote
                     break;
 
                 case VoiceMessage.Speech:
-                    const int HeaderSize = 2 * sizeof(int);
-
-                    pcSpeaker?.Add(BinaryPrimitives.ReadInt32LittleEndian(content),
-                        BinaryPrimitives.ReadInt32LittleEndian(content.AsSpan(sizeof(int))), content[HeaderSize..]);
+                    Play(content);
                     break;
 
                 case VoiceMessage.Place:
                     (int markedNumber, string place) = VoiceConnection.NumberedTextOf(content);
 
-                    pcSpeaker?.MarkPlace(markedNumber, int.Parse(place));
+                    speaker?.MarkPlace(markedNumber, int.Parse(place));
                     break;
 
                 case VoiceMessage.DropSpeech:
-                    int dropped = pcSpeaker?.DropFromNextPlace(VoiceConnection.NumberedTextOf(content).Number) ?? -1;
+                    int dropped = speaker?.DropFromNextPlace(VoiceConnection.NumberedTextOf(content).Number) ?? -1;
 
                     _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechDropped, dropped));
                     break;
 
                 case VoiceMessage.SpeechComplete:
-                    pcSpeaker?.Complete(VoiceConnection.NumberedTextOf(content).Number);
+                    speaker?.Complete(VoiceConnection.NumberedTextOf(content).Number);
                     break;
 
                 case VoiceMessage.StopSpeaking:
                     Stop();
                     break;
             }
+        }
+
+        /// <summary>Plays what the PC's voice made: the text's number, the sample rate, and 16-bit samples.</summary>
+        private void Play(ReadOnlySpan<byte> content)
+        {
+            int number = BinaryPrimitives.ReadInt32LittleEndian(content);
+            int sampleRate = BinaryPrimitives.ReadInt32LittleEndian(content[sizeof(int)..]);
+
+            speaker?.Play(number, sampleRate, SpeechAudio.ToFloats(content[(2 * sizeof(int))..]));
         }
 
         private async Task SendAudioAsync(VoiceConnection talking, CancellationToken cancellationToken)

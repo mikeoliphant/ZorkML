@@ -3,8 +3,8 @@ using ZorkML.Remote;
 
 namespace ZorkML.Android
 {
-    /// <summary>Plays the PC's voice, which arrives in pieces. Each text that's read has a number.</summary>
-    public class StreamedSpeaker : IStreamedVoice
+    /// <summary>Plays speech, which arrives in pieces while it's being made. Each text that's read has a number.</summary>
+    public class StreamedSpeaker : IPhoneSpeaker
     {
         // Little, as playing only starts when this much is there
         private const float BufferSeconds = 0.25f;
@@ -47,9 +47,13 @@ namespace ZorkML.Android
             }
         }
 
-        /// <summary>Plays 16-bit mono samples, after the ones before.</summary>
-        public void Add(int number, int sampleRate, byte[] samples)
+        /// <summary>Plays samples after the ones before. All of a text's have the first ones' rate.</summary>
+        public void Play(int number, int sampleRate, ReadOnlySpan<float> samples)
         {
+            short[] sound = new short[samples.Length];
+
+            SpeechAudio.ToShorts(samples, sound);
+
             lock (speechLock)
             {
                 // still on its way when it was stopped
@@ -67,7 +71,7 @@ namespace ZorkML.Android
                     new Thread(() => Play(speech)) { Name = "Speech", IsBackground = true }.Start();
                 }
 
-                current.Waiting.AddLast((samples, NoPlace));
+                current.Waiting.AddLast((sound, NoPlace));
                 current.Changed.Set();
             }
         }
@@ -194,7 +198,7 @@ namespace ZorkML.Android
             }
             catch (Exception ex) when (ex is Java.Lang.RuntimeException or InvalidOperationException)
             {
-                Failed?.Invoke("The PC's voice can't be played.");
+                Failed?.Invoke("The voice can't be played.");
             }
             finally
             {
@@ -216,7 +220,7 @@ namespace ZorkML.Android
 
             while (!speech.IsOver)
             {
-                byte[]? samples = null;
+                short[]? samples = null;
                 bool isComplete;
 
                 lock (speechLock)
@@ -235,7 +239,7 @@ namespace ZorkML.Android
                 {
                     Write(speech, track, samples);
 
-                    written += samples.Length / sizeof(short);
+                    written += samples.Length;
                 }
                 else if (isComplete)
                 {
@@ -248,7 +252,7 @@ namespace ZorkML.Android
             }
 
             // what's shorter than the buffer would never start
-            Write(speech, track, new byte[bufferSize]);
+            Write(speech, track, new short[bufferSize / sizeof(short)]);
 
             long giveUpAt = System.Environment.TickCount64 + (long)MaxTail.TotalMilliseconds;
 
@@ -259,7 +263,7 @@ namespace ZorkML.Android
         }
 
         /// <summary>Hands over samples, which takes about as long as they do to play.</summary>
-        private static void Write(Speech speech, AudioTrack track, byte[] samples)
+        private static void Write(Speech speech, AudioTrack track, short[] samples)
         {
             int at = 0;
 
@@ -298,7 +302,7 @@ namespace ZorkML.Android
             public int SampleRate { get; } = sampleRate;
 
             /// <summary>What's to be played, with the places marked in between, which have no samples.</summary>
-            public LinkedList<(byte[] Samples, int Place)> Waiting { get; } = new();
+            public LinkedList<(short[] Samples, int Place)> Waiting { get; } = new();
 
             /// <summary>Set when there's something new for the thread that plays it.</summary>
             public AutoResetEvent Changed { get; } = new(false);

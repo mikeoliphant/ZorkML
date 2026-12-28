@@ -1,6 +1,6 @@
 using AudioDsp;
 using AudioIOSharp;
-using ZorkML.Voice;
+using ZorkML.Speech;
 
 namespace ZorkML.Desktop
 {
@@ -101,11 +101,6 @@ namespace ZorkML.Desktop
             }
         }
 
-        void ISpeaker.Say(int number, string text)
-        {
-            // there's no voice of its own here
-            End(number);
-        }
 
         public void Play(int number, int sampleRate, ReadOnlySpan<float> samples)
         {

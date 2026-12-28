@@ -1,5 +1,6 @@
 using UILayout;
 using ZorkML.Remote;
+using ZorkML.Speech;
 
 namespace ZorkML.UI
 {
@@ -40,8 +41,11 @@ namespace ZorkML.UI
 
         void CloseKeyboard();
 
-        /// <summary>Makes what a PC's game is heard with; nulls if it isn't.</summary>
-        (IPhoneVoice? Own, IStreamedVoice? PC) CreateVoices();
+        /// <summary>The device's own speech model, to read a PC's game with. Null if it has none.</summary>
+        IVoice? OwnVoice => null;
+
+        /// <summary>Makes what a PC's game is heard on; null if it isn't.</summary>
+        IPhoneSpeaker? CreateSpeaker() => null;
 
         /// <summary>Asks if the app may use the microphone, if that isn't settled.</summary>
         void AskForMicrophone();

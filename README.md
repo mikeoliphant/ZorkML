@@ -147,7 +147,7 @@ It needs some models. The settings show where each one is, with a download butto
 
 For listening, [Whisper](https://huggingface.co/ggerganov/whisper.cpp) (`ggml-small.en.bin`, 488 MB) works out what you said. Other sizes work too, if you download them yourself.
 
-For reading, there are two models to choose between, Pocket TTS and Kokoro. They are in the format of audio.cpp. The downloads have it; if you build ZorkML yourself, [build it first](#the-voices):
+For reading on a PC, there are two models to choose between, Pocket TTS and Kokoro. They are in the format of audio.cpp. The downloads have it; if you build ZorkML yourself, [build it first](#the-voices):
 
 - [Pocket TTS](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/PocketTTS-GGUF/english) (223 MB) speaks with the voices of recordings. Four of [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero) are downloaded with it. To add more, put recordings of up to 10 seconds in the `narrators` folder beside the model, named as you want to see them in the app (`Stuart Bell.wav`)
 - [Kokoro](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Kokoro-82M-GGUF) (212 MB) has narrators of its own
@@ -156,8 +156,8 @@ The server for the phone uses the same models. To use others, say where they are
 
 The voice has some options, which you can change during a game:
 
-- Voice: Pocket TTS or Kokoro
-- Voice runs on: the CPU or the graphics card
+- Voice: Pocket TTS or Kokoro, or Android's own on a phone
+- Voice runs on: the CPU or the graphics card (not for Android's)
 - Narrator: who to sound like. With Pocket TTS, these are your recordings, and some work better than others
 - Join sentences: read several sentences in one go
 
@@ -179,6 +179,8 @@ It uses your system's default sound output and microphone. To change that, press
 ## On a phone
 
 The Android app plays games on the phone itself, by typing and without a language model. The bar at the top is like the window's: the list of your games, Find Games, the map, and the settings. "Open a File..." in Find Games adds a story file, or a zip with one, from the phone. Tap the text to close the keyboard, and the text box to open it again. The game continues where you left it, also after Android has closed the app. `undo` can't go back further than that.
+
+The speaker button reads the game's text aloud, with Android's own text-to-speech. It is always there, with nothing to download. The settings have its narrators: the English voices that are installed on the phone. Sending a command stops the reading. The phone doesn't listen while it plays a game itself.
 
 The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
 
@@ -202,7 +204,7 @@ The game is the name of one in your games folder, or the path of a story file.
 
 The window on a PC has "Play from PC..." too, for a game on another PC, but there you can only type.
 
-The app finds the server by itself, if both are on the same network. If it doesn't, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can also choose between the PC's voice and the phone's own.
+The app finds the server by itself, if both are on the same network. If it doesn't, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can choose one of the PC's models, or Android's on the phone.
 
 Drag the grip between the map and the text to give either more room.
 
