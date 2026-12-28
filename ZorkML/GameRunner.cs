@@ -170,15 +170,6 @@ namespace ZorkML
             });
         }
 
-        /// <summary>Shows a message instead of playing a game.</summary>
-        public void ShowMessage(OutputKind kind, string message)
-        {
-            Post(kind, message);
-
-            isFinished = true;
-            isBusy = false;
-        }
-
         /// <summary>
         /// Ends the game without waiting for the model, whose work is dropped. The task completes once everything is closed.
         /// </summary>

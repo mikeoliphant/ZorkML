@@ -64,9 +64,9 @@ namespace ZorkML.Desktop
                     screen.ShowError(message);
                 }
             }
-            else if (settings.LastGame is string lastGame && File.Exists(lastGame))
+            else
             {
-                screen.StartGame(lastGame);
+                screen.StartLastGame();
             }
 
             window.Run();

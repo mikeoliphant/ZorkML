@@ -88,6 +88,41 @@ namespace ZorkML.UI
                 run.Style.HasFlag(ZTextStyle.Italic) ? italicFont : null)));
         }
 
+        /// <summary>Adds what a game has printed since the last time. When it goes on from an earlier time, the text from then is there first.</summary>
+        /// <param name="prompt">Remembers the player's lines, also what was said and what's from earlier. Null if there's none.</param>
+        /// <param name="added">Called for each piece that's new.</param>
+        public void TakeOutput(GameRunner runner, PromptLine? prompt, Action<OutputEntry>? added = null)
+        {
+            if (runner.TryTakeEarlier(out IReadOnlyList<OutputEntry>? earlier))
+            {
+                foreach (OutputEntry entry in earlier)
+                {
+                    AddOutput(entry, prompt);
+                }
+
+                // the player has seen all of it
+                console.MarkRead();
+                console.ScrollToEnd();
+            }
+
+            while (runner.TryTakeOutput(out OutputEntry entry))
+            {
+                AddOutput(entry, prompt);
+
+                added?.Invoke(entry);
+            }
+        }
+
+        private void AddOutput(OutputEntry entry, PromptLine? prompt)
+        {
+            Add(entry.Kind, entry.Text);
+
+            if (entry.Kind == OutputKind.Player)
+            {
+                prompt?.Remember(entry.Text.Text);
+            }
+        }
+
         /// <summary>Adds a note from the app.</summary>
         public void AddNote(string note) => console.AddText(note, Colors.Info);
 

@@ -11,6 +11,7 @@ namespace ZorkML.UI
         // a line takes less than this, mostly: nothing is said about it then
         private static readonly TimeSpan ShortWait = TimeSpan.FromMilliseconds(500);
 
+        private readonly LocalGame game;
         private readonly GameRunner? runner;
         private readonly Action gameEnded;
 
@@ -20,30 +21,32 @@ namespace ZorkML.UI
         private Task<string>? askingName;
         private SaveQuestion? saveQuestion;
 
-        /// <param name="runner">The game being played, or null for none.</param>
+        /// <param name="game">The game being played, if there is one. For another one, there's another screen.</param>
         /// <param name="gameEnded">Called when it's over.</param>
-        public LocalScreen(GameBar bar, GameLibrary library, GameRunner? runner, Action gameEnded, GameColors colors, bool isTypedInto, Func<bool, float?> getMapShare,
+        public LocalScreen(GameBar bar, LocalGame game, Action gameEnded, GameColors colors, bool isTypedInto, Func<bool, float?> getMapShare,
             Action<bool, float?> setMapShare)
             : base(bar, colors, isTypedInto, getMapShare, setMapShare)
         {
-            this.runner = runner;
+            this.game = game;
+
+            runner = game.Runner;
             this.gameEnded = gameEnded;
 
             if (runner == null)
             {
-                Story.AddNote(library.GetGames().Count > 0
+                Story.AddNote(game.Library.GetGames().Count > 0
                     ? "Choose a game at the top."
                     : "There are no games here yet. Press the magnifying glass at the top to find and download some, or to open one that you have.");
             }
         }
 
-        protected override bool CanType => runner is { IsBusy: false, IsFinished: false };
+        protected override bool CanType => game.TakesInput;
 
-        protected override bool WantsKey => runner is { WantsKey: true };
+        protected override bool WantsKey => game.WantsKey;
 
-        protected override void SendLine(string line) => runner!.Submit(line);
+        protected override void SendLine(string line) => game.Send(line);
 
-        protected override void SendKey(string key) => runner!.Submit(key);
+        protected override void SendKey(string key) => game.Send(key);
 
         public override void HandleInput(InputManager inputManager)
         {
@@ -54,22 +57,7 @@ namespace ZorkML.UI
                 return;
             }
 
-            if (runner.TryTakeEarlier(out IReadOnlyList<OutputEntry>? earlier))
-            {
-                foreach (OutputEntry entry in earlier)
-                {
-                    Story.Add(entry.Kind, entry.Text);
-                }
-
-                // the player has seen all of it
-                StoryConsole.MarkRead();
-                StoryConsole.ScrollToEnd();
-            }
-
-            while (runner.TryTakeOutput(out OutputEntry entry))
-            {
-                Story.Add(entry.Kind, entry.Text);
-            }
+            Story.TakeOutput(runner, Prompt);
 
             ShowUpperWindow(runner.UpperWindow);
             Map.SetMap(runner.Map);

@@ -34,7 +34,7 @@ namespace ZorkML.Desktop
         private readonly ModelStore store;
         private readonly ModelDownloads downloads;
         private readonly LlamaServer server;
-        private readonly IfdbClient ifdb = new();
+        private readonly LocalGame game;
 
         // models that have been downloaded, to be used from now on
         private readonly ConcurrentQueue<ModelKind> newModels = new();
@@ -52,9 +52,6 @@ namespace ZorkML.Desktop
 
         private bool isLight;
 
-        // one for each game played: a new one is started when another game is chosen
-        private GameRunner runner = new();
-
         // whether this game's runner can take speech
         private bool isSpeechEnabled;
 
@@ -68,9 +65,11 @@ namespace ZorkML.Desktop
             this.downloads = downloads;
             this.server = server;
 
+            game = new LocalGame(settings, library, options.IsDirect ? null : server, options.IsCheating) { Started = ShowGame };
+
             downloads.Completed += newModels.Enqueue;
 
-            voice.Prompt = () => runner.SpeechPrompt;
+            voice.Prompt = () => game.Runner?.SpeechPrompt ?? "";
 
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             VerticalAlignment = EVerticalAlignment.Stretch;
@@ -87,14 +86,14 @@ namespace ZorkML.Desktop
 
             prompt = new PromptLine(console)
             {
-                CanType = () => !runner.IsFinished && !runner.IsBusy,
-                WantsKey = () => runner.WantsKey,
-                SendKey = key => runner.Submit(key),
+                CanType = () => game.TakesInput,
+                WantsKey = () => game.WantsKey,
+                SendKey = key => game.Send(key),
                 SendLine = line =>
                 {
                     voice.StopReading();
 
-                    runner.Submit(line);
+                    game.Send(line);
                 },
             };
 
@@ -102,19 +101,19 @@ namespace ZorkML.Desktop
             {
                 RoomMoved = (room, dx, dy) =>
                 {
-                    runner.MoveRoom(room, dx, dy);
-                    map!.SetMap(runner.Map);
+                    game.Runner?.MoveRoom(room, dx, dy);
+                    ShowMapOf(game.Runner);
                 },
                 RoomUnpinned = room =>
                 {
-                    runner.UnpinRoom(room);
-                    map!.SetMap(runner.Map);
+                    game.Runner?.UnpinRoom(room);
+                    ShowMapOf(game.Runner);
                 },
             };
 
-            Build(library);
+            Build();
 
-            runner.ShowMessage(OutputKind.Info, WelcomeText);
+            story.AddNote(WelcomeText);
 
             voice.SetReading(settings.IsReadingAloud);
             voice.SetListening(settings.IsListening);
@@ -125,7 +124,7 @@ namespace ZorkML.Desktop
 
         /// <summary>Makes everything but the console and the map, and puts those in it, in the colors that are set.</summary>
         [MemberNotNull(nameof(bar), nameof(upperWindow), nameof(mapPanel), nameof(split))]
-        private void Build(GameLibrary library)
+        private void Build()
         {
             Layout layout = Layout.Current;
             UITheme theme = layout.Theme;
@@ -147,8 +146,8 @@ namespace ZorkML.Desktop
 
             Children.Clear();
 
-            bar = new GameBar(library, shownGame,
-                new BarActions(StartGame, FindGames, ShowMap, ShowSettings)
+            bar = new GameBar(game.Library, shownGame,
+                new BarActions(game.Start, FindGames, ShowMap, ShowSettings)
                 {
                     OpenFolder = OpenGameFolder,
                     SetReading = SetReading,
@@ -170,7 +169,7 @@ namespace ZorkML.Desktop
                 BackgroundColor = theme.Surface,
                 Visible = false,
             };
-            upperWindow.SetLines(runner.UpperWindow);
+            upperWindow.SetLines(game.Runner?.UpperWindow ?? []);
             Children.Add(upperWindow);
 
             HorizontalStack middle = new()
@@ -210,6 +209,8 @@ namespace ZorkML.Desktop
             console.SetScrollBar(scrollBar.ScrollBar);
         }
 
+        private void ShowMapOf(GameRunner? runner) => map.SetMap(runner?.Map ?? MapSnapshot.Empty);
+
         private void ShowMap(bool isShown)
         {
             map.Visible = isShown;
@@ -232,7 +233,7 @@ namespace ZorkML.Desktop
 
             UpdateColors();
 
-            SaveSettings();
+            game.SaveSettings();
 
             // the old one has the old colors
             ShowSettings();
@@ -241,7 +242,7 @@ namespace ZorkML.Desktop
         /// <summary>Changes to the colors that are wanted now.</summary>
         private void UpdateColors()
         {
-            Build(bar.Games.Library);
+            Build();
 
             UpdateTail();
 
@@ -249,13 +250,13 @@ namespace ZorkML.Desktop
         }
 
         private void ShowSettings() => Layout.Current.ShowPopup(
-            new SettingsDialog(settings, voice, store, downloads, bar.Games.Library.Folder, SetGamesFolder, SetTheme, UseModel,
-                               SaveSettings));
+            new SettingsDialog(settings, voice, store, downloads, game.Library.Folder, SetGamesFolder, SetTheme, UseModel,
+                               game.SaveSettings));
 
         /// <summary>Uses a model that wasn't there before, or is another one now.</summary>
         private void UseModel(ModelKind kind)
         {
-            SaveSettings();
+            game.SaveSettings();
 
             if (kind != ModelKind.LanguageModel)
             {
@@ -279,18 +280,21 @@ namespace ZorkML.Desktop
         /// <summary>Called with the name of a game when it's started.</summary>
         public Action<string>? GameStarted { get; set; }
 
-        private string WelcomeText => bar.Games.Library.GetGames().Count > 0
+        private string WelcomeText => game.Library.GetGames().Count > 0
             ? "Choose a game at the top."
-            : $"There are no games in {bar.Games.Library.Folder}. Press the magnifying glass at the top to find and download some, " +
+            : $"There are no games in {game.Library.Folder}. Press the magnifying glass at the top to find and download some, " +
               "or to open one that you have.";
 
-        /// <summary>Leaves the game being played, if any, where the player's place in it is kept, and starts another one.</summary>
-        public void StartGame(string storyPath)
-        {
-            GameRunner previous = runner;
+        /// <summary>Starts a game, or goes on where the player left it (see <see cref="LocalGame.Start"/>).</summary>
+        public void StartGame(string storyPath) => game.Start(storyPath);
 
-            runner = new GameRunner();
-            runner.Start(storyPath, options.IsDirect ? null : server, options.IsCheating, previous);
+        /// <summary>Goes on with the game that was played last, if it's still there.</summary>
+        public void StartLastGame() => game.StartLast();
+
+        /// <summary>Makes room for the game that has just been started.</summary>
+        private void ShowGame()
+        {
+            string storyPath = game.StoryPath!;
 
             voice.StopReading();
             isSpeechEnabled = false;
@@ -300,108 +304,35 @@ namespace ZorkML.Desktop
             console.Clear();
             bar.Games.ShowGame(storyPath);
 
-            GameStarted?.Invoke(bar.Games.Library.NameOf(storyPath));
-
-            settings.LastGame = storyPath;
-
-            SaveSettings();
+            GameStarted?.Invoke(game.Library.NameOf(storyPath));
         }
 
         /// <summary>Shows an error, while no game is being played.</summary>
         public void ShowError(string message)
         {
-            runner = new GameRunner();
-            runner.ShowMessage(OutputKind.Error, message);
+            console.Clear();
+
+            story.Add(OutputKind.Error, ZText.Plain(message));
         }
 
         /// <summary>Winds down the game being played (see <see cref="GameRunner.Stop"/>).</summary>
-        public void Stop(TimeSpan timeout) => runner.Stop(timeout);
+        public void Stop(TimeSpan timeout) => game.Leave(timeout);
 
         private void OpenGame()
         {
-            string? path = Layout.Current.GetFile(bar.Games.Library.Folder, "Story Files", string.Join(",", GameLibrary.Extensions));
+            string? path = Layout.Current.GetFile(game.Library.Folder, "Story Files", string.Join(",", GameLibrary.Extensions));
 
-            if (string.IsNullOrEmpty(path))
+            if (!string.IsNullOrEmpty(path))
             {
-                return;
+                game.Open(path);
             }
-
-            if (bar.Games.Library.Contains(path))
-            {
-                StartGame(path);
-            }
-            else
-            {
-                AskToAdd(path);
-            }
-        }
-
-        /// <summary>
-        /// Asks whether a game from another folder is to be added to the games folder, and starts it there or where it is. If it's
-        /// in the games folder already, it only offers to play that one.
-        /// </summary>
-        private void AskToAdd(string storyPath)
-        {
-            if (FindSame(storyPath) is LibraryGame same)
-            {
-                Layout.Current.ShowPopup(new InputDialog(new TextBlock($"This game is already in your games, as {same.Name}."),
-                    new DialogInput { Text = "Play", CloseOnInput = true, IsPrimary = true, Action = () => StartGame(same.Path) },
-                    new DialogInput { Text = "Cancel", CloseOnInput = true, IsCancel = true }));
-
-                return;
-            }
-
-            VerticalStack question = new() { ChildSpacing = 4 };
-            question.Children.Add(new TextBlock($"Add {Path.GetFileNameWithoutExtension(storyPath)} to your games?"));
-            question.Children.Add(new TextBlock("It will be copied to your games folder, with any saves it has."));
-
-            Layout.Current.ShowPopup(new InputDialog(question,
-                new DialogInput { Text = "Add and Play", CloseOnInput = true, IsPrimary = true, Action = () => AddAndStart(storyPath) },
-                new DialogInput { Text = "Only Play", CloseOnInput = true, Action = () => StartGame(storyPath) },
-                new DialogInput { Text = "Cancel", CloseOnInput = true, IsCancel = true }));
-        }
-
-        private LibraryGame? FindSame(string storyPath)
-        {
-            try
-            {
-                return bar.Games.Library.FindSame(storyPath);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // if that's a problem, adding or playing it says so
-                return null;
-            }
-        }
-
-        private void AddAndStart(string storyPath)
-        {
-            string path;
-
-            try
-            {
-                path = new GameInstaller(bar.Games.Library).InstallCopy(storyPath);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                VerticalStack message = new() { ChildSpacing = 4 };
-                message.Children.Add(new TextBlock("The game couldn't be added."));
-                message.Children.Add(new TextBlock(ex.Message));
-
-                Layout.Current.ShowPopup(new InputDialog(message,
-                    new DialogInput { Text = "Close", CloseOnInput = true, IsPrimary = true, IsCancel = true }));
-
-                return;
-            }
-
-            StartGame(path);
         }
 
         /// <summary>Shows the folder of the game being played, or of all games, in the system's file manager.</summary>
         private void OpenGameFolder() =>
-            Layout.Current.OpenExternal(bar.Games.Shown is string path ? Path.GetDirectoryName(path)! : bar.Games.Library.Folder);
+            Layout.Current.OpenExternal(bar.Games.Shown is string path ? Path.GetDirectoryName(path)! : game.Library.Folder);
 
-        private void FindGames() => Layout.Current.ShowPopup(new FindGamesDialog(ifdb, bar.Games.Library, StartGame, OpenGame));
+        private void FindGames() => game.Find(OpenGame);
 
         /// <summary>Asks for the file that the game wants to save to or to restore from.</summary>
         private static void AskForFile(SaveQuestion question)
@@ -456,11 +387,9 @@ namespace ZorkML.Desktop
 
         private void SetGamesFolder(string? folder)
         {
-            settings.GamesFolder = folder;
+            game.SetFolder(folder);
 
-            bar.Games.Library = new GameLibrary(folder);
-
-            SaveSettings();
+            bar.Games.Library = game.Library;
         }
 
         private void SetReading(bool isOn)
@@ -469,7 +398,7 @@ namespace ZorkML.Desktop
 
             voice.SetReading(isOn);
 
-            SaveSettings();
+            game.SaveSettings();
         }
 
         private void SetListening(bool isOn)
@@ -478,19 +407,7 @@ namespace ZorkML.Desktop
 
             voice.SetListening(isOn);
 
-            SaveSettings();
-        }
-
-        private void SaveSettings()
-        {
-            try
-            {
-                settings.Save();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Layout.Current.ShowContinuePopup($"The settings can't be saved: {ex.Message}");
-            }
+            game.SaveSettings();
         }
 
         public override void HandleInput(InputManager inputManager)
@@ -503,27 +420,33 @@ namespace ZorkML.Desktop
 
             UpdateVoice();
 
-            if (runner.TryTakeEarlier(out IReadOnlyList<OutputEntry>? earlier))
+            if (game.Runner is GameRunner runner)
             {
-                foreach (OutputEntry entry in earlier)
-                {
-                    ShowOutput(entry);
-                }
-
-                // the player has seen all of it
-                console.MarkRead();
-                console.ScrollToEnd();
+                ShowGameOf(runner, inputManager);
             }
 
-            while (runner.TryTakeOutput(out OutputEntry entry))
+            if (inputManager.WasPressed("Cancel"))
             {
-                ShowOutput(entry);
+                voice.StopReading();
+            }
 
+            prompt.HandleKeys(inputManager);
+
+            base.HandleInput(inputManager);
+
+            UpdateTail();
+        }
+
+        /// <summary>Shows what's new in the game, and asks the player for a file if it wants one.</summary>
+        private void ShowGameOf(GameRunner runner, InputManager inputManager)
+        {
+            story.TakeOutput(runner, prompt, entry =>
+            {
                 if (entry.Speech.Length > 0)
                 {
                     voice.Read(entry.Speech);
                 }
-            }
+            });
 
             // Not while Enter is still down from the command: a dialog of the system's would get the rest of that key press
             if (!inputManager.IsKeyDown(InputKey.Enter) && runner.TryTakeSaveQuestion(out SaveQuestion? question))
@@ -537,24 +460,13 @@ namespace ZorkML.Desktop
                 Layout.Current.UpdateLayout();
             }
 
-            map.SetMap(runner.Map);
+            ShowMapOf(runner);
 
             // once it has ended, it can be chosen again
             if (runner.IsFinished && bar.Games.Shown != null)
             {
                 bar.Games.ShowGame(null);
             }
-
-            if (inputManager.WasPressed("Cancel"))
-            {
-                voice.StopReading();
-            }
-
-            prompt.HandleKeys(inputManager);
-
-            base.HandleInput(inputManager);
-
-            UpdateTail();
         }
 
         /// <summary>Takes what the player said, and shows how it's going.</summary>
@@ -576,16 +488,17 @@ namespace ZorkML.Desktop
             bar.IsReadingOn = voice.IsReading;
             bar.IsListeningOn = voice.IsListening;
 
-            if (!isSpeechEnabled && voice.Vocabulary is Vocabulary vocabulary)
+            if (!isSpeechEnabled && game.Runner != null && voice.Vocabulary is Vocabulary vocabulary)
             {
                 isSpeechEnabled = true;
 
-                runner.EnableSpeech(vocabulary);
+                game.Runner.EnableSpeech(vocabulary);
             }
 
             while (voice.TryTakeHeard(out VoiceControl.HeardText? heard))
             {
-                runner.SubmitSpeech(heard!.Text, heard.Utterance.WhileSpeaking, () =>
+                // without a game, it's for nobody
+                game.Runner?.SubmitSpeech(heard!.Text, heard.Utterance.WhileSpeaking, () =>
                 {
                     // as entering a command does
                     voice.StopReading();
@@ -604,21 +517,13 @@ namespace ZorkML.Desktop
             return true;
         }
 
-        /// <summary>Adds a line of the player's as it looked at the prompt.</summary>
-        private void ShowPlayerLine(string line)
-        {
-            prompt.Remember(line);
-
-            story.AddPlayerLine(line);
-        }
-
         /// <summary>
         /// The console's last line, after a blank one: the prompt with what's being typed, or what the game is doing
         /// instead ("Thinking...", "Press a key"); nothing once the game has ended.
         /// </summary>
         private void UpdateTail()
         {
-            if (runner.IsFinished)
+            if (game.Runner is not { IsFinished: false } runner)
             {
                 story.ShowNoPrompt();
             }
@@ -638,18 +543,6 @@ namespace ZorkML.Desktop
             {
                 story.ShowPrompt(prompt);
             }
-        }
-
-        private void ShowOutput(OutputEntry entry)
-        {
-            if (entry.Kind == OutputKind.Player)
-            {
-                ShowPlayerLine(entry.Text.Text);
-
-                return;
-            }
-
-            story.Add(entry.Kind, entry.Text);
         }
     }
 }

@@ -137,6 +137,35 @@ namespace ZorkML
             }
         }
 
+        /// <summary>Adds a file that the player chose, of which there are only the name and the contents: a story, or a zip with some.</summary>
+        /// <returns>The paths of its stories, as for <see cref="Install"/>.</returns>
+        /// <exception cref="IOException">It isn't a game that can be played, or can't be written.</exception>
+        /// <exception cref="UnauthorizedAccessException">It can't be written.</exception>
+        public IReadOnlyList<string> InstallFile(string name, byte[] contents)
+        {
+            if (GameArchive.IsZip(contents))
+            {
+                return Install(new GameInfo(Path.GetFileNameWithoutExtension(name), "", null), name, contents, null, null);
+            }
+
+            // for its name, and to find out whether it's there already
+            string folder = Path.Combine(Path.GetTempPath(), $"add-{Guid.NewGuid():N}");
+            string copy = Path.Combine(folder, FileNames.MakeSafe(name));
+
+            Directory.CreateDirectory(folder);
+
+            try
+            {
+                File.WriteAllBytes(copy, contents);
+
+                return [InstallCopy(copy)];
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
         private string NewHiddenFolder() => Path.Combine(library.Folder, $"{GameLibrary.HiddenPrefix}download-{Guid.NewGuid():N}");
 
         /// <summary>The name for a story file, with an extension that it's found by.</summary>
