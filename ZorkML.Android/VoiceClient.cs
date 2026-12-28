@@ -27,12 +27,16 @@ namespace ZorkML.Android
             Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxWaitingAudio) { FullMode = BoundedChannelFullMode.DropOldest });
 
         private CancellationTokenSource? connecting;
+        private Task keepingConnected = Task.CompletedTask;
         private volatile VoiceConnection? connection;
         private volatile VoiceState state;
         private volatile string problem = "";
         private volatile VoiceSettings settings = new();
         private volatile (VoiceModel Model, string Name)[] narrators = [];
         private volatile bool isMuted;
+        private volatile bool isTyping;
+        private volatile bool canType;
+        private volatile bool wantsKey;
         private volatile MapSnapshot map = MapSnapshot.Empty;
         private volatile string[] upperWindow = [];
 
@@ -73,7 +77,7 @@ namespace ZorkML.Android
 
         /// <summary>Whether the player can say something now, here or to the phone. Also while something is being read, as they can
         /// talk over that.</summary>
-        public bool IsWaitingForSpeech => IsConnected && !IsMuted && State is VoiceState.Listening or VoiceState.Hearing;
+        public bool IsWaitingForSpeech => IsConnected && !IsMuted && !IsTyping && State is VoiceState.Listening or VoiceState.Hearing;
 
         /// <summary>Why there's no connection, if there isn't one.</summary>
         public string Problem => problem;
@@ -112,6 +116,56 @@ namespace ZorkML.Android
             set => isMuted = value;
         }
 
+        /// <summary>Whether the player types, and doesn't talk. Nothing is read aloud then.</summary>
+        public bool IsTyping
+        {
+            get => isTyping;
+            set
+            {
+                isTyping = value;
+
+                _ = SendAsync(SendTypingAsync);
+
+                if (value)
+                {
+                    Stop();
+
+                    // the microphone may have been turned off in the middle of a word, which would never end
+                    Write(new short[VoiceProtocol.SampleRate]);
+                }
+            }
+        }
+
+        /// <summary>Whether the PC takes typed lines. An older one doesn't.</summary>
+        public bool CanType => canType;
+
+        /// <summary>Whether the game waits for a single key, and not for a line.</summary>
+        public bool WantsKey => wantsKey;
+
+        /// <summary>Sends a line that the player typed.</summary>
+        /// <returns>Whether there was a PC to send it to.</returns>
+        public bool SendLine(string line)
+        {
+            if (!IsConnected || !canType)
+            {
+                return false;
+            }
+
+            _ = SendAsync(talking => talking.SendAsync(VoiceMessage.Line, line));
+
+            return true;
+        }
+
+        /// <summary>Sends the key that the game waits for.</summary>
+        /// <param name="key">A character, or empty for Enter.</param>
+        public void SendKey(string key)
+        {
+            // only one: the PC says if it wants another
+            wantsKey = false;
+
+            _ = SendAsync(talking => talking.SendAsync(VoiceMessage.Key, key));
+        }
+
         /// <param name="text">What to show next. Without a text, it's to forget what was shown before.</param>
         public bool TryTakeText(out (VoiceText Kind, ZText? Text) text) => texts.TryDequeue(out text);
 
@@ -132,8 +186,15 @@ namespace ZorkML.Android
             connecting = new CancellationTokenSource();
 
             CancellationToken cancellationToken = connecting.Token;
+            Task previous = keepingConnected;
 
-            _ = Task.Run(() => KeepConnectedAsync(address, cancellationToken));
+            keepingConnected = Task.Run(async () =>
+            {
+                // or its end would be taken for this one's
+                await Task.WhenAny(previous);
+
+                await KeepConnectedAsync(address, cancellationToken);
+            });
         }
 
         public void Disconnect()
@@ -290,6 +351,11 @@ namespace ZorkML.Android
             if (parts.HasFlag(ClientParts.Speaker))
             {
                 await SendSettingsAsync(talking);
+
+                if (isTyping)
+                {
+                    await SendTypingAsync(talking);
+                }
             }
 
             pcSpeaker?.Reset();
@@ -301,6 +367,8 @@ namespace ZorkML.Android
 
             // a display is told
             state = parts.HasFlag(ClientParts.Microphone) ? VoiceState.Listening : VoiceState.NoPhone;
+            canType = false;
+            wantsKey = false;
             problem = "Lost the connection";
             connection = talking;
 
@@ -346,6 +414,11 @@ namespace ZorkML.Android
                     string lines = VoiceConnection.TextOf(content);
 
                     upperWindow = lines.Length > 0 ? lines.Split('\n') : [];
+                    break;
+
+                case VoiceMessage.WantsKey:
+                    wantsKey = content is [1];
+                    canType = true;
                     break;
 
                 case VoiceMessage.ClearText:
@@ -418,6 +491,9 @@ namespace ZorkML.Android
         }
 
         private Task SendSettingsAsync(VoiceConnection talking) => talking.SendAsync(VoiceMessage.Voice, settings.ToString());
+
+        private Task SendTypingAsync(VoiceConnection talking) =>
+            talking.SendAsync(VoiceMessage.Typing, new[] { (byte)(isTyping ? 1 : 0) });
 
         /// <summary>Sends something if there's a connection.</summary>
         private async Task SendAsync(Func<VoiceConnection, Task> send)

@@ -11,8 +11,8 @@ using Manifest = Android.Manifest;
 namespace ZorkML.Android
 {
     /// <summary>
-    /// The app. It listens as long as it's on the screen, which it keeps on; in the background it hears nothing. On a TV, or if
-    /// the player wants, it only shows the game: the text and the map.
+    /// The app. It listens as long as it's on the screen, which it keeps on; in the background it hears nothing. The player can
+    /// also type, and then it doesn't listen at all. On a TV, or if the player wants, it only shows the game: the text and the map.
     /// </summary>
     [Activity(
         Label = "@string/app_name",
@@ -28,6 +28,7 @@ namespace ZorkML.Android
         private const string AddressSetting = "address";
         private const string VoiceSetting = "voice";
         private const string DisplayOnlySetting = "displayOnly";
+        private const string TypingSetting = "typing";
 
         private readonly Microphone microphone = new();
 
@@ -36,6 +37,11 @@ namespace ZorkML.Android
 
         private VoiceClient client = null!;
         private LayoutView view = null!;
+        private KeyboardLayout content = null!;
+
+        // null while the device only shows the game
+        private PhoneScreen? screen;
+
         private bool isVisible;
 
         private AlertDialog? connectionDialog;
@@ -53,6 +59,9 @@ namespace ZorkML.Android
         /// <summary>Whether this device only shows the game: a TV, unless the player wants something else.</summary>
         private bool IsDisplayOnly => Settings.GetBoolean(DisplayOnlySetting, IsTv);
 
+        /// <summary>Whether the player types, and doesn't talk.</summary>
+        private bool IsTyping => !IsDisplayOnly && Settings.GetBoolean(TypingSetting, false);
+
         protected override void OnCreate(Bundle? savedInstanceState)
         {
             base.OnCreate(savedInstanceState);
@@ -62,10 +71,16 @@ namespace ZorkML.Android
 
             view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneActivity).Assembly }) { KeepScreenOn = true };
 
+            LineBox lineBox = new(this, view.Layout.Theme, () => client.WantsKey, line => client.SendLine(line), key => client.SendKey(key),
+                () => SetTyping(false));
+
+            content = new KeyboardLayout(this, view, lineBox);
+            content.KeyboardChanged += UpdateScreen;
+
             // only now: the screen's elements need the images, which the view loads
             CreateScreen();
 
-            SetContentView(view);
+            SetContentView(content);
         }
 
         /// <summary>Makes the client and the screen for what the device is for.</summary>
@@ -80,7 +95,10 @@ namespace ZorkML.Android
 
                 WatchConnection();
 
+                screen = null;
                 view.Layout.RootUIElement = new DisplayScreen(client, IsTv, () => Address, AskConnection);
+
+                ShowLineBox();
 
                 return;
             }
@@ -92,6 +110,7 @@ namespace ZorkML.Android
             client = new VoiceClient(speaker, pcSpeaker)
             {
                 Settings = VoiceSettings.Parse(Settings.GetString(VoiceSetting, "") ?? "") ?? new VoiceSettings(),
+                IsTyping = IsTyping,
             };
 
             WatchConnection();
@@ -99,13 +118,61 @@ namespace ZorkML.Android
             speaker.Failed += client.Show;
             pcSpeaker.Failed += client.Show;
 
-            view.Layout.RootUIElement = new PhoneScreen(client, () => Address, AskConnection, SetVoice, GetMapShare, SetMapShare);
+            screen = new PhoneScreen(client, () => Address, AskConnection, () => SetTyping(true), SetVoice, GetMapShare, SetMapShare);
+            view.Layout.RootUIElement = screen;
 
+            ShowLineBox();
+
+            if (!IsTyping)
+            {
+                AskForMicrophone();
+            }
+        }
+
+        private void AskForMicrophone()
+        {
             if (CheckSelfPermission(Manifest.Permission.RecordAudio) != Permission.Granted)
             {
                 RequestPermissions([Manifest.Permission.RecordAudio], 0);
             }
         }
+
+        /// <summary>Changes between typing and talking, and remembers it.</summary>
+        private void SetTyping(bool isTyping)
+        {
+            using ISharedPreferencesEditor editor = Settings.Edit()!;
+
+            editor.PutBoolean(TypingSetting, isTyping);
+            editor.Apply();
+
+            if (isTyping)
+            {
+                microphone.Stop();
+            }
+
+            client.IsTyping = isTyping;
+
+            ShowLineBox();
+
+            if (!isTyping)
+            {
+                AskForMicrophone();
+                StartMicrophone();
+            }
+        }
+
+        /// <summary>Shows the text box and the keyboard while the player types.</summary>
+        private void ShowLineBox()
+        {
+            // for when the app comes back: the keyboard is there again
+            Window!.SetSoftInputMode(SoftInput.AdjustResize | (IsTyping ? SoftInput.StateAlwaysVisible : SoftInput.StateAlwaysHidden));
+
+            content.ShowLineBox(IsTyping);
+
+            UpdateScreen();
+        }
+
+        private void UpdateScreen() => screen?.SetTyping(IsTyping, IsTyping && content.IsKeyboardOpen);
 
         // The OK button of a remote control, which UILayout leaves to the app. When it's pressed, not released: the release of the
         // one that closes the dialog must not open it again.
@@ -170,7 +237,7 @@ namespace ZorkML.Android
 
         private void StartMicrophone()
         {
-            if (isVisible && !IsDisplayOnly && CheckSelfPermission(Manifest.Permission.RecordAudio) == Permission.Granted)
+            if (isVisible && !IsDisplayOnly && !IsTyping && CheckSelfPermission(Manifest.Permission.RecordAudio) == Permission.Granted)
             {
                 microphone.Start();
             }

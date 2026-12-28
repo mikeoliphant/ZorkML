@@ -186,6 +186,8 @@ The app finds the server by itself, if both are on the same network. If it doesn
 
 The map is above the text, or beside it when you hold the phone sideways. Drag the grip between them to give either more room.
 
+To type instead of talking, press "Type". The microphone is off then, and nothing is read aloud. The map makes room for the keyboard, and is back when you close it. "Talk" goes back to talking.
+
 While a phone is connected, the server keeps a Windows PC from going to sleep by itself.
 
 ## With a TV

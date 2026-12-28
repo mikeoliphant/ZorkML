@@ -14,7 +14,7 @@ namespace ZorkML.Server
         private readonly VoiceConnection connection;
         private readonly SwitchableVoice voice;
         private readonly VoiceLink talk;
-        private readonly Channel<HeardSpeech> heard = Channel.CreateUnbounded<HeardSpeech>();
+        private readonly Channel<PlayerInput> inputs = Channel.CreateUnbounded<PlayerInput>();
         private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // how long the phone gets to answer
@@ -22,14 +22,21 @@ namespace ZorkML.Server
 
         private volatile TaskCompletionSource<int>? dropping;
         private volatile bool isThinking;
+        private volatile bool isTyping;
         private VoiceState? shownState;
 
         // everything that's still being read, and a number that goes up when that's to end
         private Task reading = Task.CompletedTask;
         private volatile int turn;
 
+        /// <summary>Something from the player.</summary>
+        private abstract record PlayerInput;
+
         /// <param name="SpokenText">What was being said meanwhile, if it was.</param>
-        private record HeardSpeech(Utterance Utterance, string SpokenText);
+        private record HeardSpeech(Utterance Utterance, string SpokenText) : PlayerInput;
+
+        /// <param name="IsKey">Whether it's a key, pressed when the game wanted one.</param>
+        private record TypedText(string Text, bool IsKey) : PlayerInput;
 
         /// <param name="settings">How the player wants the text to be read. They can change it later.</param>
         /// <param name="voice">The PC's voice. If what the player wants can't be loaded, the phone uses its own.</param>
@@ -39,7 +46,14 @@ namespace ZorkML.Server
             this.voice = voice;
 
             talk = new VoiceLink(this, settings);
-            talk.Heard += utterance => heard.Writer.TryWrite(new HeardSpeech(utterance, talk.SpokenText));
+            talk.Heard += utterance =>
+            {
+                // the end of something that was being said when the player started typing
+                if (!isTyping)
+                {
+                    inputs.Writer.TryWrite(new HeardSpeech(utterance, talk.SpokenText));
+                }
+            };
         }
 
         public event Action<int>? Ended;
@@ -72,6 +86,9 @@ namespace ZorkML.Server
 
             await SendAsync(connection.SendAsync(VoiceMessage.Game, game.Id));
 
+            // before the voice is loaded, which can take a while
+            await ShowWantsKeyAsync(game.WantsKey);
+
             await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n",
                 VoiceProtocol.Models.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
 
@@ -79,9 +96,18 @@ namespace ZorkML.Server
 
             await game.WelcomeAsync(this);
 
-            await foreach (HeardSpeech speech in heard.Reader.ReadAllAsync())
+            await foreach (PlayerInput input in inputs.Reader.ReadAllAsync())
             {
-                await AnswerAsync(game, speech);
+                switch (input)
+                {
+                    case HeardSpeech speech:
+                        await AnswerAsync(game, speech);
+                        break;
+
+                    case TypedText typed:
+                        await AnswerTypedAsync(game, typed);
+                        break;
+                }
 
                 if (game.IsFinished)
                 {
@@ -138,7 +164,21 @@ namespace ZorkML.Server
             await ShowStateAsync(game);
         }
 
-        /// <summary>Has the phone read something, after what it's reading already, and doesn't wait for it.</summary>
+        private async Task AnswerTypedAsync(VoiceGame game, TypedText typed)
+        {
+            StopReading();
+
+            isThinking = true;
+            await ShowStateAsync(game);
+
+            await game.HandleTypedAsync(typed.Text, typed.IsKey);
+
+            isThinking = false;
+            await ShowStateAsync(game);
+        }
+
+        /// <summary>Has the phone read something, after what it's reading already, and doesn't wait for it. Not while the player
+        /// types.</summary>
         public void Read(string text) => reading = Task.WhenAll(reading, SayAsync(text));
 
         /// <summary>Has the phone say something, after what it's saying already. Returns when it has, or was stopped.</summary>
@@ -148,7 +188,7 @@ namespace ZorkML.Server
 
             try
             {
-                await talk.SayAsync(text, () => startTurn == turn);
+                await talk.SayAsync(text, () => startTurn == turn && !isTyping);
             }
             catch (Exception ex)
             {
@@ -178,6 +218,10 @@ namespace ZorkML.Server
         public Task ShowMapAsync(MapSnapshot map) => SendAsync(connection.SendAsync(VoiceMessage.Map, MapMessage.Write(map)));
 
         public Task ShowUpperWindowAsync(string lines) => SendAsync(connection.SendAsync(VoiceMessage.UpperWindow, lines));
+
+        /// <summary>Tells the phone what the game waits for: a key or a line.</summary>
+        public Task ShowWantsKeyAsync(bool wantsKey) =>
+            SendAsync(connection.SendAsync(VoiceMessage.WantsKey, new[] { (byte)(wantsKey ? 1 : 0) }));
 
         /// <summary>Loads the PC's voice that the player wants, if it's another one, and tells them if it can't be.</summary>
         private async Task LoadVoiceAsync()
@@ -268,6 +312,20 @@ namespace ZorkML.Server
                         _ = LoadVoiceAsync();
                         break;
 
+                    case VoiceMessage.Line or VoiceMessage.Key:
+                        inputs.Writer.TryWrite(new TypedText(VoiceConnection.TextOf(content), type == VoiceMessage.Key));
+                        break;
+
+                    case VoiceMessage.Typing:
+                        isTyping = content is [1];
+
+                        if (isTyping)
+                        {
+                            talk.StopSpeaking();
+                        }
+
+                        break;
+
                     case VoiceMessage.SpeechDropped:
                         dropping?.TrySetResult(VoiceConnection.NumberedTextOf(content).Number);
                         break;
@@ -278,7 +336,7 @@ namespace ZorkML.Server
                 }
             }
 
-            heard.Writer.TryComplete();
+            inputs.Writer.TryComplete();
 
             talk.Close();
         }

@@ -55,6 +55,9 @@ namespace ZorkML.Server
 
         public bool IsFinished => session.Game.IsFinished;
 
+        /// <summary>Whether the game waits for a single key, and not for a line.</summary>
+        public bool WantsKey => session.Game.InputMode == ZInputMode.Key;
+
         public string LogPath => session.LogPath;
 
         // the status line, and what else the game shows at the top
@@ -121,17 +124,41 @@ namespace ZorkML.Server
             session.Agent.Log($"HEARD: {heard} ({line.Kind}{overVoice}{ignored})");
         }
 
-        /// <summary>Handles a line. The answer is still being read after this.</summary>
-        public async Task HandleAsync(SpokenLine line)
+        /// <summary>Handles a line that was spoken. The answer is still being read after this.</summary>
+        public Task HandleAsync(SpokenLine line) =>
+            HandleAsync(line.Text, line.Kind is not (SpokenKind.Rejected or SpokenKind.Repeat), () => ActAsync(line));
+
+        /// <summary>Handles a line that was typed, exactly as it is, or a key.</summary>
+        /// <param name="isKey">Whether it's a key, pressed when the game wanted one. If it doesn't any more, nothing happens.</param>
+        public async Task HandleTypedAsync(string text, bool isKey)
         {
-            if (line.Text.Length > 0)
+            if (WantsKey)
             {
-                await ShowAsync(VoiceText.Player, ZText.Plain(line.Text));
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss} Key");
+
+                await HandleAsync("", true, () => PressKeyAsync(text));
+            }
+            else if (!isKey)
+            {
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss} Typed: {text}");
+
+                await HandleAsync(text, true, () => RespondAsync(text));
+            }
+        }
+
+        /// <param name="shown">What to show as the player's line. Empty for nothing.</param>
+        /// <param name="isNew">Whether the answer is something new, to be said again when the player asks for that.</param>
+        /// <param name="act">Does it, and returns what to answer, besides what the game printed.</param>
+        private async Task HandleAsync(string shown, bool isNew, Func<Task<string>> act)
+        {
+            if (shown.Length > 0)
+            {
+                await ShowAsync(VoiceText.Player, ZText.Plain(shown));
             }
 
             printed = ZText.Empty;
 
-            string reply = await ActAsync(line);
+            string reply = await act();
 
             if (session.Game.WasRestored)
             {
@@ -148,6 +175,11 @@ namespace ZorkML.Server
             await ShowMapAsync();
             await ShowUpperWindowAsync();
 
+            if (phone != null)
+            {
+                await phone.ShowWantsKeyAsync(WantsKey);
+            }
+
             ZText text = printed.Append($"\n{reply}").Trim();
 
             if (text.Text.Length == 0)
@@ -155,7 +187,7 @@ namespace ZorkML.Server
                 return;
             }
 
-            if (line.Kind is not (SpokenKind.Rejected or SpokenKind.Repeat))
+            if (isNew)
             {
                 lastSaid = text;
             }
@@ -188,17 +220,25 @@ namespace ZorkML.Server
                     return lastSaid.Text;
             }
 
-            if (session.Game.InputMode == ZInputMode.Key)
+            if (WantsKey)
             {
                 // whatever was said: most games want Space
-                printed = await session.Agent.SendKeyAsync(" ");
-
-                return "";
+                return await PressKeyAsync(" ");
             }
 
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
-            string input = line.Kind == SpokenKind.Incomplete ? "!" + line.Text : line.Text;
+            return await RespondAsync(line.Kind == SpokenKind.Incomplete ? "!" + line.Text : line.Text);
+        }
 
+        private async Task<string> PressKeyAsync(string key)
+        {
+            printed = await session.Agent.SendKeyAsync(key);
+
+            return "";
+        }
+
+        private async Task<string> RespondAsync(string input)
+        {
             try
             {
                 return await session.RespondAsync(input);

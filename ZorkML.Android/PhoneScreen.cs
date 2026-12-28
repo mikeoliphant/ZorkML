@@ -6,7 +6,8 @@ namespace ZorkML.Android
 {
     /// <summary>
     /// The app's screen: what's going on at the top, the map and the story so far under it, and big buttons at the bottom for
-    /// when talking won't do. The map is above the story, or beside it when the phone is held sideways.
+    /// when talking won't do. The map is above the story, or beside it when the phone is held sideways. While the player types, the
+    /// app has a text box in place of the buttons, and the map is hidden to make room for the keyboard.
     /// </summary>
     public class PhoneScreen : VerticalStack
     {
@@ -31,6 +32,7 @@ namespace ZorkML.Android
         private readonly TouchConsoleView console;
         private readonly MapView map;
         private readonly TextButton stopButton;
+        private readonly HorizontalStack buttons;
 
         private SplitPanel split;
         private bool isMapBeside;
@@ -40,12 +42,13 @@ namespace ZorkML.Android
 
         /// <param name="getAddress">The PC's address, or nothing if it isn't known yet.</param>
         /// <param name="askConnection">Asks for the PC's address, and what the device is for.</param>
+        /// <param name="startTyping">Changes to typing.</param>
         /// <param name="setVoice">Remembers how to read, and changes to it.</param>
         /// <param name="getMapShare">How much of the room the player gave the map, or null if they left it: beside the story (true),
         /// or above it.</param>
         /// <param name="setMapShare">Remembers that.</param>
-        public PhoneScreen(VoiceClient client, Func<string> getAddress, Action askConnection, Action<VoiceSettings> setVoice,
-            Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
+        public PhoneScreen(VoiceClient client, Func<string> getAddress, Action askConnection, Action startTyping,
+            Action<VoiceSettings> setVoice, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
         {
             this.getMapShare = getMapShare;
             this.setMapShare = setMapShare;
@@ -103,20 +106,20 @@ namespace ZorkML.Android
             split = CreateSplit();
             Children.Add(split);
 
-            HorizontalStack bottom = new()
+            buttons = new HorizontalStack
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 DesiredHeight = BigButtonHeight,
                 ChildSpacing = 8,
             };
-            Children.Add(bottom);
+            Children.Add(buttons);
 
             stopButton = new TextButton("Stop", client.Stop)
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Stretch,
             };
-            bottom.Children.Add(stopButton);
+            buttons.Children.Add(stopButton);
 
             TextToggleButton muteButton = new("Mute", "Mute")
             {
@@ -124,13 +127,37 @@ namespace ZorkML.Android
                 VerticalAlignment = EVerticalAlignment.Stretch,
             };
             muteButton.ClickAction = () => client.IsMuted = muteButton.IsPressed;
-            bottom.Children.Add(muteButton);
+            buttons.Children.Add(muteButton);
+
+            buttons.Children.Add(new TextButton("Type", startTyping)
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
+            });
 
             if (getAddress().Length == 0)
             {
                 console.AddText("Start ZorkML.Server on your PC with a game. If it isn't found, press \"PC...\", and enter the address it shows.",
                     theme.MutedText);
             }
+        }
+
+        /// <summary>Makes room for the app's text box and the keyboard, or takes it back.</summary>
+        /// <param name="isTyping">Whether the text box is shown, in place of the buttons.</param>
+        /// <param name="isKeyboardOpen">Whether the keyboard is, in place of the map.</param>
+        public void SetTyping(bool isTyping, bool isKeyboardOpen)
+        {
+            if (buttons.Visible == !isTyping && map.Visible == !isKeyboardOpen)
+            {
+                return;
+            }
+
+            buttons.Visible = !isTyping;
+            map.Visible = !isKeyboardOpen;
+
+            UpdateContentLayout();
+            split.UpdateContentLayout();
+            InvalidateVisual();
         }
 
         private SplitPanel CreateSplit()
@@ -155,7 +182,8 @@ namespace ZorkML.Android
         {
             bool isWide = LayoutBounds.Width > LayoutBounds.Height;
 
-            if (isWide == isMapBeside)
+            // hidden, it's because of the keyboard, which can make any screen wide
+            if (isWide == isMapBeside || !map.Visible)
             {
                 return;
             }
@@ -226,6 +254,14 @@ namespace ZorkML.Android
             if (!client.IsConnected)
             {
                 return ConnectionProblem.Describe(client, getAddress());
+            }
+
+            if (client.IsTyping)
+            {
+                return !client.CanType ? ("To type, update ZorkML.Server on the PC", theme.Warning)
+                     : client.State == VoiceState.Thinking ? ("Thinking...", theme.MutedText)
+                     : client.WantsKey ? ("Press a key", theme.Text)
+                     : ("Ready", theme.Text);
             }
 
             if (client.IsMuted)

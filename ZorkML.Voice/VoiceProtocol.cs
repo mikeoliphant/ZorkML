@@ -30,6 +30,17 @@ namespace ZorkML.Voice
         /// <see cref="ClientParts"/>.</summary>
         Parts = 6,
 
+        /// <summary>From the phone: a line the player typed, as text.</summary>
+        Line = 7,
+
+        /// <summary>From the phone: a key the player pressed when the game wanted one (see <see cref="WantsKey"/>), as text. Empty
+        /// for Enter.</summary>
+        Key = 8,
+
+        /// <summary>From the phone, right after its <see cref="Voice"/> if so, and when it changes: 1 while the player types, and 0
+        /// when they talk. Nothing is read aloud while they type.</summary>
+        Typing = 9,
+
         /// <summary>From the PC: say this, with the phone's own voice. A number, then the text. A heading has an empty line after
         /// it.</summary>
         Say = 10,
@@ -77,6 +88,10 @@ namespace ZorkML.Voice
         /// <summary>From the PC: the lines at the top of the game's screen, such as its status line, as text. Apps from before this
         /// ignore it.</summary>
         UpperWindow = 22,
+
+        /// <summary>From the PC, to a phone, at the start and after each line: 1 if the game waits for a single key, and 0 if it
+        /// waits for a line. It also shows that the PC takes typed lines. Apps from before this ignore it.</summary>
+        WantsKey = 23,
     }
 
     /// <summary>What a client is for the game. The PC takes those with all of these, one at a time, and any number of those
