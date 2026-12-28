@@ -58,7 +58,7 @@ namespace ZorkML.UI
 
             if (voice != null)
             {
-                voice.Prompt = () => runner?.SpeechPrompt ?? "";
+                voice.Hints = () => runner?.Hints ?? RecognizerHints.None;
             }
 
             Map.RoomMoved = (room, dx, dy) =>
@@ -165,11 +165,11 @@ namespace ZorkML.UI
             Bar.IsReadingOn = voice.IsReading;
             Bar.IsListeningOn = voice.IsListening;
 
-            if (!isSpeechEnabled && runner != null && voice.Vocabulary is Vocabulary vocabulary)
+            if (!isSpeechEnabled && runner != null && voice.IsUsualWord is Func<string, bool> isUsualWord)
             {
                 isSpeechEnabled = true;
 
-                runner.EnableSpeech(vocabulary);
+                runner.EnableSpeech(isUsualWord);
             }
 
             while (voice.TryTakeHeard(out HeardText? heard))
@@ -181,7 +181,7 @@ namespace ZorkML.UI
                     voice.StopReading();
 
                     heard.Learn();
-                }, NoteMissed, heard.Seconds);
+                }, NoteMissed, heard.Details);
             }
 
             while (voice.TryTakeUnheard(out UnheardSound? sound))

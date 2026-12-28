@@ -81,14 +81,11 @@ namespace ZorkML.Server
                 return 1;
             }
 
-            Vocabulary vocabulary = new();
-
-            vocabulary.Load(whisperPath);
 
             using WhisperRecognizer recognizer = new(whisperPath);
             using SwitchableVoice voice = new(models);
             using LlamaServer server = new(() => models.Find(ModelKind.LanguageModel));
-            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, server, recognizer, vocabulary);
+            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, server, recognizer);
 
             Console.WriteLine($"Waiting for the phone. Address: {string.Join(" or ", LocalAddresses())}" +
                               (port == VoiceProtocol.DefaultPort ? "" : $", port {port}"));

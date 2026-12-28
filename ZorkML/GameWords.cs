@@ -8,12 +8,6 @@ namespace ZorkML
     /// </summary>
     public class GameWords
     {
-        private const string Examples =
-            "Playing a text adventure. North. Take the lamp. Examine it. Go southwest. Open the door. Inventory. Save. Restore. Where am I?";
-
-        // more than this doesn't fit in the prompt, where a made-up name takes more room than other words
-        private const int MaxNames = 30;
-        private const int MaxWords = 50;
 
         // how different a name can sound from what was heard, and how many words it can have been heard as ("knit fall")
         private const float MaxDifference = 0.22f;
@@ -24,25 +18,44 @@ namespace ZorkML
 
         private const int MinLength = 3;
 
+
+        // what most games know and players say, besides the words of the game's text
+        private static readonly string[] UsualCommands =
+        [
+            "up", "down", "inventory", "look",
+            "open", "close", "read", "examine", "take", "drop", "enter", "climb", "unlock", "light", "push", "pull", "turn", "wear",
+            "eat", "drink", "attack", "throw", "give", "show", "search", "move", "wait", "again",
+        ];
+
+        // whether the game knows them or not: it gets the short ones then (see Shortcuts)
+        private static readonly string[] Directions =
+            ["north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest"];
+
+
         // what a second command in a line comes after
         private static readonly string[] BetweenCommands = ["then", "and"];
 
         private readonly GameDictionary dictionary;
-        private readonly Func<string, bool> isCommon;
+        private readonly Func<string, bool> isUsual;
 
         // words the game has printed, the latest last
         private readonly List<string> seen = [];
-        private readonly List<string> seenNames = [];
+
+        private readonly string[] commands;
 
         // printed yet or not: the player knows what they can try to do
         private readonly string[] verbs;
 
-        /// <param name="isCommon">Whether the recognizer knows a word well. The others are taken for names, and get help.</param>
-        public GameWords(GameDictionary dictionary, Func<string, bool> isCommon)
+        // the words of what's in the room and carried now
+        private string[] here = [];
+
+        /// <param name="isUsual">Whether the recognizer knows a word well. The others are taken for names, and get help.</param>
+        public GameWords(GameDictionary dictionary, Func<string, bool> isUsual)
         {
             this.dictionary = dictionary;
-            this.isCommon = isCommon;
+            this.isUsual = isUsual;
 
+            commands = [.. Directions, .. UsualCommands.Where(dictionary.Knows)];
             verbs = [.. dictionary.Verbs.Where(word => word.Length >= MinLength)];
         }
 
@@ -56,28 +69,17 @@ namespace ZorkML
                     continue;
                 }
 
-                List<string> list = isCommon(word) ? seen : seenNames;
-
-                list.Remove(word);
-                list.Add(word);
+                seen.Remove(word);
+                seen.Add(word);
             }
         }
 
-        /// <summary>
-        /// Text for the recognizer to go on from. It takes over the style, short sentences, and the words.
-        /// </summary>
-        public string Prompt
-        {
-            get
-            {
-                List<string> latestNames = [.. seenNames.TakeLast(MaxNames)];
+        /// <summary>Takes in the text about what's in the room and carried now, instead of what was there before.</summary>
+        public void SetHere(string text) =>
+            here = [.. SplitWords(text).Where(word => word.Length >= MinLength && dictionary.Knows(word)).Distinct()];
 
-                // if it's too long after all, the recognizer drops the start
-                IEnumerable<string> words = seen.TakeLast(MaxWords - latestNames.Count).Concat(latestNames);
-
-                return $"{Examples} Words in the game: {string.Join(", ", words)}.";
-            }
-        }
+        /// <summary>What the recognizer should know, as of now. Like the corrections, it gives away nothing but verbs.</summary>
+        public RecognizerHints Hints => new(here, commands, [.. seen], verbs);
 
         /// <summary>
         /// Replaces what the game doesn't know in a line by the names that sound like it, by other words that sound very much like
@@ -93,6 +95,9 @@ namespace ZorkML
 
             changes = "";
 
+            string[] names = [.. seen.Where(word => !isUsual(word))];
+            string[] usual = [.. seen.Where(isUsual).Reverse()];
+
             List<string> words = [.. SplitWords(line).SelectMany(SplitCompound)];
 
             while (words.FindIndex(word => !dictionary.Knows(word)) is int unknown and >= 0)
@@ -105,7 +110,7 @@ namespace ZorkML
                     {
                         string heard = string.Concat(words.GetRange(start, count));
 
-                        foreach (string name in seenNames)
+                        foreach (string name in names)
                         {
                             float difference = SoundMatch.Difference(heard, name);
 
@@ -118,7 +123,7 @@ namespace ZorkML
                         bool isStart = start == 0 || BetweenCommands.Contains(words[start - 1]);
 
                         // of two that are as much alike, the one printed last, and verbs only after those
-                        foreach (string word in Enumerable.Reverse(seen).Concat(isStart ? verbs : []))
+                        foreach (string word in usual.Concat(isStart ? verbs : []))
                         {
                             float difference = SoundMatch.Difference(heard, word);
 

@@ -1,12 +1,12 @@
 using System.Text;
 
-namespace ZorkML
+namespace ZorkML.Voice
 {
     /// <summary>
     /// The words that Whisper writes in one piece, from its model. Those are the usual ones: it puts others together from
-    /// pieces, such as the names that a game made up, and is more likely to get them wrong. Without a model, every word is usual.
+    /// pieces, such as the names that a game made up, and is more likely to get them wrong. If they can't be read, every word is usual.
     /// </summary>
-    public class Vocabulary
+    public class WhisperVocabulary
     {
         // what a model file starts with: "ggml" as a number, and then the model's sizes, which aren't of use here
         private const uint Magic = 0x67676d6c;
@@ -15,10 +15,9 @@ namespace ZorkML
         // pieces are short: with a longer one, it's something else
         private const int MaxPieceLength = 1000;
 
-        private volatile HashSet<string>? words;
+        private readonly HashSet<string>? words;
 
-        /// <summary>Takes the words from a Whisper model, instead of those it had.</summary>
-        public void Load(string modelPath)
+        public WhisperVocabulary(string modelPath)
         {
             using BinaryReader reader = new(new BufferedStream(File.OpenRead(modelPath)));
 
@@ -29,11 +28,10 @@ namespace ZorkML
             catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
                 // Whisper tells what's wrong with it, if it can't use it either
-                words = null;
             }
         }
 
-        public bool Contains(string word) => words is not HashSet<string> known || known.Contains(word);
+        public bool Contains(string word) => words == null || words.Contains(word);
 
         private static HashSet<string> Read(BinaryReader reader)
         {

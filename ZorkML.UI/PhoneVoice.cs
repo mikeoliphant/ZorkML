@@ -27,7 +27,7 @@ namespace ZorkML.UI
         private Task warmingUp = Task.CompletedTask;
         private bool isWarm;
 
-        private volatile Vocabulary? vocabulary;
+        private volatile bool hasListened;
         private volatile bool isReading;
         private volatile bool isListening;
         private volatile bool isRecognizing;
@@ -81,10 +81,9 @@ namespace ZorkML.UI
 
         public bool IsRecognizing => isListening && isRecognizing;
 
-        /// <summary>Knows every word as a usual one: what the recognizer has trouble with isn't known.</summary>
-        public Vocabulary? Vocabulary => vocabulary;
+        public Func<string, bool>? IsUsualWord => hasListened ? recognizer!.IsUsualWord : null;
 
-        public Func<string> Prompt { get; set; } = () => "";
+        public Func<RecognizerHints> Hints { get; set; } = () => RecognizerHints.None;
 
         public void SetReading(bool isOn)
         {
@@ -109,7 +108,7 @@ namespace ZorkML.UI
 
             if (isListening)
             {
-                vocabulary ??= new Vocabulary();
+                hasListened = true;
             }
         }
 
@@ -185,9 +184,9 @@ namespace ZorkML.UI
                 {
                     Stopwatch clock = Stopwatch.StartNew();
 
-                    string text = await recognizer!.RecognizeAsync(utterance.Samples, Prompt());
+                    string text = await recognizer!.RecognizeAsync(utterance.Samples, Hints());
 
-                    float seconds = (float)clock.Elapsed.TotalSeconds;
+                    string details = FormattableString.Invariant($"in {clock.Elapsed.TotalSeconds:0.0} s");
 
                     // it may have been turned off meanwhile
                     if (!isListening)
@@ -199,15 +198,15 @@ namespace ZorkML.UI
                     {
                         float length = (float)utterance.Samples.Length / SpeechAudio.SampleRate;
 
-                        AddUnheard($"heard nothing in {length:0.0} s of sound, in {seconds:0.0} s → dropped", isMissed: true);
+                        AddUnheard($"heard nothing in {length:0.0} s of sound, {details} → dropped", isMissed: true);
                     }
                     else if (utterance.WhileSpeaking && OwnVoice.IsHeardIn(text, spokenText))
                     {
-                        AddUnheard($"heard \"{text}\" in {seconds:0.0} s → dropped (the app's own voice)", isMissed: true);
+                        AddUnheard($"heard \"{text}\" {details} → dropped (the app's own voice)", isMissed: true);
                     }
                     else
                     {
-                        heardTexts.Enqueue(new HeardText(text, utterance.WhileSpeaking, () => talk.LearnVoice(utterance), seconds));
+                        heardTexts.Enqueue(new HeardText(text, utterance.WhileSpeaking, () => talk.LearnVoice(utterance), details));
                     }
                 }
                 catch (Exception ex)

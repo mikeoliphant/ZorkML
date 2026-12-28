@@ -20,6 +20,9 @@ namespace ZorkML.Android
         // much longer than it takes, for when it never answers
         private static readonly TimeSpan MaxTime = TimeSpan.FromSeconds(15);
 
+        // how many words it's told, if any
+        private const int MaxWords = 100;
+
         // it wants to hear that the speech has ended
         private const float SilenceAfter = 0.5f;
 
@@ -28,11 +31,15 @@ namespace ZorkML.Android
 
         private SpeechRecognizer? recognizer;
 
+        /// <summary>Whether it's told which words are likely, to prefer them. Off, as it hardly helped when it was tried: "enter shack" was
+        /// still often missed, and "frotz" always.</summary>
+        public bool UsesWords { get; init; }
+
         /// <summary>Whether this phone has it.</summary>
         public static bool IsAvailable(Context context) => SpeechRecognizer.IsOnDeviceRecognitionAvailable(context);
 
-        /// <param name="prompt">Not used: it could take a list of words, but that made no difference when it was tried.</param>
-        public async Task<string> RecognizeAsync(float[] speech, string prompt)
+        /// <param name="hints">Only the words are of use to it, if it's to use them (<see cref="UsesWords"/>).</param>
+        public async Task<string> RecognizeAsync(float[] speech, RecognizerHints hints)
         {
             ParcelFileDescriptor[] pipe = ParcelFileDescriptor.CreatePipe()!;
 
@@ -47,7 +54,7 @@ namespace ZorkML.Android
             {
                 try
                 {
-                    Start(source, answer);
+                    Start(source, UsesWords ? hints.Likeliest(MaxWords) : [], answer);
                 }
                 catch (Exception ex)
                 {
@@ -83,7 +90,7 @@ namespace ZorkML.Android
 
         public void Dispose() => main.Post(Close);
 
-        private void Start(ParcelFileDescriptor source, TaskCompletionSource<string> answer)
+        private void Start(ParcelFileDescriptor source, IReadOnlyList<string> words, TaskCompletionSource<string> answer)
         {
             recognizer ??= SpeechRecognizer.CreateOnDeviceSpeechRecognizer(context)!;
 
@@ -93,6 +100,11 @@ namespace ZorkML.Android
             intent.PutExtra(RecognizerIntent.ExtraAudioSourceChannelCount, 1);
             intent.PutExtra(RecognizerIntent.ExtraAudioSourceEncoding, (int)Encoding.Pcm16bit);
             intent.PutExtra(RecognizerIntent.ExtraAudioSourceSamplingRate, SpeechAudio.SampleRate);
+
+            if (words.Count > 0)
+            {
+                intent.PutStringArrayListExtra(RecognizerIntent.ExtraBiasingStrings, [.. words]);
+            }
 
             recognizer.SetRecognitionListener(new Listener(answer, Download));
             recognizer.StartListening(intent);

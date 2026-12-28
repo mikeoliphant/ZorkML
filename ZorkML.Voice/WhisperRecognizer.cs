@@ -17,14 +17,43 @@ namespace ZorkML.Voice
         // it returns nothing for less than a second
         private const float MinSeconds = 1.5f;
 
+        // The prompt isn't an instruction: Whisper goes on as if it had written it, and takes over the style, short sentences,
+        // and the words
+        private const string Examples =
+            "Playing a text adventure. North. Take the lamp. Examine it. Go southwest. Open the door. Inventory. Save. Restore. Where am I?";
+
+        // more than this doesn't fit in the prompt, where a made-up name takes more room than other words
+        private const int MaxNames = 30;
+        private const int MaxWords = 50;
+
         private readonly WhisperFactory factory;
+        private readonly WhisperVocabulary vocabulary;
 
         public WhisperRecognizer(string modelPath)
         {
             factory = WhisperFactory.FromPath(modelPath);
+            vocabulary = new WhisperVocabulary(modelPath);
         }
 
-        public async Task<string> RecognizeAsync(float[] speech, string prompt)
+        public bool IsUsualWord(string word) => vocabulary.Contains(word);
+
+        /// <summary>The text that it goes on from: examples, and the words printed last, with the names among them at the end.</summary>
+        public string PromptFor(RecognizerHints hints)
+        {
+            if (hints.Printed.Count == 0)
+            {
+                return "";
+            }
+
+            string[] names = [.. hints.Printed.Where(word => !IsUsualWord(word)).TakeLast(MaxNames)];
+
+            // if it's too long after all, Whisper drops the start
+            IEnumerable<string> words = hints.Printed.Where(IsUsualWord).TakeLast(MaxWords - names.Length).Concat(names);
+
+            return $"{Examples} Words in the game: {string.Join(", ", words)}.";
+        }
+
+        public async Task<string> RecognizeAsync(float[] speech, RecognizerHints hints)
         {
             float[] samples = new float[Math.Max(speech.Length, (int)(MinSeconds * SpeechAudio.SampleRate))];
             speech.CopyTo(samples, 0);
@@ -34,7 +63,7 @@ namespace ZorkML.Voice
             await using WhisperProcessor processor = factory.CreateBuilder()
                 .WithLanguage("en")
                 .WithThreads(Math.Max(1, Environment.ProcessorCount / 2))
-                .WithPrompt(prompt)
+                .WithPrompt(PromptFor(hints))
                 .WithNoContext()
                 .WithSingleSegment()
                 .WithAudioContextSize(Math.Min(FullContext, context))

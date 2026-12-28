@@ -52,7 +52,8 @@ namespace ZorkML
 
         private static readonly string[] RepeatWords = ["repeat", "repeat that", "say that again", "what did you say"];
         private static readonly string[] StopWords = ["stop", "be quiet", "quiet"];
-        private static readonly string[] WhatIsHere = ["inventory", "look"];
+        /// <summary>The commands that show what's in the room and carried.</summary>
+        public static IReadOnlyList<string> WhatIsHere { get; } = ["inventory", "look"];
 
         private static readonly string[] Yes = ["yes", "yeah", "yep", "sure", "yes please"];
         private static readonly string[] No = ["no", "nope", "no thanks", "no thank you"];

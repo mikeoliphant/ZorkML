@@ -12,7 +12,7 @@ namespace ZorkML.Server
     {
         private readonly GameSession session;
         private readonly LineInterpreter interpreter;
-        private readonly WhisperRecognizer recognizer;
+        private readonly IRecognizer recognizer;
         private readonly SpeechText speechText = new();
 
         // the phone, while there is one
@@ -24,12 +24,12 @@ namespace ZorkML.Server
         private ZText lastSaid;
         private bool hasBegun;
 
-        private VoiceGame(GameSession session, string storyPath, WhisperRecognizer recognizer, Vocabulary vocabulary)
+        private VoiceGame(GameSession session, string storyPath, IRecognizer recognizer)
         {
             this.session = session;
             this.recognizer = recognizer;
 
-            interpreter = new LineInterpreter(session.Game, storyPath, vocabulary);
+            interpreter = new LineInterpreter(session.Game, storyPath, recognizer.IsUsualWord);
             interpreter.Add(session.IntroText.Text);
 
             lastSaid = session.IntroText;
@@ -67,12 +67,11 @@ namespace ZorkML.Server
 
         private MapSnapshot Map => session.Agent.Map.Snapshot(session.Game.Location);
 
-        public static async Task<VoiceGame> StartAsync(string storyPath, LlamaServer server, WhisperRecognizer recognizer,
-            Vocabulary vocabulary)
+        public static async Task<VoiceGame> StartAsync(string storyPath, LlamaServer server, IRecognizer recognizer)
         {
             GameSession session = await GameSession.StartAsync(storyPath, server);
 
-            return new VoiceGame(session, storyPath, recognizer, vocabulary);
+            return new VoiceGame(session, storyPath, recognizer);
         }
 
         /// <summary>A phone has connected: it's told where the game is. The reading goes on after this.</summary>
@@ -108,7 +107,7 @@ namespace ZorkML.Server
         /// <summary>Finds out what was said, and what to make of it. Not while a line is being handled.</summary>
         public async Task<(string Heard, SpokenLine Line)> RecognizeAsync(Utterance utterance)
         {
-            string heard = await recognizer.RecognizeAsync(utterance.Samples, interpreter.Prompt);
+            string heard = await recognizer.RecognizeAsync(utterance.Samples, interpreter.Hints);
 
             return (heard, await interpreter.InterpretAsync(heard, session.Agent.IsOfferOpen));
         }

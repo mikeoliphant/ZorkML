@@ -5,8 +5,8 @@ namespace ZorkML.UI
     /// <summary>Something the player said, as recognized.</summary>
     /// <param name="WhileSpeaking">Whether it was said while the text was read aloud.</param>
     /// <param name="Learn">To be called when it turns out to be the player's, and not a noise. Can be called on any thread.</param>
-    /// <param name="Seconds">How long it took to recognize; 0 if that isn't known.</param>
-    public record HeardText(string Text, bool WhileSpeaking, Action Learn, float Seconds = 0);
+    /// <param name="Details">How it was recognized, to show to a developer.</param>
+    public record HeardText(string Text, bool WhileSpeaking, Action Learn, string Details = "");
 
     /// <summary>A sound that didn't become a <see cref="HeardText"/>.</summary>
     /// <param name="Description">What happened, to show to a developer.</param>
@@ -32,11 +32,11 @@ namespace ZorkML.UI
         /// <summary>True while what the player said is being recognized. Part of <see cref="IsHearing"/>.</summary>
         bool IsRecognizing => false;
 
-        /// <summary>The usual words, once listening has started.</summary>
-        Vocabulary? Vocabulary { get; }
+        /// <summary>Whether the recognizer knows a word well, and is likely to get it right. Null until listening has started.</summary>
+        Func<string, bool>? IsUsualWord { get; }
 
-        /// <summary>Text for the recognizer to go on from (see <see cref="GameWords.Prompt"/>). Called on any thread.</summary>
-        Func<string> Prompt { get; set; }
+        /// <summary>What the recognizer should know of the game. Called on any thread.</summary>
+        Func<RecognizerHints> Hints { get; set; }
 
         void SetReading(bool isOn);
 

@@ -38,10 +38,10 @@ namespace ZorkML.Desktop
         // held while recognizing, so that the recognizer isn't gone in the middle of it
         private readonly SemaphoreSlim recognizing = new(1);
 
-        private WhisperRecognizer? recognizer;
+        private volatile IRecognizer? recognizer;
         private string? recognizerPath;
 
-        private volatile Vocabulary? vocabulary;
+
         private volatile bool isReading;
         private volatile bool isListening;
         private volatile bool isChoosingAudio;
@@ -86,11 +86,11 @@ namespace ZorkML.Desktop
         /// <summary>True while the player is saying something, and until it's known what.</summary>
         public bool IsHearing => isListening && (talk.IsHearing || isRecognizing);
 
-        /// <summary>The usual words, once listening has started.</summary>
-        public Vocabulary? Vocabulary => vocabulary;
+        // asks the one there is then: the player can change the model
+        public Func<string, bool>? IsUsualWord => recognizer == null ? null : word => recognizer?.IsUsualWord(word) != false;
 
-        /// <summary>Text for the recognizer to go on from (see <see cref="GameWords.Prompt"/>).</summary>
-        public Func<string> Prompt { get; set; } = () => "";
+        /// <summary>What the recognizer should know of the game.</summary>
+        public Func<RecognizerHints> Hints { get; set; } = () => RecognizerHints.None;
 
         private static string AudioSettingsPath => Path.Combine(Path.GetDirectoryName(AppSettings.FilePath)!, "audio.json");
 
@@ -263,12 +263,6 @@ namespace ZorkML.Desktop
 
             WhisperRecognizer next = new(path);
 
-            // the game keeps using the first one
-            Vocabulary nextVocabulary = vocabulary ?? new Vocabulary();
-
-            nextVocabulary.Load(path);
-
-            vocabulary = nextVocabulary;
 
             recognizing.Wait();
 
@@ -380,7 +374,7 @@ namespace ZorkML.Desktop
 
                 try
                 {
-                    string text = await recognizer.RecognizeAsync(utterance.Samples, Prompt());
+                    string text = await recognizer.RecognizeAsync(utterance.Samples, Hints());
 
                     if (!utterance.WhileSpeaking || !OwnVoice.IsHeardIn(text, spokenText))
                     {

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Threading.Channels;
 
 namespace ZorkML
@@ -87,7 +86,7 @@ namespace ZorkML
         private readonly SpeechText speechText = new();
         private readonly List<string> printed = [];
         private LineInterpreter? interpreter;
-        private volatile string speechPrompt = "";
+        private volatile RecognizerHints hints = RecognizerHints.None;
         private string lastSaid = "";
 
         // What a developer is told about a spoken line, until it's known what's sent for it, and the line itself. Null if it wasn't
@@ -98,17 +97,17 @@ namespace ZorkML
         /// <param name="Understood">For something that was said: called if it was a line for the game.</param>
         /// <param name="IsOverVoice">For something that was said: whether that was while the app was reading.</param>
         /// <param name="Rejected">For something that was said: called if nothing comes of it.</param>
-        /// <param name="Seconds">For something that was said: how long it took to recognize.</param>
-        /// <param name="Vocabulary">Not a line: from now on, there can be speech.</param>
+        /// <param name="Details">For something that was said: how it was recognized, to show to a developer.</param>
+        /// <param name="IsUsualWord">Not a line: from now on, there can be speech.</param>
         private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false, Action? Rejected = null,
-            float Seconds = 0, Vocabulary? Vocabulary = null);
+            string Details = "", Func<string, bool>? IsUsualWord = null);
 
         /// <summary>Whether the output says what's made of the player's lines: what was heard, corrected, and sent in other words. Can be
         /// changed at any time.</summary>
         public bool IsDevMode { get; set; }
 
-        /// <summary>Text for the speech recognizer to go on from, with the game's words.</summary>
-        public string SpeechPrompt => speechPrompt;
+        /// <summary>What the speech recognizer should know of the game now.</summary>
+        public RecognizerHints Hints => hints;
 
         /// <summary>True while starting up, or while a line is being handled.</summary>
         public bool IsBusy => isBusy;
@@ -216,7 +215,9 @@ namespace ZorkML
         }
 
         /// <summary>Gets ready for <see cref="SubmitSpeech"/>, which needs it.</summary>
-        public void EnableSpeech(Vocabulary vocabulary) => input.Writer.TryWrite(new PlayerInput("", Vocabulary: vocabulary));
+        /// <param name="isUsualWord">Whether the recognizer knows a word well, and is likely to get it right.</param>
+        public void EnableSpeech(Func<string, bool> isUsualWord) =>
+            input.Writer.TryWrite(new PlayerInput("", IsUsualWord: isUsualWord));
 
         /// <summary>
         /// Queues something the player said. It may turn out to be no line for the game: only then is the game busy.
@@ -224,9 +225,9 @@ namespace ZorkML
         /// <param name="isOverVoice">Whether it was said while the app was reading. Then nothing is said about a noise.</param>
         /// <param name="understood">Called on another thread, if it's a line.</param>
         /// <param name="rejected">Called on another thread, if nothing comes of it.</param>
-        /// <param name="seconds">How long it took to recognize, to show to a developer.</param>
-        public void SubmitSpeech(string heard, bool isOverVoice, Action understood, Action? rejected = null, float seconds = 0) =>
-            input.Writer.TryWrite(new PlayerInput(heard, understood, isOverVoice, rejected, seconds));
+        /// <param name="details">How it was recognized, to show to a developer.</param>
+        public void SubmitSpeech(string heard, bool isOverVoice, Action understood, Action? rejected = null, string details = "") =>
+            input.Writer.TryWrite(new PlayerInput(heard, understood, isOverVoice, rejected, details));
 
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
@@ -410,6 +411,9 @@ namespace ZorkML
                 return;
             }
 
+            // the player has seen its words
+            printed.AddRange(kept.Where(text => text.Kind == nameof(OutputKind.Game)).Select(text => text.ToZText().Text));
+
             lock (textsLock)
             {
                 texts.AddRange(kept.Select(text => new OutputEntry(Enum.Parse<OutputKind>(text.Kind), text.ToZText())));
@@ -547,6 +551,13 @@ namespace ZorkML
                     await KeepAsync(place, game, playedMap);
                 }
 
+                if (interpreter != null)
+                {
+                    await interpreter.LookAroundAsync();
+
+                    hints = interpreter.Hints;
+                }
+
                 if (!await input.Reader.WaitToReadAsync())
                 {
                     yield break;
@@ -557,9 +568,9 @@ namespace ZorkML
                     continue;
                 }
 
-                if (next.Vocabulary != null)
+                if (next.IsUsualWord != null)
                 {
-                    interpreter ??= new LineInterpreter(game, storyPath, next.Vocabulary);
+                    interpreter ??= new LineInterpreter(game, storyPath, next.IsUsualWord);
 
                     continue;
                 }
@@ -617,8 +628,6 @@ namespace ZorkML
             }
 
             printed.Clear();
-
-            speechPrompt = interpreter.Prompt;
         }
 
         /// <summary>The line to handle for something the player said, or null if there's none.</summary>
@@ -634,8 +643,8 @@ namespace ZorkML
             // also what was rejected: it's the only way to find out later what goes wrong
             session?.Agent.Log($"HEARD: {said.Text} ({line.Kind}{(said.IsOverVoice ? ", over the voice" : "")})");
 
-            string time = said.Seconds > 0 ? string.Create(CultureInfo.InvariantCulture, $" in {said.Seconds:0.0} s") : "";
-            string note = $"heard \"{said.Text}\"{time}{(said.IsOverVoice ? ", over the voice" : "")} → ";
+            string details = said.Details.Length > 0 ? $" {said.Details}" : "";
+            string note = $"heard \"{said.Text}\"{details}{(said.IsOverVoice ? ", over the voice" : "")} → ";
             string reason = line.Note.Length > 0 ? $" ({line.Note})" : "";
 
             if (line.Kind == SpokenKind.Rejected)
