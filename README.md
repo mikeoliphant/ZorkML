@@ -8,6 +8,10 @@ The LLM runs on your own PC, and nothing you type to a game leaves it. It answer
 
 <!-- TODO: screenshot -->
 
+# Platforms
+
+ZorkML has cross-platform support for Windows, Linux, and macOS.
+
 # Features
 
 - Plays Z-machine story files (.z1 to .z8, or a Blorb containing one)
