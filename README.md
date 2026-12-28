@@ -1,6 +1,8 @@
 # ZorkML
 
-ZorkML allows you to play Z-machine text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an LLM at your side and a map that draws itself as you explore.
+ZorkML allows you to play Z-machine text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an (optional) LLM at your side and a map that draws itself as you explore.
+
+It also has optional support for voice command input and audio narration with generated speech.
 
 The LLM runs on your own PC, and nothing you type to a game leaves it. It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
 
