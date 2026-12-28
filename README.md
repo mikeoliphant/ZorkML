@@ -2,7 +2,7 @@
 
 ZorkML allows you to play Z-machine text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an LLM at your side and a map that draws itself as you explore.
 
-The LLM runs on your own PC, and nothing you type leaves it. It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
+The LLM runs on your own PC, and nothing you type to a game leaves it. It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
 
 <!-- TODO: screenshot -->
 
@@ -80,7 +80,11 @@ In a long game, the LLM only remembers the older parts as a summary, so it may h
 
 No games are included. You need a story file, such as one from a copy of an Infocom game that you own. There are also many freely available games at the [Interactive Fiction Archive](https://www.ifarchive.org) and the [Interactive Fiction Database](https://ifdb.org).
 
-Put your games in `ZorkML\Games` in your Documents folder. To keep them somewhere else, change the folder in the app's settings.
+The easiest way to get one of those is "Find Games" at the top of the window. It searches the Interactive Fiction Database for games that ZorkML can play, shows what they are about and how they are rated, and downloads them to your games folder. Leave the search box empty to see the best rated ones. The search works as on the website, so `genre:mystery` or `author:plotkin` work too. What you search for is sent to ifdb.org, and the games come from wherever it says they are, mostly the Interactive Fiction Archive.
+
+You can also put games in `ZorkML\Games` in your Documents folder. To keep them somewhere else, change the folder in the app's settings.
+
+Version 6 games (Zork Zero, Shogun, Journey and Arthur) need graphics, which ZorkML doesn't support.
 
 # Setting up the LLM
 
@@ -245,7 +249,7 @@ powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
 
 # Built with
 
-- [ZLR](https://github.com/taradinoc/zlr) - the Z-machine interpreter
+- [ZLR](https://github.com/taradinoc/zlr) - the Z-machine interpreter ([with small changes](https://github.com/mikeoliphant/zlr) for old Inform games)
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) - running the LLM
 - [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B) by the Qwen team (licensed under Apache 2.0), as prepared by [Unsloth](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) - the LLM

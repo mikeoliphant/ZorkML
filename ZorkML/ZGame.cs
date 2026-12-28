@@ -74,8 +74,17 @@ namespace ZorkML
 
         /// <param name="storyPath">The story file (.z1-.z8, or a Blorb containing one).</param>
         /// <param name="canSave">Whether the game's SAVE and RESTORE commands work. Without that, they fail.</param>
+        /// <exception cref="NotSupportedException">It's a version 6 game.</exception>
         public ZGame(string storyPath, bool canSave = true)
         {
+            byte[] story = File.ReadAllBytes(storyPath);
+
+            // ZLR would start it, and fail at its first picture or window
+            if (StoryFile.FindVersion(story) == StoryFile.GraphicalVersion)
+            {
+                throw new NotSupportedException(StoryFile.NeedsGraphics);
+            }
+
             Saves = new GameSaves(storyPath);
             io = new ZGameIO();
 
@@ -85,7 +94,7 @@ namespace ZorkML
             }
 
             // ZLR reads the whole story into memory, but wants the stream to stay open for as long as it runs
-            machine = new ZMachine(new MemoryStream(File.ReadAllBytes(storyPath)), io);
+            machine = new ZMachine(new MemoryStream(story), io);
 
             memory = (byte[])MemoryField.GetValue(machine)!;
             getObjectName = GetObjectNameMethod.CreateDelegate<Func<ushort, string>>(machine);

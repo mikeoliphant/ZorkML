@@ -1,0 +1,623 @@
+using UILayout;
+
+namespace ZorkML.UILayout
+{
+    /// <summary>
+    /// Finds games on IFDB: a search, what it found, and what there is on the selected one, with a button that downloads it to
+    /// the games folder, and then plays it.
+    /// </summary>
+    /// <remarks>
+    /// Everything from the network comes from tasks that <see cref="HandleInput"/> looks at each frame. A task that isn't wanted
+    /// any more, because the player went on to something else, is stopped and forgotten.
+    /// </remarks>
+    public class FindGamesDialog : InputDialog
+    {
+        // around the dialog, which takes the rest of the window
+        private const float Margins = 24;
+
+        // the list's part of the width, until the divider is dragged
+        private const float ListShare = 0.4f;
+
+        private const float CoverSize = 150;
+
+        // for the longest of its texts: the button doesn't grow with them
+        private const float DownloadButtonWidth = 140;
+
+        private const string DefaultNote = "Games belong to their authors. IFDB says where they are.";
+
+        // before asking about a game, in case the player is only passing it with the cursor keys
+        private static readonly TimeSpan SelectDelay = TimeSpan.FromMilliseconds(250);
+
+        private readonly IfdbClient client;
+        private readonly GameLibrary library;
+        private readonly Action<string> play;
+
+        private readonly TextBox searchBox;
+        private readonly FoundGameList list;
+        private readonly FittedTextBlock status;
+        private readonly TextButton moreButton;
+
+        private readonly VerticalStack details;
+        private readonly CoverView cover;
+        private readonly FittedTextBlock title;
+        private readonly FittedTextBlock author;
+        private readonly FittedTextBlock genre;
+        private readonly FittedTextBlock rating;
+        private readonly ConsoleView description;
+        private readonly DropDown<IfdbDownload> files;
+        private readonly FittedTextBlock source;
+        private readonly FittedTextBlock note;
+        private readonly TextButton downloadButton;
+
+        // what's going on, or null
+        private Task<IfdbPage>? search;
+        private Task<IfdbDetails>? loading;
+        private Task<UIImage?>? coverLoading;
+        private Task<string>? downloading;
+
+        // to stop them; a download goes on when another game is selected, but not when the dialog is closed
+        private readonly CancellationTokenSource closing = new();
+        private CancellationTokenSource searching = new();
+        private CancellationTokenSource selecting = new();
+
+        // the search that the list shows
+        private string words = "";
+        private int page;
+
+        private IfdbGame? shown;
+        private IfdbDownload? downloadingFile;
+
+        // where the files are that were downloaded, and what went wrong with others
+        private readonly Dictionary<Uri, string> paths = [];
+        private readonly Dictionary<Uri, string> problems = [];
+
+        /// <param name="play">Called with the path of a game that the player wants to play, after this is closed.</param>
+        public FindGamesDialog(IfdbClient client, GameLibrary library, Action<string> play)
+        {
+            this.client = client;
+            this.library = library;
+            this.play = play;
+
+            UITheme theme = Layout.Current.Theme;
+
+            HorizontalAlignment = EHorizontalAlignment.Stretch;
+            VerticalAlignment = EVerticalAlignment.Stretch;
+            Margin = new LayoutPadding(Margins);
+
+            searchBox = new TextBox(200)
+            {
+                Prompt = "Find games",
+                EnterAction = () => Search(),
+            };
+
+            HorizontalStack searchRow = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 8,
+                MatchAutoSize = true,
+            };
+            searchRow.Children.Add(new TextBlock("Find games:"));
+            searchRow.Children.Add(searchBox);
+            searchRow.Children.Add(new TextButton("Search", () => Search()) { ToolTip = "Search IFDB. Leave the box empty for the best rated games" });
+
+            list = new FoundGameList { SelectAction = _ => ShowSelected() };
+
+            status = CreateLine(theme.SmallFont, theme.MutedText);
+            status.VerticalAlignment = EVerticalAlignment.Center;
+
+            moreButton = new TextButton("More", ShowMore) { ToolTip = "Get the next games", Enabled = false };
+
+            HorizontalStack statusRow = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 8,
+            };
+            statusRow.Children.Add(status);
+            statusRow.Children.Add(moreButton);
+
+            VerticalScrollBarWithArrows listBar = new();
+            list.SetScrollBar(listBar.ScrollBar);
+
+            VerticalStack found = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
+                Padding = new LayoutPadding(0, 0, 6, 0),
+                ChildSpacing = 8,
+            };
+            found.Children.Add(CreateScrolling(list, listBar));
+            found.Children.Add(statusRow);
+
+            cover = new CoverView { DesiredWidth = CoverSize, DesiredHeight = CoverSize };
+
+            title = CreateLine(theme.Font, theme.Text);
+            author = CreateLine(theme.Font, theme.Text);
+            genre = CreateLine(theme.SmallFont, theme.MutedText);
+            rating = CreateLine(theme.SmallFont, theme.MutedText);
+
+            VerticalStack facts = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Top,
+                ChildSpacing = 4,
+            };
+            facts.Children.Add(title);
+            facts.Children.Add(author);
+            facts.Children.Add(genre);
+            facts.Children.Add(rating);
+
+            HorizontalStack heading = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 12,
+            };
+            heading.Children.Add(cover);
+            heading.Children.Add(facts);
+
+            description = new ConsoleView
+            {
+                TextFont = Layout.Current.GetFont("GameFont"),
+                PausesForUnread = false,
+                Margin = new LayoutPadding(6, 4),
+            };
+
+            VerticalScrollBarWithArrows descriptionBar = new();
+            description.SetScrollBar(descriptionBar.ScrollBar);
+
+            files = new DropDown<IfdbDownload>
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                SelectAction = ShowFile,
+            };
+
+            source = CreateLine(theme.SmallFont, theme.MutedText);
+            note = CreateLine(theme.SmallFont, theme.MutedText);
+
+            downloadButton = new TextButton("Download", DownloadOrPlay)
+            {
+                DesiredWidth = DownloadButtonWidth,
+                Primary = true,
+                ToolTip = $"Download to {library.Folder}, or play it from there",
+            };
+
+            HorizontalStack buttons = new() { ChildSpacing = 8, MatchAutoSize = true };
+            buttons.Children.Add(downloadButton);
+            buttons.Children.Add(new TextButton("View on IFDB", ViewPage) { ToolTip = "Open the game's page, with reviews and more, in your browser" });
+
+            details = new VerticalStack
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
+                Padding = new LayoutPadding(6, 0, 0, 0),
+                ChildSpacing = 8,
+                Visible = false,
+            };
+            details.Children.Add(heading);
+            details.Children.Add(CreateScrolling(description, descriptionBar));
+            details.Children.Add(files);
+            details.Children.Add(source);
+            details.Children.Add(buttons);
+            details.Children.Add(note);
+
+            // the divider stays while there are no details
+            Dock right = new();
+            right.Children.Add(details);
+
+            VerticalStack contents = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
+                ChildSpacing = 10,
+            };
+            contents.Children.Add(searchRow);
+            contents.Children.Add(new HorizontalSplitPanel(found, right)
+            {
+                DefaultShare = ListShare,
+                MinFirstSize = 220,
+                MinSecondSize = 320,
+            });
+
+            SetContents(contents);
+
+            AddInput(new DialogInput { Text = "Close", IsCancel = true, Action = Exit });
+        }
+
+        public override void Opened()
+        {
+            base.Opened();
+
+            Search();
+
+            searchBox.Focus();
+        }
+
+        public override void Exit()
+        {
+            closing.Cancel();
+            searching.Cancel();
+            selecting.Cancel();
+
+            base.Exit();
+        }
+
+        public override void HandleInput(InputManager inputManager)
+        {
+            // the search box gives up the focus as it takes Enter
+            bool isTyping = Layout.Current.FocusedElement != null;
+
+            base.HandleInput(inputManager);
+
+            TakeResults();
+
+            if (isTyping)
+            {
+                return;
+            }
+
+            if (inputManager.WasPressed("NavDown"))
+            {
+                MoveSelection(1);
+            }
+            else if (inputManager.WasPressed("NavUp"))
+            {
+                MoveSelection(-1);
+            }
+            else if (inputManager.WasPressed("Confirm") && details.Visible && downloadButton.Enabled)
+            {
+                DownloadOrPlay();
+            }
+        }
+
+        private void MoveSelection(int step)
+        {
+            int item = Math.Clamp(list.LastSelectedItem + step, 0, Math.Max(0, list.ItemCount - 1));
+
+            if (item < list.ItemCount && item != list.LastSelectedItem)
+            {
+                list.SelectItem(item);
+            }
+        }
+
+        /// <summary>Shows what has arrived from the network.</summary>
+        private void TakeResults()
+        {
+            if (search is { IsCompleted: true })
+            {
+                Task<IfdbPage> ended = search;
+
+                search = null;
+
+                ShowFound(ended);
+            }
+
+            if (loading is { IsCompleted: true })
+            {
+                Task<IfdbDetails> ended = loading;
+
+                loading = null;
+
+                ShowDetails(ended);
+            }
+
+            if (coverLoading is { IsCompleted: true })
+            {
+                // without one if it can't be had
+                cover.Image = coverLoading.IsCompletedSuccessfully ? coverLoading.Result : null;
+
+                coverLoading = null;
+            }
+
+            if (downloading is { IsCompleted: true })
+            {
+                Uri address = downloadingFile!.Address;
+
+                if (downloading.IsCompletedSuccessfully)
+                {
+                    paths[address] = downloading.Result;
+                }
+                else
+                {
+                    problems[address] = ProblemOf(downloading);
+                }
+
+                downloading = null;
+                downloadingFile = null;
+
+                ShowFile();
+            }
+        }
+
+        private static string ProblemOf(Task task) => task.Exception?.InnerException?.Message ?? "It was stopped.";
+
+        private static FittedTextBlock CreateLine(UIFont font, UIColor color) => new()
+        {
+            HorizontalAlignment = EHorizontalAlignment.Stretch,
+            RequestTextWidth = false,
+            TextFont = font,
+            TextColor = color,
+        };
+
+        /// <summary>A box around something that scrolls, with its scroll bar.</summary>
+        private static Frame CreateScrolling(UIElement content, UIElement scrollBar)
+        {
+            HorizontalStack row = new()
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
+            };
+            row.Children.Add(content);
+            row.Children.Add(scrollBar);
+
+            return new Frame(row)
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                VerticalAlignment = EVerticalAlignment.Stretch,
+            };
+        }
+
+        /// <summary>Starts a new search, for what's in the box.</summary>
+        private void Search()
+        {
+            words = searchBox.GetText();
+            page = 0;
+
+            list.Clear();
+
+            HideDetails();
+
+            ShowMore();
+        }
+
+        /// <summary>Gets the next page of what's being searched for.</summary>
+        private void ShowMore()
+        {
+            searching.Cancel();
+            searching = new CancellationTokenSource();
+
+            CancellationToken cancellationToken = searching.Token;
+            string searchedWords = words;
+            int nextPage = page + 1;
+
+            search = Task.Run(() => client.SearchAsync(searchedWords, nextPage, cancellationToken));
+
+            moreButton.Enabled = false;
+
+            ShowStatus("Searching...", isWarning: false);
+        }
+
+        private void ShowFound(Task<IfdbPage> ended)
+        {
+            if (!ended.IsCompletedSuccessfully)
+            {
+                // "More" and "Search" both try again
+                moreButton.Enabled = page > 0;
+
+                ShowStatus(ProblemOf(ended), isWarning: true);
+
+                return;
+            }
+
+            page++;
+
+            list.Add(ended.Result.Games);
+
+            moreButton.Enabled = ended.Result.HasMore;
+
+            ShowStatus(list.ItemCount switch
+            {
+                0 => "No games found.",
+                1 => "1 game",
+                int count => $"{count} games" + (ended.Result.HasMore ? " so far" : ""),
+            }, isWarning: false);
+        }
+
+        private void ShowStatus(string text, bool isWarning) => ShowLine(status, text, isWarning);
+
+        private static void ShowLine(FittedTextBlock line, string text, bool isWarning)
+        {
+            UITheme theme = Layout.Current.Theme;
+
+            line.Text = text;
+            line.TextColor = isWarning ? theme.Warning : theme.MutedText;
+        }
+
+        private void HideDetails()
+        {
+            StopLoading();
+
+            shown = null;
+            details.Visible = false;
+
+            Layout.Current.UpdateLayout();
+        }
+
+        private void StopLoading()
+        {
+            selecting.Cancel();
+            selecting = new CancellationTokenSource();
+
+            loading = null;
+            coverLoading = null;
+        }
+
+        /// <summary>Shows what's known of the selected game, and gets the rest.</summary>
+        private void ShowSelected()
+        {
+            if (list.Selected is not IfdbGame game || game == shown)
+            {
+                return;
+            }
+
+            StopLoading();
+
+            shown = game;
+
+            title.Text = game.Title;
+            author.Text = string.Join(", ", new[] { game.Author, game.Year }.Where(text => text.Length > 0));
+            genre.Text = "";
+            rating.Text = FoundGameList.RatingOf(game);
+
+            cover.Image = null;
+            cover.Visible = game.CoverAddress != null;
+
+            files.SetItems([]);
+            files.Visible = false;
+            source.Text = "";
+            downloadButton.Text = "Download";
+            downloadButton.Enabled = false;
+
+            ShowLine(note, "", isWarning: false);
+
+            details.Visible = true;
+
+            // before the text, which is wrapped to the width it has
+            Layout.Current.UpdateLayout();
+
+            ShowDescription("Loading...");
+
+            CancellationToken cancellationToken = selecting.Token;
+
+            loading = Task.Run(async () =>
+            {
+                await Task.Delay(SelectDelay, cancellationToken);
+
+                return await client.GetDetailsAsync(game, cancellationToken);
+            });
+
+            if (game.CoverAddress != null)
+            {
+                coverLoading = Task.Run(() => LoadCoverAsync(game, cancellationToken));
+            }
+        }
+
+        private async Task<UIImage?> LoadCoverAsync(IfdbGame game, CancellationToken cancellationToken)
+        {
+            await Task.Delay(SelectDelay, cancellationToken);
+
+            byte[]? file = await client.GetCoverAsync(game, cancellationToken);
+
+            // any thread can make one
+            return file == null ? null : new UIImage(new MemoryStream(file));
+        }
+
+        private void ShowDetails(Task<IfdbDetails> ended)
+        {
+            if (!ended.IsCompletedSuccessfully)
+            {
+                ShowDescription("");
+
+                ShowLine(note, ProblemOf(ended), isWarning: true);
+
+                // selecting it again tries again
+                shown = null;
+
+                return;
+            }
+
+            IfdbDetails found = ended.Result;
+
+            genre.Text = found.Genre;
+
+            files.SetItems(found.Downloads.Select(download => (NameOf(download), download)));
+            files.Visible = found.Downloads.Count > 1;
+
+            Layout.Current.UpdateLayout();
+
+            ShowDescription(found.Description.Length > 0 ? found.Description : "There's no description.");
+
+            if (found.Problem != null)
+            {
+                ShowLine(note, found.Problem, isWarning: true);
+
+                return;
+            }
+
+            ShowFile();
+        }
+
+        private void ShowDescription(string text)
+        {
+            description.Clear();
+            description.AddText(text, Layout.Current.Theme.Text);
+
+            // it follows its end otherwise
+            description.SetScrollPercent(0);
+        }
+
+        // the titles are often alike
+        private static string NameOf(IfdbDownload download) => download.Title.Contains(download.FileName, StringComparison.OrdinalIgnoreCase)
+            ? download.Title
+            : $"{download.FileName} - {download.Title}";
+
+        /// <summary>The file to download, or null if there's none (yet).</summary>
+        private IfdbDownload? SelectedFile => files.SelectedIndex >= 0 && files.SelectedIndex < files.Count ? files.Value : null;
+
+        /// <summary>Shows where the chosen file comes from, and what can be done with it now.</summary>
+        private void ShowFile()
+        {
+            if (SelectedFile is not IfdbDownload file)
+            {
+                return;
+            }
+
+            string about = file.Description.Length > 0 ? $". {file.Description.ReplaceLineEndings(" ")}" : "";
+
+            source.Text = $"{file.FileName}, from {file.Address.Host}{about}";
+
+            bool isThere = paths.TryGetValue(file.Address, out string? path);
+
+            downloadButton.Text = isThere ? "Play" : downloadingFile == file ? "Downloading..." : "Download";
+            downloadButton.Enabled = isThere || downloading == null;
+
+            if (isThere)
+            {
+                ShowLine(note, $"It's in your games folder, as {Path.GetFileName(path)}.", isWarning: false);
+            }
+            else if (problems.TryGetValue(file.Address, out string? problem))
+            {
+                ShowLine(note, $"The download failed. {problem}", isWarning: true);
+            }
+            else
+            {
+                ShowLine(note, DefaultNote, isWarning: false);
+            }
+        }
+
+        private void DownloadOrPlay()
+        {
+            if (SelectedFile is not IfdbDownload file)
+            {
+                return;
+            }
+
+            if (paths.TryGetValue(file.Address, out string? path))
+            {
+                Exit();
+
+                play(path);
+
+                return;
+            }
+
+            if (downloading != null)
+            {
+                return;
+            }
+
+            problems.Remove(file.Address);
+
+            downloadingFile = file;
+            downloading = Task.Run(() => client.DownloadAsync(file, library, closing.Token));
+
+            ShowFile();
+        }
+
+        private void ViewPage()
+        {
+            if (list.Selected is IfdbGame game)
+            {
+                Layout.Current.OpenExternal(game.PageAddress);
+            }
+        }
+    }
+}

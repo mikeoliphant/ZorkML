@@ -41,6 +41,7 @@ namespace ZorkML.UILayout
         private readonly ModelStore store;
         private readonly ModelDownloads downloads;
         private readonly LlamaServer server;
+        private readonly IfdbClient ifdb = new();
 
         // models that have been downloaded, to be used from now on
         private readonly ConcurrentQueue<ModelKind> newModels = new();
@@ -177,6 +178,12 @@ namespace ZorkML.UILayout
             {
                 ToolTip = "Open a game from another folder",
                 ClickAction = OpenGame,
+            });
+
+            bar.Children.Add(new TextButton("Find Games...", FindGames)
+            {
+                ToolTip = "Find and download games from the Interactive Fiction Database",
+                VerticalAlignment = EVerticalAlignment.Stretch,
             });
 
             // the rest are at the right edge
@@ -320,8 +327,8 @@ namespace ZorkML.UILayout
 
         private string WelcomeText => gameList.Library.GetGames().Count > 0
             ? "Choose a game at the top."
-            : $"There are no games in {gameList.Library.Folder}. Put story files (such as .z3 or .z5) there, or use the " +
-              "button beside the list to open one from another folder.";
+            : $"There are no games in {gameList.Library.Folder}. Press \"Find Games\" at the top to download one, " +
+              "put story files (such as .z3 or .z5) there, or use the button beside the list to open one from another folder.";
 
         /// <summary>Leaves the game being played, if any, and starts another one.</summary>
         public void StartGame(string storyPath)
@@ -362,6 +369,8 @@ namespace ZorkML.UILayout
                 ChangeGame(path);
             }
         }
+
+        private void FindGames() => Layout.Current.ShowPopup(new FindGamesDialog(ifdb, gameList.Library, ChangeGame));
 
         /// <summary>Starts a game that the player chose, after asking if that loses something.</summary>
         private void ChangeGame(string storyPath)

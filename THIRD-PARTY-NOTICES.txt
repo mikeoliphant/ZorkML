@@ -25,6 +25,7 @@ Kept by hand: when a dependency is added or its version changes, update this fil
 ===============================================================================
 ZLR 0.9.0-pre-03: the Z-machine interpreter
 https://github.com/taradinoc/zlr (a mirror of https://foss.heptapod.net/zilf/zlr)
+With changes, in December 2026, for games made with old versions of Inform: https://github.com/mikeoliphant/zlr
 ===============================================================================
 
 Copyright 2007-2023 Tara McGrew

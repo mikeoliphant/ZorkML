@@ -3,9 +3,11 @@ namespace ZorkML
     /// <summary>The games in the player's games folder. Their saves are in a folder beside them.</summary>
     public class GameLibrary
     {
-        /// <summary>The file extensions of story files, without the dot.</summary>
+        /// <summary>
+        /// The file extensions of story files, without the dot. Not "z6": those need graphics (<see cref="StoryFile.NeedsGraphics"/>).
+        /// </summary>
         public static readonly IReadOnlyList<string> Extensions =
-            ["z1", "z2", "z3", "z4", "z5", "z6", "z7", "z8", "zblorb", "zlb", "blorb", "blb"];
+            ["z1", "z2", "z3", "z4", "z5", "z7", "z8", "zblorb", "zlb", "blorb", "blb"];
 
         /// <param name="folder">The games folder; null for <see cref="DefaultFolder"/>, which is made if it isn't there.</param>
         public GameLibrary(string? folder = null)
@@ -46,6 +48,89 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// Puts a story file in the folder, under its own name if no other game has that. One that's there already, under any name,
+        /// isn't added again.
+        /// </summary>
+        /// <param name="fileName">What it was called where it comes from.</param>
+        /// <returns>The path of the game.</returns>
+        /// <exception cref="IOException">It can't be written.</exception>
+        /// <exception cref="UnauthorizedAccessException">It can't be written.</exception>
+        public string Add(string fileName, byte[] story)
+        {
+            Directory.CreateDirectory(Folder);
+
+            IReadOnlyList<string> games = GetGames();
+
+            if (games.FirstOrDefault(game => HasContents(game, story)) is string same)
+            {
+                return same;
+            }
+
+            string path = Path.Combine(Folder, FindFreeName(fileName, story, games));
+            string partPath = path + ModelDownload.PartExtension;
+
+            try
+            {
+                File.WriteAllBytes(partPath, story);
+
+                File.Move(partPath, path);
+            }
+            finally
+            {
+                File.Delete(partPath);
+            }
+
+            return path;
+        }
+
+        private static bool HasContents(string path, byte[] contents)
+        {
+            try
+            {
+                return new FileInfo(path).Length == contents.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(contents);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// A file name for a new game. The extension isn't enough to tell it from another game: the folder with a game's saves is
+        /// named without it.
+        /// </summary>
+        private static string FindFreeName(string fileName, byte[] story, IReadOnlyList<string> games)
+        {
+            // the name comes from somewhere else: only what's allowed on every system
+            string safeName = string.Concat(fileName.Select(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? '_' : c));
+
+            string extension = Path.GetExtension(safeName);
+
+            if (!Extensions.Contains(extension.TrimStart('.'), StringComparer.OrdinalIgnoreCase))
+            {
+                extension = StoryFile.IsBlorb(story) ? ".zblorb" : $".z{StoryFile.FindVersion(story)}";
+            }
+
+            string name = Path.GetFileNameWithoutExtension(safeName).Trim(' ', '.');
+
+            if (name.Length == 0)
+            {
+                name = "story";
+            }
+
+            HashSet<string> taken = new(games.Select(game => Path.GetFileNameWithoutExtension(game)), StringComparer.OrdinalIgnoreCase);
+
+            string freeName = name;
+
+            for (int i = 2; taken.Contains(freeName); i++)
+            {
+                freeName = $"{name} ({i})";
+            }
+
+            return freeName + extension;
+        }
+
+        /// <summary>
         /// The game meant by a path, or by the name of a game in the folder: all of it, or the start of it. More than one if
         /// the name fits several.
         /// </summary>
@@ -81,6 +166,13 @@ namespace ZorkML
 
             if (found.Count == 1)
             {
+                if (NeedsGraphics(found[0]))
+                {
+                    message = StoryFile.NeedsGraphics;
+
+                    return null;
+                }
+
                 message = "";
 
                 return found[0];
@@ -97,6 +189,19 @@ namespace ZorkML
                 : $"Games in {Folder}:\n" + string.Join("\n", listed.Select(game => $"  {Path.GetFileName(game)}")));
 
             return null;
+        }
+
+        private static bool NeedsGraphics(string path)
+        {
+            try
+            {
+                return StoryFile.FindVersion(File.ReadAllBytes(path)) == StoryFile.GraphicalVersion;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // starting it says what's wrong
+                return false;
+            }
         }
 
         private static bool IsGame(string path) =>

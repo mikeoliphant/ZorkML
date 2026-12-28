@@ -1,6 +1,6 @@
 [submodule "external/zlr"]
 	path = Dependencies/zlr
-	url = https://github.com/taradinoc/zlr
+	url = https://github.com/mikeoliphant/zlr
 	ignore = untracked
 [submodule "Dependencies/UILayout"]
 	path = Dependencies/UILayout
