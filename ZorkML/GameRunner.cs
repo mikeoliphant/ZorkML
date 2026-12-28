@@ -279,20 +279,35 @@ namespace ZorkML
                 GameMap directMap = new() { IsSavedWithGame = true };
 
                 await using ZGame game = await ContinueAsync(place, directMap) ?? await StartAsync(directMap);
+                await using DirectLines lines = new(game, storyPath);
 
-                // no command echo: the line goes to the game as the player typed it, and that's shown
                 await foreach (string line in ReadLinesAsync(game, directMap, place))
                 {
                     bool isKey = game.InputMode == ZInputMode.Key;
 
+                    Shortcuts.Result fitted = await lines.FitAsync(line);
+
+                    if (fitted.Command is not string command)
+                    {
+                        Post(OutputKind.Info, $"({fitted.Message})", fitted.Message);
+
+                        continue;
+                    }
+
+                    // the player's own line is there already
+                    if (fitted.IsOther)
+                    {
+                        Post(OutputKind.Command, $"> {command}");
+                    }
+
                     ZLocation? before = game.Location;
 
-                    ZText reply = await game.SendAsync(line);
+                    ZText reply = await game.SendAsync(command);
 
                     // a key isn't a way between rooms, even when a scene moves the player
                     if (!isKey)
                     {
-                        directMap.RecordTurn(game, before, line, reply.Text);
+                        directMap.RecordTurn(game, before, command, reply.Text);
                     }
 
                     PostGame(game, reply);

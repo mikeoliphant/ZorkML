@@ -54,14 +54,30 @@ namespace ZorkML.ConsoleApp
 
             WriteGameText(await game.StartAsync());
 
+            await using DirectLines lines = new(game, storyPath);
+
             while (!game.IsFinished)
             {
                 Console.Write(game.InputMode == ZInputMode.Key ? "[key] " : "> ");
-                string? command = Console.ReadLine();
+                string? line = Console.ReadLine();
 
-                if (command == null)
+                if (line == null)
                 {
                     break;
+                }
+
+                Shortcuts.Result fitted = await lines.FitAsync(line);
+
+                if (fitted.Command is not string command)
+                {
+                    WriteColored($"({fitted.Message})", ConsoleColor.DarkGray);
+
+                    continue;
+                }
+
+                if (fitted.IsOther)
+                {
+                    WriteColored($"> {command}", ConsoleColor.DarkGray);
                 }
 
                 ZText reply = await game.SendAsync(command);
