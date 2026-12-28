@@ -22,18 +22,11 @@ namespace ZorkML.Desktop
     /// </remarks>
     public class GameScreen : VerticalStack
     {
-        private const string ThinkingText = "Thinking...";
-        private const string KeyText = "Press a key";
-        private const string HearingText = "...";
-
         private const string SaveFilesName = "Saved Games";
         private static readonly string SaveFilesPattern = SaveFile.Extension.TrimStart('.');
 
         // the console's part of the width, until the divider is dragged
         private const float ConsoleShare = 0.6f;
-
-        // fits most file names; longer ones are cut short
-        private const float GameListWidth = 300;
 
         private readonly AppSettings settings;
         private readonly PlayOptions options;
@@ -47,31 +40,23 @@ namespace ZorkML.Desktop
         private readonly ConcurrentQueue<ModelKind> newModels = new();
 
         private readonly ConsoleView console;
+        private readonly GameText story;
         private readonly MapView map;
         private readonly PromptLine prompt;
 
         // made again for other colors
-        private GameList gameList;
-        private ImageToggleButton readButton;
-        private ImageToggleButton listenButton;
+        private GameBar bar;
         private UpperWindowView upperWindow;
+        private Section mapPanel;
         private HorizontalSplitPanel split;
 
-        private GameColors colors;
         private bool isLight;
-
-        // the game text's fonts (Inter regular and italic, from our image sheets; see the project file)
-        private readonly UIFont gameFont;
-        private readonly UIFont italicFont;
 
         // one for each game played: a new one is started when another game is chosen
         private GameRunner runner = new();
 
         // whether this game's runner can take speech
         private bool isSpeechEnabled;
-
-        // what the console's tail shows, so it's set only when that changes
-        private string? shownTail;
 
         public GameScreen(AppSettings settings, GameLibrary library, PlayOptions options, VoiceControl voice, ModelStore store,
                           ModelDownloads downloads, LlamaServer server)
@@ -87,19 +72,18 @@ namespace ZorkML.Desktop
 
             voice.Prompt = () => runner.SpeechPrompt;
 
-            Layout layout = Layout.Current;
-
-            gameFont = layout.GetFont("GameFont");
-            italicFont = layout.GetFont("GameFontItalic");
-
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             VerticalAlignment = EVerticalAlignment.Stretch;
 
             console = new ConsoleView
             {
                 Margin = new LayoutPadding(0, 0, 8, 0),
-                TextFont = gameFont,
+                TextFont = Layout.Current.GetFont("GameFont"),
+                SelectsText = true,
+                TapAction = () => prompt!.Click(),
             };
+
+            story = new GameText(console, WantedColors);
 
             prompt = new PromptLine(console)
             {
@@ -109,8 +93,6 @@ namespace ZorkML.Desktop
                 SendLine = line =>
                 {
                     voice.StopReading();
-
-                    ShowPlayerLine(line);
 
                     runner.Submit(line);
                 },
@@ -142,66 +124,43 @@ namespace ZorkML.Desktop
         }
 
         /// <summary>Makes everything but the console and the map, and puts those in it, in the colors that are set.</summary>
-        [MemberNotNull(nameof(gameList), nameof(readButton), nameof(listenButton), nameof(upperWindow), nameof(split), nameof(colors))]
+        [MemberNotNull(nameof(bar), nameof(upperWindow), nameof(mapPanel), nameof(split))]
         private void Build(GameLibrary library)
         {
             Layout layout = Layout.Current;
             UITheme theme = layout.Theme;
 
             // from before, if this isn't the first time
-            string? shownGame = gameList?.Shown;
+            string? shownGame = bar?.Games.Shown;
             float? share = split?.Share;
 
             isLight = IsLightWanted;
 
-            ThemeColors themeColors = isLight ? ThemeColors.Light : ThemeColors.Dark;
-
             // first: what's made below takes them
-            themeColors.ApplyTo(theme);
+            WantedTheme.ApplyTo(theme);
 
-            colors = GameColors.For(themeColors, isLight);
+            story.SetColors(WantedColors);
 
             BackgroundColor = theme.Background;
 
-            console.PauseColor = theme.Accent;
-            console.CursorColor = colors.Player;
             map.BackgroundColor = theme.Background;
 
             Children.Clear();
 
-            HorizontalStack bar = new()
+            bar = new GameBar(library, shownGame,
+                new BarActions(StartGame, FindGames, ShowMap, ShowSettings)
+                {
+                    OpenFolder = OpenGameFolder,
+                    SetReading = SetReading,
+                    SetListening = SetListening,
+                },
+                isForTouch: false, canPlayFromPC: false)
             {
-                HorizontalAlignment = EHorizontalAlignment.Stretch,
-                Padding = new LayoutPadding(8, 4),
-                ChildSpacing = 8,
+                IsMapOn = map.Visible,
+                IsReadingOn = voice.IsReading,
+                IsListeningOn = voice.IsListening,
             };
             Children.Add(bar);
-
-            bar.Children.Add(new TextBlock("Game:") { VerticalAlignment = EVerticalAlignment.Center });
-
-            gameList = new GameList(library)
-            {
-                HorizontalAlignment = EHorizontalAlignment.Left,
-                DesiredWidth = GameListWidth,
-            };
-            gameList.ShowGame(shownGame);
-            gameList.SelectAction = () => ChangeGame(gameList.Value);
-            bar.Children.Add(gameList);
-
-            bar.Children.Add(new ImageButton("IconSearch")
-            {
-                ToolTip = "Find and download games, or open a file",
-                ClickAction = FindGames,
-            });
-
-            bar.Children.Add(new ImageButton(Icons.Folder)
-            {
-                ToolTip = "Open the game's folder, with its saves and what else came with it",
-                ClickAction = OpenGameFolder,
-            });
-
-            // the rest are at the right edge
-            bar.Children.Add(new UIElement { HorizontalAlignment = EHorizontalAlignment.Stretch });
 
             // the game's status line and upper window, at the top as in any interpreter; hidden while there's none
             upperWindow = new UpperWindowView(layout.GetFont("MonoFont"), layout.GetFont("SmallMonoFont"))
@@ -214,35 +173,6 @@ namespace ZorkML.Desktop
             upperWindow.SetLines(runner.UpperWindow);
             Children.Add(upperWindow);
 
-            readButton = new ImageToggleButton("IconSpeaker", "IconSpeaker")
-            {
-                ToolTip = "Read the text aloud (Esc stops)",
-            };
-            readButton.SetPressed(voice.IsReading);
-            readButton.ClickAction = () => SetReading(readButton.IsPressed);
-            bar.Children.Add(readButton);
-
-            listenButton = new ImageToggleButton("IconMicrophone", "IconMicrophone")
-            {
-                ToolTip = "Listen for what you say",
-            };
-            listenButton.SetPressed(voice.IsListening);
-            listenButton.ClickAction = () => SetListening(listenButton.IsPressed);
-            bar.Children.Add(listenButton);
-
-            ImageToggleButton mapButton = new("IconMap", "IconMap")
-            {
-                ToolTip = "Show or hide the map of where you've been",
-            };
-            mapButton.SetPressed(map.Visible);
-            bar.Children.Add(mapButton);
-
-            bar.Children.Add(new ImageButton(Icons.Settings)
-            {
-                ToolTip = "Settings",
-                ClickAction = ShowSettings,
-            });
-
             HorizontalStack middle = new()
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
@@ -252,7 +182,7 @@ namespace ZorkML.Desktop
             Section textPanel = new(middle) { VerticalAlignment = EVerticalAlignment.Stretch };
 
             // it fills its panel, up to the outline
-            Section mapPanel = new(map)
+            mapPanel = new Section(map)
             {
                 VerticalAlignment = EVerticalAlignment.Stretch,
                 ContentPadding = new LayoutPadding(2),
@@ -273,15 +203,6 @@ namespace ZorkML.Desktop
 
             Children.Add(split);
 
-            mapButton.ClickAction = () =>
-            {
-                map.Visible = mapButton.IsPressed;
-                mapPanel.Visible = map.Visible;
-
-                split.UpdateContentLayout();
-                split.InvalidateVisual();
-            };
-
             middle.Children.Add(console);
 
             VerticalScrollBarWithArrows scrollBar = new();
@@ -289,7 +210,20 @@ namespace ZorkML.Desktop
             console.SetScrollBar(scrollBar.ScrollBar);
         }
 
+        private void ShowMap(bool isShown)
+        {
+            map.Visible = isShown;
+            mapPanel.Visible = isShown;
+
+            split.UpdateContentLayout();
+            split.InvalidateVisual();
+        }
+
         private bool IsLightWanted => settings.Theme == AppTheme.System ? SystemTheme.IsLight : settings.Theme == AppTheme.Light;
+
+        private ThemeColors WantedTheme => IsLightWanted ? ThemeColors.Light : ThemeColors.Dark;
+
+        private GameColors WantedColors => GameColors.For(WantedTheme, IsLightWanted);
 
         /// <summary>Changes to other colors, with the settings still open.</summary>
         private void SetTheme(AppTheme theme)
@@ -307,21 +241,7 @@ namespace ZorkML.Desktop
         /// <summary>Changes to the colors that are wanted now.</summary>
         private void UpdateColors()
         {
-            GameColors before = colors;
-
-            Build(gameList.Library);
-
-            console.ReplaceColors(new Dictionary<UIColor, UIColor>
-            {
-                [before.Game] = colors.Game,
-                [before.Heading] = colors.Heading,
-                [before.Player] = colors.Player,
-                [before.Reply] = colors.Reply,
-                [before.Info] = colors.Info,
-                [before.Error] = colors.Error,
-            });
-
-            shownTail = null;
+            Build(bar.Games.Library);
 
             UpdateTail();
 
@@ -329,7 +249,7 @@ namespace ZorkML.Desktop
         }
 
         private void ShowSettings() => Layout.Current.ShowPopup(
-            new SettingsDialog(settings, voice, store, downloads, gameList.Library.Folder, SetGamesFolder, SetTheme, UseModel,
+            new SettingsDialog(settings, voice, store, downloads, bar.Games.Library.Folder, SetGamesFolder, SetTheme, UseModel,
                                SaveSettings));
 
         /// <summary>Uses a model that wasn't there before, or is another one now.</summary>
@@ -359,12 +279,12 @@ namespace ZorkML.Desktop
         /// <summary>Called with the name of a game when it's started.</summary>
         public Action<string>? GameStarted { get; set; }
 
-        private string WelcomeText => gameList.Library.GetGames().Count > 0
+        private string WelcomeText => bar.Games.Library.GetGames().Count > 0
             ? "Choose a game at the top."
-            : $"There are no games in {gameList.Library.Folder}. Press the magnifying glass at the top to find and download some, " +
+            : $"There are no games in {bar.Games.Library.Folder}. Press the magnifying glass at the top to find and download some, " +
               "or to open one that you have.";
 
-        /// <summary>Leaves the game being played, if any, and starts another one.</summary>
+        /// <summary>Leaves the game being played, if any, where the player's place in it is kept, and starts another one.</summary>
         public void StartGame(string storyPath)
         {
             GameRunner previous = runner;
@@ -378,9 +298,13 @@ namespace ZorkML.Desktop
             prompt.Clear();
 
             console.Clear();
-            gameList.ShowGame(storyPath);
+            bar.Games.ShowGame(storyPath);
 
-            GameStarted?.Invoke(gameList.Library.NameOf(storyPath));
+            GameStarted?.Invoke(bar.Games.Library.NameOf(storyPath));
+
+            settings.LastGame = storyPath;
+
+            SaveSettings();
         }
 
         /// <summary>Shows an error, while no game is being played.</summary>
@@ -395,20 +319,20 @@ namespace ZorkML.Desktop
 
         private void OpenGame()
         {
-            string? path = Layout.Current.GetFile(gameList.Library.Folder, "Story Files", string.Join(",", GameLibrary.Extensions));
+            string? path = Layout.Current.GetFile(bar.Games.Library.Folder, "Story Files", string.Join(",", GameLibrary.Extensions));
 
             if (string.IsNullOrEmpty(path))
             {
                 return;
             }
 
-            if (gameList.Library.Contains(path))
+            if (bar.Games.Library.Contains(path))
             {
-                ChangeGame(path);
+                StartGame(path);
             }
             else
             {
-                AskToLeave(() => AskToAdd(path));
+                AskToAdd(path);
             }
         }
 
@@ -441,7 +365,7 @@ namespace ZorkML.Desktop
         {
             try
             {
-                return gameList.Library.FindSame(storyPath);
+                return bar.Games.Library.FindSame(storyPath);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -456,7 +380,7 @@ namespace ZorkML.Desktop
 
             try
             {
-                path = new GameInstaller(gameList.Library).InstallCopy(storyPath);
+                path = new GameInstaller(bar.Games.Library).InstallCopy(storyPath);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -475,34 +399,9 @@ namespace ZorkML.Desktop
 
         /// <summary>Shows the folder of the game being played, or of all games, in the system's file manager.</summary>
         private void OpenGameFolder() =>
-            Layout.Current.OpenExternal(gameList.Shown is string path ? Path.GetDirectoryName(path)! : gameList.Library.Folder);
+            Layout.Current.OpenExternal(bar.Games.Shown is string path ? Path.GetDirectoryName(path)! : bar.Games.Library.Folder);
 
-        private void FindGames() => Layout.Current.ShowPopup(new FindGamesDialog(ifdb, gameList.Library, ChangeGame, OpenGame));
-
-        /// <summary>Starts a game that the player chose, after asking if that loses something.</summary>
-        private void ChangeGame(string storyPath) => AskToLeave(() => StartGame(storyPath));
-
-        /// <summary>Goes on to another game, after asking if that loses something.</summary>
-        private void AskToLeave(Action goOn)
-        {
-            if (runner.IsFinished || !runner.HasInput)
-            {
-                goOn();
-
-                return;
-            }
-
-            // until it's settled, the list shows what's being played
-            string? current = gameList.Shown;
-
-            gameList.ShowGame(current);
-
-            TextBlock question = new($"Leave {gameList.Library.NameOf(current!)}? What you did since your last SAVE will be lost.");
-
-            Layout.Current.ShowPopup(new InputDialog(question,
-                new DialogInput { Text = "Leave Game", CloseOnInput = true, Action = goOn },
-                new DialogInput { Text = "Cancel", CloseOnInput = true, IsPrimary = true, IsCancel = true }));
-        }
+        private void FindGames() => Layout.Current.ShowPopup(new FindGamesDialog(ifdb, bar.Games.Library, StartGame, OpenGame));
 
         /// <summary>Asks for the file that the game wants to save to or to restore from.</summary>
         private static void AskForFile(SaveQuestion question)
@@ -559,7 +458,7 @@ namespace ZorkML.Desktop
         {
             settings.GamesFolder = folder;
 
-            gameList.Library = new GameLibrary(folder);
+            bar.Games.Library = new GameLibrary(folder);
 
             SaveSettings();
         }
@@ -604,6 +503,18 @@ namespace ZorkML.Desktop
 
             UpdateVoice();
 
+            if (runner.TryTakeEarlier(out IReadOnlyList<OutputEntry>? earlier))
+            {
+                foreach (OutputEntry entry in earlier)
+                {
+                    ShowOutput(entry);
+                }
+
+                // the player has seen all of it
+                console.MarkRead();
+                console.ScrollToEnd();
+            }
+
             while (runner.TryTakeOutput(out OutputEntry entry))
             {
                 ShowOutput(entry);
@@ -629,9 +540,9 @@ namespace ZorkML.Desktop
             map.SetMap(runner.Map);
 
             // once it has ended, it can be chosen again
-            if (runner.IsFinished && gameList.Shown != null)
+            if (runner.IsFinished && bar.Games.Shown != null)
             {
-                gameList.ShowGame(null);
+                bar.Games.ShowGame(null);
             }
 
             if (inputManager.WasPressed("Cancel"))
@@ -651,26 +562,19 @@ namespace ZorkML.Desktop
         {
             while (newModels.TryDequeue(out ModelKind kind))
             {
-                console.AddText($"({ModelStore.NameOf(kind)} has been downloaded.)", colors.Info);
+                story.AddNote($"({ModelStore.NameOf(kind)} has been downloaded.)");
 
                 UseModel(kind);
             }
 
             while (voice.TryTakeMessage(out string? message))
             {
-                console.AddText($"({message})", colors.Info);
+                story.AddNote($"({message})");
             }
 
             // they go off by themselves if something is missing
-            if (readButton.IsPressed != voice.IsReading)
-            {
-                readButton.SetPressed(voice.IsReading);
-            }
-
-            if (listenButton.IsPressed != voice.IsListening)
-            {
-                listenButton.SetPressed(voice.IsListening);
-            }
+            bar.IsReadingOn = voice.IsReading;
+            bar.IsListeningOn = voice.IsListening;
 
             if (!isSpeechEnabled && voice.Vocabulary is Vocabulary vocabulary)
             {
@@ -705,11 +609,7 @@ namespace ZorkML.Desktop
         {
             prompt.Remember(line);
 
-            console.AddText("", colors.Game);
-
-            // a long answer pauses with the line at the top
-            console.MarkRead();
-            console.AddText(PromptLine.Prompt + line, colors.Player);
+            story.AddPlayerLine(line);
         }
 
         /// <summary>
@@ -718,90 +618,38 @@ namespace ZorkML.Desktop
         /// </summary>
         private void UpdateTail()
         {
-            string? text = null;
-            int at = -1;
-            UIColor color = colors.Player;
-
             if (runner.IsFinished)
             {
-                text = null;
+                story.ShowNoPrompt();
             }
-            else if (runner.IsBusy || runner.WantsKey)
+            else if (runner.IsBusy)
             {
-                text = "\n" + (runner.IsBusy ? ThinkingText : KeyText);
-                color = colors.Info;
+                story.ShowThinking();
+            }
+            else if (runner.WantsKey)
+            {
+                story.ShowKeyWanted();
             }
             else if (voice.IsHearing && prompt.IsEmpty)
             {
-                text = "\n" + PromptLine.Prompt + HearingText;
-                color = colors.Info;
+                story.ShowHearing();
             }
             else
             {
-                text = "\n" + prompt.Text;
-                at = 1 + prompt.Cursor;
+                story.ShowPrompt(prompt);
             }
-
-            string shown = $"{text}|{at}";
-
-            if (shown == shownTail)
-            {
-                return;
-            }
-
-            shownTail = shown;
-
-            console.SetTail(text == null ? null : [new ConsoleSegment(text, color)], at);
         }
 
-        /// <summary>
-        /// Adds output to the console: in its kind's colour, with the game's bold text (such as room headings) in the
-        /// heading colour, and its italic text in the italic font.
-        /// </summary>
         private void ShowOutput(OutputEntry entry)
         {
             if (entry.Kind == OutputKind.Player)
             {
-                console.ScrollToEnd();
-
                 ShowPlayerLine(entry.Text.Text);
 
                 return;
             }
 
-            UIColor color = ColorFor(entry.Kind);
-            ZText text = entry.Text;
-
-            if (text.Runs.Count == 0)
-            {
-                console.AddText(text.Text, color);
-
-                return;
-            }
-
-            List<ConsoleSegment> segments = new(text.Runs.Count);
-
-            foreach (ZTextRun run in text.Runs)
-            {
-                bool isBold = (run.Style & ZTextStyle.Bold) != 0;
-                bool isItalic = (run.Style & ZTextStyle.Italic) != 0;
-
-                // bold (room headings, mostly) is shown by colour alone; bold and italic, as italic in that colour
-                UIFont font = isItalic ? italicFont : gameFont;
-
-                segments.Add(new ConsoleSegment(text.Text.Substring(run.Start, run.Length),
-                    isBold ? colors.Heading : color, font));
-            }
-
-            console.AddText(segments);
+            story.Add(entry.Kind, entry.Text);
         }
-
-        private UIColor ColorFor(OutputKind kind) => kind switch
-        {
-            OutputKind.Game => colors.Game,
-            OutputKind.Reply => colors.Reply,
-            OutputKind.Error => colors.Error,
-            _ => colors.Info,
-        };
     }
 }

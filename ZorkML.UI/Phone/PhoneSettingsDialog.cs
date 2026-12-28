@@ -24,7 +24,7 @@ namespace ZorkML.UI
             row.Children.Add(new ThemeList(theme, setTheme)
             {
                 HorizontalAlignment = EHorizontalAlignment.Right,
-                ItemPadding = PhoneBar.ItemPadding,
+                ItemPadding = GameBar.TouchItemPadding,
             });
 
             SetContents(row);

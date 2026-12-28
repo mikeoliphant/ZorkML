@@ -80,6 +80,9 @@ namespace ZorkML.UI
 
         private bool IsLightWanted => settings.Theme == AppTheme.System ? platform.IsSystemLight : settings.Theme == AppTheme.Light;
 
+        /// <summary>The colors of the text, in the theme there is now.</summary>
+        private GameColors Colors => GameColors.For(ThemeColors.Of(layout.Theme), isLight);
+
         /// <summary>To be called when the app is on the screen.</summary>
         public void Show()
         {
@@ -277,7 +280,6 @@ namespace ZorkML.UI
 
             // first: what's made below takes them
             (isLight ? ThemeColors.Light : ThemeColors.Dark).ApplyTo(layout.Theme);
-            StoryText.IsLight = isLight;
 
             platform.PrepareScreen(IsDisplayOnly, IsFromPC, isLight);
 
@@ -286,7 +288,7 @@ namespace ZorkML.UI
             if (IsDisplayOnly)
             {
                 screen = null;
-                layout.RootUIElement = new DisplayScreen(Client, platform.IsTv, () => settings.PCAddress ?? "", AskConnection);
+                layout.RootUIElement = new DisplayScreen(Client, Colors, platform.IsTv, () => settings.PCAddress ?? "", AskConnection);
             }
             else
             {
@@ -344,7 +346,7 @@ namespace ZorkML.UI
         }
 
         private PhoneScreen CreatePCScreen() =>
-            new(CreateBar(GameList.FirstValue), Client, () => settings.PCAddress ?? "", AskConnection, () => SetTyping(true), SetVoice,
+            new(CreateBar(GameList.FirstValue), Client, Colors, () => settings.PCAddress ?? "", AskConnection, () => SetTyping(true), SetVoice,
                 platform.CanTalk, !platform.HasTextBox, GetMapShare, SetMapShare);
 
         private LocalScreen CreateLocalScreen()
@@ -352,10 +354,11 @@ namespace ZorkML.UI
             // it may have been on another screen before
             runner?.ShowAgain();
 
-            return new LocalScreen(CreateBar(gamePath), library, runner, ShowTextBox, isLight, !platform.HasTextBox, GetMapShare, SetMapShare);
+            return new LocalScreen(CreateBar(gamePath), library, runner, ShowTextBox, Colors, !platform.HasTextBox, GetMapShare, SetMapShare);
         }
 
-        private PhoneBar CreateBar(string? shownGame) => new(library, shownGame, new PhoneActions(ChangeGame, FindGames, ShowMap, ShowSettings));
+        private GameBar CreateBar(string? shownGame) =>
+            new(library, shownGame, new BarActions(ChangeGame, FindGames, ShowMap, ShowSettings), isForTouch: true, canPlayFromPC: true);
 
         /// <summary>Plays a game here, or goes over to the PC's.</summary>
         private void ChangeGame(string path)
@@ -390,7 +393,7 @@ namespace ZorkML.UI
             GameRunner? previous = runner;
 
             gamePath = path;
-            runner = new GameRunner { KeepsPlace = true };
+            runner = new GameRunner();
             runner.Start(path, null, previous: previous);
         }
 

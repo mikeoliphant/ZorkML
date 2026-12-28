@@ -54,7 +54,7 @@ namespace ZorkML
         /// <summary>Where the Whisper model is, in the same way.</summary>
         public string? WhisperPath { get; set; }
 
-        /// <summary>On a phone: the game to go on with, or null.</summary>
+        /// <summary>The game played last, to go on with when the app starts, or null.</summary>
         public string? LastGame { get; set; }
 
         /// <summary>On a phone: whether a PC plays the game, with ZorkML.Server.</summary>

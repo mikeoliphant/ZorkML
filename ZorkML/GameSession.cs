@@ -12,14 +12,19 @@ namespace ZorkML
         /// </summary>
         public const int SummarizeAtTokens = 15000;
 
+        // sooner than this, the player still knows what happened, and the text is on the screen
+        private static readonly TimeSpan MinRecapAge = TimeSpan.FromHours(3);
+
+        // for a model that has nothing else to go on
+        private const int MaxLastTexts = 10;
+
         private readonly LlamaChatClient chatClient;
         private readonly ShadowGame shadow;
         private readonly StreamWriter log;
 
-        private GameSession(string storyPath, ZGame game, LlamaServer server, ZText introText, string logFolder)
+        private GameSession(string storyPath, ZGame game, GameMap map, LlamaServer server, string logFolder)
         {
             Game = game;
-            IntroText = introText;
             ModelName = server.ModelName;
 
             Directory.CreateDirectory(logFolder);
@@ -30,11 +35,11 @@ namespace ZorkML
             chatClient = new LlamaChatClient(server);
             shadow = new ShadowGame(storyPath);
             Agent = new GameAgent(chatClient, game, LlamaServer.ContextSize, log, shadow, SummarizeAtTokens,
-                                  () => server.MustLoad, () => server.HasModel);
-            Agent.Map.IsSavedWithGame = true;
-            Agent.IsHistorySavedWithGame = true;
-
-            Agent.Begin(introText.Text);
+                                  () => server.MustLoad, () => server.HasModel)
+            {
+                Map = map,
+                IsHistorySavedWithGame = true,
+            };
         }
 
         public ZGame Game { get; }
@@ -42,8 +47,11 @@ namespace ZorkML
         /// <summary>Raises <see cref="GameAgent.CommandExecuted"/> for every command sent to the game.</summary>
         public GameAgent Agent { get; }
 
-        /// <summary>The game's opening text.</summary>
-        public ZText IntroText { get; }
+        /// <summary>The game's opening text. Empty if the game goes on from an earlier time.</summary>
+        public ZText IntroText { get; private init; } = ZText.Plain("");
+
+        /// <summary>What was printed and entered before, if the game goes on from an earlier time. Otherwise null.</summary>
+        public IReadOnlyList<KeptText>? EarlierTexts { get; private init; }
 
         /// <summary>The model at the start of the game; null if there was none. The game can be played without.</summary>
         public string? ModelName { get; }
@@ -52,23 +60,44 @@ namespace ZorkML
         public string LogPath { get; }
 
         /// <summary>
-        /// Loads the story and runs it up to its first input request. The model is loaded in the meantime, and after that.
+        /// Loads the story and runs it up to its first input request, or goes on where the player left it. The model is loaded in the meantime, and after that.
         /// </summary>
         /// <param name="server">Runs the model. It's left running when the game is over.</param>
         /// <param name="logFolder">Where to write the transcript; by default <see cref="AppSettings.LogFolder"/>.</param>
-        public static async Task<GameSession> StartAsync(string storyPath, LlamaServer server, string? logFolder = null)
+        /// <param name="place">The player's place in the game, to go on from if there's one. Null to start at the beginning.</param>
+        public static async Task<GameSession> StartAsync(string storyPath, LlamaServer server, string? logFolder = null,
+            KeptPlace? place = null)
         {
             logFolder ??= AppSettings.LogFolder;
 
             _ = Task.Run(server.PreloadAsync);
 
-            ZGame game = new(storyPath);
+            GameMap map = new() { IsSavedWithGame = true };
+
+            KeptGame? kept = place == null ? null : await place.ContinueAsync(map);
+
+            ZGame game = kept?.Game ?? new ZGame(storyPath);
 
             try
             {
+                if (kept != null)
+                {
+                    GameSession continued = new(storyPath, game, map, server, logFolder) { EarlierTexts = kept.Texts };
+
+                    IEnumerable<string> printed = kept.Texts.Where(text => text.Kind == nameof(OutputKind.Game)).Select(text => text.Text);
+
+                    continued.Agent.Continue(kept.History, string.Join('\n', printed.TakeLast(MaxLastTexts)), kept.Age >= MinRecapAge);
+
+                    return continued;
+                }
+
                 ZText introText = await game.StartAsync();
 
-                return new GameSession(storyPath, game, server, introText, logFolder);
+                GameSession session = new(storyPath, game, map, server, logFolder) { IntroText = introText };
+
+                session.Agent.Begin(introText.Text);
+
+                return session;
             }
             catch
             {

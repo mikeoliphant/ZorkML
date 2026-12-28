@@ -252,7 +252,7 @@ namespace ZorkML
         /// <summary>
         /// The map learned from play so far. It changes with each command, so look at it only between them.
         /// </summary>
-        public GameMap Map { get; } = new();
+        public GameMap Map { get; init; } = new();
 
         /// <summary>
         /// Raised for each command sent to the game, with the game's reply (styled, for a front end to show; its
@@ -293,6 +293,33 @@ namespace ZorkML
 
             ReadHistoryAhead();
         }
+
+        /// <summary>
+        /// Goes on with a game from an earlier time, instead of <see cref="Begin"/>.
+        /// </summary>
+        /// <param name="saved">What the model remembers of it (<see cref="KeepHistory"/>). Null if nothing.</param>
+        /// <param name="lastTexts">What the game printed last, for when that's all there is.</param>
+        /// <param name="offersRecap">Whether to offer the story so far, as after restoring a save (<see cref="OfferRecap"/>).</param>
+        public void Continue(SavedHistory? saved, string lastTexts, bool offersRecap)
+        {
+            if (saved is { Turns.Count: > 0 })
+            {
+                UseHistory(saved);
+            }
+            else
+            {
+                AddPlayerNote($"We're in the middle of the game. The last things it printed:\n{lastTexts}");
+            }
+
+            isRecapDue &= offersRecap;
+            lastGameText = history[^1][^1].Text;
+
+            ReadHistoryAhead();
+        }
+
+        /// <summary>What the model remembers of the game, to be kept for <see cref="Continue"/>.</summary>
+        public SavedHistory KeepHistory() =>
+            new(SavedHistory.CurrentFormat, "", SavedHistory.From(history), summary, SavedHistory.From(pastTurns));
 
         /// <summary>
         /// Sends a command straight to the game, bypassing the model (which is told about it afterwards).
@@ -994,7 +1021,7 @@ namespace ZorkML
             bool tookTime = (before == null || after == null) ? isUnderstood
                                                               : after.TurnsOrMinutes != before.TurnsOrMinutes;
 
-            bool acted = tookTime || game.IsFinished || game.WasSaved || game.WasRestored || afterRoom != beforeRoom;
+            bool acted = tookTime || game.IsFinished || game.WasSaved || game.WasRestored || game.WasRestarted || afterRoom != beforeRoom;
 
             // the model would give its answers about the last room again for this one
             if (afterRoom != beforeRoom)
@@ -1013,10 +1040,12 @@ namespace ZorkML
 
             if (game.WasRestored && TryLoadHistory())
             {
-                // nothing to tell if only the opening text is there
-                isRecapDue = history.Count > 1 || summary != null;
-
                 ReadHistoryAhead();
+            }
+
+            if (game.WasRestarted)
+            {
+                ForgetHistory();
             }
 
             return (game.IsFinished ? reply.Append("\n\n(The game has ended.)") : reply, acted);
@@ -1232,8 +1261,7 @@ namespace ZorkML
 
             try
             {
-                new SavedHistory(SavedHistory.CurrentFormat, "", SavedHistory.From(history), summary,
-                    SavedHistory.From(pastTurns)).Write(game.SavePath!);
+                KeepHistory().Write(game.SavePath!);
 
                 Log($"HISTORY: saved {history.Count} exchanges");
             }
@@ -1264,18 +1292,7 @@ namespace ZorkML
                     return false;
                 }
 
-                StopBackground();
-
-                history.Clear();
-                history.AddRange(SavedHistory.ToTurns(saved.Turns));
-
-                recentTalk.Clear();
-
-                pastTurns.Clear();
-                pastTurns.AddRange(SavedHistory.ToTurns(saved.PastTurns ?? []));
-
-                summary = saved.Summary;
-                nextSummaryChars = summarizeAtChars;
+                UseHistory(saved);
 
                 Log($"HISTORY: restored {history.Count} exchanges");
 
@@ -1287,6 +1304,33 @@ namespace ZorkML
 
                 return false;
             }
+        }
+
+        /// <summary>Has the model remember what's in a saved history, and nothing else.</summary>
+        private void UseHistory(SavedHistory saved)
+        {
+            ForgetHistory();
+
+            history.AddRange(SavedHistory.ToTurns(saved.Turns));
+            pastTurns.AddRange(SavedHistory.ToTurns(saved.PastTurns ?? []));
+            summary = saved.Summary;
+
+            // nothing to tell if only the opening text is there
+            isRecapDue = history.Count > 1 || summary != null;
+        }
+
+        /// <summary>Has the model forget the game so far, as when it starts over. What the game prints next is its beginning.</summary>
+        private void ForgetHistory()
+        {
+            StopBackground();
+
+            history.Clear();
+            recentTalk.Clear();
+            pastTurns.Clear();
+
+            summary = null;
+            nextSummaryChars = summarizeAtChars;
+            isRecapDue = false;
         }
 
         /// <summary>

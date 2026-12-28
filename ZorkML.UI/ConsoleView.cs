@@ -18,14 +18,21 @@ namespace ZorkML.UI
     /// stops at a screenful, with <see cref="PauseText"/> on its last line (<see cref="IsPaused"/>), until
     /// <see cref="Continue"/>. <see cref="MarkRead"/> says that everything so far has been read.
     /// </para>
+    /// <para>
+    /// It scrolls with the mouse wheel, and by dragging it with the middle button. With the left one, or a finger, dragging scrolls
+    /// (<see cref="ScrollsByDragging"/>) or selects text to copy (<see cref="SelectsText"/>).
+    /// </para>
     /// </remarks>
     public class ConsoleView : UIElement, IScrollable
     {
         /// <summary>A stretch of a paragraph's text, in one colour and font.</summary>
         private readonly record struct TextRun(int Start, int Length, UIColor Color, UIFont Font);
 
-        private class Paragraph(string text, TextRun[] runs)
+        private class Paragraph(int number, string text, TextRun[] runs)
         {
+            /// <summary>Counts up: paragraphs further down have higher ones.</summary>
+            public int Number { get; } = number;
+
             public string Text { get; } = text;
 
             /// <summary>Covering the text in order.</summary>
@@ -36,6 +43,9 @@ namespace ZorkML.UI
         }
 
         private readonly record struct Line(Paragraph Paragraph, int Start, int Length);
+
+        /// <summary>A place between two characters.</summary>
+        private readonly record struct TextPlace(Paragraph Paragraph, int Offset);
 
         private const int WheelLines = 3;
 
@@ -69,6 +79,21 @@ namespace ZorkML.UI
 
         private Vector2 pressedAt;
         private bool isTap;
+
+        private bool isMiddleDragging;
+        private bool wasMiddleDown;
+
+        // the selected text is between these, in either order
+        private TextPlace? selectionStart;
+        private TextPlace? selectionEnd;
+
+        // past the top or bottom, selecting scrolls a line each time this has gone by
+        private const float SelectScrollSecs = 0.05f;
+
+        private bool hadSelection;
+        private float selectScrollWait;
+
+        private int nextNumber;
 
         public ConsoleView()
         {
@@ -120,7 +145,7 @@ namespace ZorkML.UI
         public bool PausesForUnread { get; set; } = true;
 
         /// <summary>Shown on the view's last line while it's paused.</summary>
-        public string PauseText { get; set; } = "Press a key to continue";
+        public string PauseText { get; set; } = "Press a key, click, or scroll to continue";
 
         /// <summary><see cref="PauseText"/>'s colour.</summary>
         public UIColor PauseColor { get; set; } = Layout.Current.Theme.Accent;
@@ -243,7 +268,7 @@ namespace ZorkML.UI
 
             string text = cleaner.ToString();
 
-            return new Paragraph(text, ClipRuns(runs, text.Length));
+            return new Paragraph(nextNumber++, text, ClipRuns(runs, text.Length));
         }
 
         // The tail's lines are always the last in the list
@@ -282,6 +307,8 @@ namespace ZorkML.UI
             topLine = 0;
             unreadLine = 0;
             followEnd = true;
+
+            ClearSelection();
 
             Changed();
         }
@@ -330,14 +357,18 @@ namespace ZorkML.UI
         /// <summary>Whether dragging the text scrolls it, as on a touch screen.</summary>
         public bool ScrollsByDragging { get; set; }
 
-        /// <summary>Called when the text is tapped, and not dragged, if <see cref="ScrollsByDragging"/>.</summary>
+        /// <summary>Whether dragging over the text selects it, as with a mouse, for Ctrl+C to copy. Not with <see cref="ScrollsByDragging"/>.</summary>
+        public bool SelectsText { get; set; }
+
+        /// <summary>Called when the text is tapped or clicked, and not dragged, if one of these two is set. A click that ends a
+        /// selection isn't one.</summary>
         public Action? TapAction { get; set; }
 
         public override bool HandleTouch(in Touch touch)
         {
             if (!ScrollsByDragging)
             {
-                return base.HandleTouch(touch);
+                return SelectsText ? HandleSelecting(touch) : base.HandleTouch(touch);
             }
 
             switch (touch.TouchState)
@@ -383,6 +414,203 @@ namespace ZorkML.UI
             return true;
         }
 
+        private bool HandleSelecting(in Touch touch)
+        {
+            switch (touch.TouchState)
+            {
+                case ETouchState.Pressed:
+                    CaptureTouch(touch);
+
+                    pressedAt = touch.Position;
+                    isTap = true;
+                    hadSelection = HasSelection;
+
+                    ClearSelection();
+
+                    selectionStart = PlaceAt(touch.Position);
+                    break;
+
+                case ETouchState.Moved:
+                case ETouchState.Held:
+                    if (!HaveTouchCapture)
+                    {
+                        break;
+                    }
+
+                    isTap &= Vector2.Distance(touch.Position, pressedAt) < MaxTapDistance;
+
+                    if (!isTap)
+                    {
+                        SelectTo(touch.Position);
+                    }
+
+                    break;
+
+                case ETouchState.Released:
+                case ETouchState.Invalid:
+                    if (!HaveTouchCapture)
+                    {
+                        break;
+                    }
+
+                    ReleaseTouch();
+
+                    if (isTap && !hadSelection && touch.TouchState == ETouchState.Released)
+                    {
+                        TapAction?.Invoke();
+                    }
+
+                    break;
+            }
+
+            return true;
+        }
+
+        private void SelectTo(Vector2 position)
+        {
+            bool isAbove = position.Y < ContentBounds.Y;
+            bool isBelow = position.Y > ContentBounds.Bottom;
+
+            selectScrollWait = isAbove || isBelow ? selectScrollWait + Layout.Current.SecondsElapsed : 0;
+
+            if (selectScrollWait >= SelectScrollSecs)
+            {
+                selectScrollWait = 0;
+
+                if (isAbove)
+                {
+                    ScrollBackward();
+                }
+                else
+                {
+                    ScrollForward();
+                }
+            }
+
+            TextPlace? place = PlaceAt(position);
+
+            if (place == selectionEnd)
+            {
+                return;
+            }
+
+            selectionEnd = place;
+
+            InvalidateVisual();
+        }
+
+        public bool HasSelection => selectionStart is TextPlace start && selectionEnd is TextPlace end && start != end;
+
+        public void ClearSelection()
+        {
+            if (HasSelection)
+            {
+                InvalidateVisual();
+            }
+
+            selectionStart = null;
+            selectionEnd = null;
+        }
+
+        /// <summary>The selected text, with line breaks only where the text has them, and not where it's wrapped. Empty for none.</summary>
+        public string GetSelectedText()
+        {
+            if (!HasSelection)
+            {
+                return "";
+            }
+
+            (TextPlace first, TextPlace last) = OrderedSelection();
+
+            IEnumerable<string> parts = paragraphs
+                .Where(paragraph => paragraph.Number >= first.Paragraph.Number && paragraph.Number <= last.Paragraph.Number)
+                .Select(paragraph =>
+                {
+                    int start = paragraph == first.Paragraph ? first.Offset : 0;
+                    int end = paragraph == last.Paragraph ? last.Offset : paragraph.Text.Length;
+
+                    return paragraph.Text[start..end];
+                });
+
+            return string.Join('\n', parts);
+        }
+
+        private (TextPlace First, TextPlace Last) OrderedSelection()
+        {
+            TextPlace start = selectionStart!.Value;
+            TextPlace end = selectionEnd!.Value;
+
+            bool isForward = (start.Paragraph.Number, start.Offset).CompareTo((end.Paragraph.Number, end.Offset)) <= 0;
+
+            return isForward ? (start, end) : (end, start);
+        }
+
+        /// <summary>The place in the text that's nearest to a point. Null if there's no text. The tail isn't part of it.</summary>
+        private TextPlace? PlaceAt(Vector2 position)
+        {
+            // the last line has the pause text
+            int count = IsPaused ? Math.Min(AddedLines, topLine + VisibleLines - 1) : AddedLines;
+
+            if (count <= 0)
+            {
+                return null;
+            }
+
+            int index = topLine + (int)MathF.Floor((position.Y - ContentBounds.Y) / LineHeight);
+            Line line = lines[Math.Clamp(index, 0, count - 1)];
+            int end = line.Start + line.Length;
+
+            if (index >= count)
+            {
+                return new TextPlace(line.Paragraph, end);
+            }
+
+            float x = position.X - ContentBounds.X;
+            float left = 0;
+
+            for (int i = line.Start; i < end; i++)
+            {
+                float right = Width(line.Paragraph, line.Start, i + 1);
+
+                if (x < (left + right) / 2)
+                {
+                    return new TextPlace(line.Paragraph, i);
+                }
+
+                left = right;
+            }
+
+            return new TextPlace(line.Paragraph, end);
+        }
+
+        /// <summary>Dragging with the middle button moves the text along, as with a finger.</summary>
+        private void HandleMiddleButton(InputManager inputManager)
+        {
+            bool isDown = inputManager.IsMouseButtonDown(EMouseButton.Middle);
+            float y = inputManager.MousePosition.Y;
+
+            if (isDown && !wasMiddleDown && IsMouseOver)
+            {
+                isMiddleDragging = true;
+
+                dragged = 0;
+                lastDragY = y;
+            }
+
+            wasMiddleDown = isDown;
+            isMiddleDragging &= isDown;
+
+            if (!isMiddleDragging || y == lastDragY)
+            {
+                return;
+            }
+
+            dragged += lastDragY - y;
+            lastDragY = y;
+
+            ScrollDragged();
+        }
+
         private void ScrollDragged()
         {
             float lineHeight = LineHeight;
@@ -422,6 +650,14 @@ namespace ZorkML.UI
                 {
                     InvalidateVisual();
                 }
+            }
+
+            HandleMiddleButton(inputManager);
+
+            // Not with the right Alt: Windows reports AltGr as Ctrl+Alt
+            if (HasSelection && inputManager.WasPressed("TextCopy") && !inputManager.IsKeyDown(InputKey.RightAlt))
+            {
+                Layout.Current.SetClipboardText(GetSelectedText());
             }
 
             if (inputManager.WasPressed("NavPageUp"))
@@ -465,6 +701,11 @@ namespace ZorkML.UI
 
             for (int i = topLine; i < end; i++)
             {
+                if (HasSelection)
+                {
+                    DrawSelection(lines[i], y, lineHeight);
+                }
+
                 DrawLine(lines[i], y);
 
                 y += lineHeight;
@@ -515,6 +756,40 @@ namespace ZorkML.UI
 
                 return;
             }
+        }
+
+        /// <summary>Draws what's behind the selected part of a line, if there is one.</summary>
+        private void DrawSelection(Line line, float y, float lineHeight)
+        {
+            (TextPlace first, TextPlace last) = OrderedSelection();
+
+            Paragraph paragraph = line.Paragraph;
+
+            if (paragraph.Number < first.Paragraph.Number || paragraph.Number > last.Paragraph.Number)
+            {
+                return;
+            }
+
+            int lineEnd = line.Start + line.Length;
+            int start = paragraph == first.Paragraph ? Math.Max(first.Offset, line.Start) : line.Start;
+            int end = paragraph == last.Paragraph ? Math.Min(last.Offset, lineEnd) : lineEnd;
+
+            if (start > end)
+            {
+                return;
+            }
+
+            float left = Width(paragraph, line.Start, start);
+            float right = Width(paragraph, line.Start, end);
+
+            // a line break is seen too, above all on an empty line
+            if (paragraph != last.Paragraph || last.Offset > lineEnd)
+            {
+                right += lineHeight / 4;
+            }
+
+            Layout.Current.GraphicsContext.DrawRectangle(new RectF(ContentBounds.X + left, y, right - left, lineHeight),
+                Layout.Current.Theme.Active);
         }
 
         /// <summary>Draws a line, each part of it in its run's colour and font, one after the other.</summary>
@@ -622,6 +897,12 @@ namespace ZorkML.UI
 
             topLine = Math.Max(0, topLine - removedLines);
             unreadLine = Math.Max(0, unreadLine - removedLines);
+
+            // some of it may be gone
+            if (HasSelection && OrderedSelection().First.Paragraph.Number < paragraphs[0].Number)
+            {
+                ClearSelection();
+            }
         }
 
         private void WrapAll()

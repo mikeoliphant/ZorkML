@@ -8,18 +8,13 @@ namespace ZorkML.UI
     /// </summary>
     public class LocalScreen : StoryScreen
     {
-        private const string KeyText = "Press a key";
-        private const string ThinkingText = "...";
-
         // a line takes less than this, mostly: nothing is said about it then
         private static readonly TimeSpan ShortWait = TimeSpan.FromMilliseconds(500);
 
         private readonly GameRunner? runner;
         private readonly Action gameEnded;
-        private readonly GameColors colors;
 
         private DateTime busySince = DateTime.MaxValue;
-        private string shownTail = "";
 
         // the file name that the player is asked for, for a save
         private Task<string>? askingName;
@@ -27,21 +22,18 @@ namespace ZorkML.UI
 
         /// <param name="runner">The game being played, or null for none.</param>
         /// <param name="gameEnded">Called when it's over.</param>
-        public LocalScreen(PhoneBar bar, GameLibrary library, GameRunner? runner, Action gameEnded, bool isLight, bool isTypedInto, Func<bool, float?> getMapShare,
+        public LocalScreen(GameBar bar, GameLibrary library, GameRunner? runner, Action gameEnded, GameColors colors, bool isTypedInto, Func<bool, float?> getMapShare,
             Action<bool, float?> setMapShare)
-            : base(bar, isTypedInto, getMapShare, setMapShare)
+            : base(bar, colors, isTypedInto, getMapShare, setMapShare)
         {
             this.runner = runner;
             this.gameEnded = gameEnded;
 
-            colors = GameColors.For(ThemeColors.Of(Layout.Current.Theme), isLight);
-
             if (runner == null)
             {
-                StoryConsole.AddText(library.GetGames().Count > 0
+                Story.AddNote(library.GetGames().Count > 0
                     ? "Choose a game at the top."
-                    : "There are no games here yet. Press the magnifying glass at the top to find and download some, or to open one that you have.",
-                    colors.Info);
+                    : "There are no games here yet. Press the magnifying glass at the top to find and download some, or to open one that you have.");
             }
         }
 
@@ -66,7 +58,7 @@ namespace ZorkML.UI
             {
                 foreach (OutputEntry entry in earlier)
                 {
-                    Show(entry);
+                    Story.Add(entry.Kind, entry.Text);
                 }
 
                 // the player has seen all of it
@@ -76,14 +68,7 @@ namespace ZorkML.UI
 
             while (runner.TryTakeOutput(out OutputEntry entry))
             {
-                if (entry.Kind == OutputKind.Player)
-                {
-                    // what came before has been read: a long answer starts at the top
-                    StoryConsole.MarkRead();
-                    StoryConsole.ScrollToEnd();
-                }
-
-                Show(entry);
+                Story.Add(entry.Kind, entry.Text);
             }
 
             ShowUpperWindow(runner.UpperWindow);
@@ -101,27 +86,6 @@ namespace ZorkML.UI
             }
         }
 
-        private void Show(OutputEntry entry)
-        {
-            if (entry.Kind == OutputKind.Player)
-            {
-                StoryConsole.AddText($"\n> {entry.Text}", colors.Player);
-
-                return;
-            }
-
-            UIColor color = entry.Kind switch
-            {
-                OutputKind.Game => colors.Game,
-                OutputKind.Error => colors.Error,
-                _ => colors.Info,
-            };
-
-            // bold is shown by color alone, as in the window
-            StoryConsole.AddText(entry.Text.Runs.Select(run => new ConsoleSegment(entry.Text.Text.Substring(run.Start, run.Length),
-                run.Style.HasFlag(ZTextStyle.Bold) ? colors.Heading : color)));
-        }
-
         /// <summary>Says at the end of the text if the game wants a key, or takes long. Otherwise the prompt is there, if there is
         /// one.</summary>
         private void ShowTail()
@@ -135,36 +99,26 @@ namespace ZorkML.UI
                 busySince = DateTime.UtcNow;
             }
 
-            string tail = "";
-            int cursor = -1;
-            UIColor color = colors.Info;
-
-            string message = runner.IsFinished ? ""
-                        : runner.WantsKey ? KeyText
-                        : runner.IsBusy && DateTime.UtcNow - busySince > ShortWait ? ThinkingText
-                        : "";
-
-            if (message.Length > 0)
+            if (runner.IsFinished)
             {
-                tail = "\n" + message;
+                Story.ShowNoPrompt();
             }
-            else if (Prompt != null && !runner.IsFinished)
+            else if (runner.WantsKey)
             {
-                tail = "\n" + Prompt.Text;
-                cursor = 1 + Prompt.Cursor;
-                color = colors.Player;
+                Story.ShowKeyWanted();
             }
-
-            string shown = $"{tail}|{cursor}";
-
-            if (shown == shownTail)
+            else if (runner.IsBusy && DateTime.UtcNow - busySince > ShortWait)
             {
-                return;
+                Story.ShowThinking();
             }
-
-            shownTail = shown;
-
-            StoryConsole.SetTail(tail.Length == 0 ? null : [new ConsoleSegment(tail, color)], cursor);
+            else if (Prompt != null)
+            {
+                Story.ShowPrompt(Prompt);
+            }
+            else
+            {
+                Story.ShowNoPrompt();
+            }
         }
 
         /// <summary>Asks which file the game is to save to or to restore from, when it wants to know.</summary>

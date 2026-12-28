@@ -36,6 +36,10 @@ namespace ZorkML
     /// Plays a game on a task of its own, so that the UI thread never waits on the game or the model. Player lines go
     /// in with <see cref="Submit"/>; output comes back through <see cref="TryTakeOutput"/>, which the UI polls each
     /// frame.
+    /// <para>
+    /// The player's place is kept after each line, with the text, and the game goes on from there when it's started again
+    /// (<see cref="KeptPlace"/>).
+    /// </para>
     /// </summary>
     /// <remarks>
     /// What the player says goes the same way as what they type (<see cref="SubmitSpeech"/>), once it's clear what line it
@@ -45,7 +49,7 @@ namespace ZorkML
     {
         private readonly ConcurrentQueue<OutputEntry> output = new();
 
-        // Everything so far, if the place is kept. Locked, with the output, so that nothing is in both or in none of them.
+        // Everything so far. Locked, with the output, so that nothing is in both or in none of them.
         private readonly List<OutputEntry> texts = [];
         private readonly Lock textsLock = new();
         private IReadOnlyList<OutputEntry>? earlierTexts;
@@ -88,12 +92,6 @@ namespace ZorkML
         private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false,
             Vocabulary? Vocabulary = null);
 
-        /// <summary>
-        /// For a device that can end the app at any time: the player's place is kept after each line, with the text, and the game
-        /// goes on from there when it's started again. What the player enters is then part of the output. Only without the model.
-        /// </summary>
-        public bool KeepsPlace { get; init; }
-
         /// <summary>Text for the speech recognizer to go on from, with the game's words.</summary>
         public string SpeechPrompt => speechPrompt;
 
@@ -102,9 +100,6 @@ namespace ZorkML
 
         /// <summary>True once the game has ended, or failed.</summary>
         public bool IsFinished => isFinished;
-
-        /// <summary>Whether the player has entered anything, so that leaving the game can lose something.</summary>
-        public bool HasInput { get; private set; }
 
         /// <summary>The game's status line as of the last line handled (null for V4+ games).</summary>
         public ZStatusLine? Status => status;
@@ -201,14 +196,15 @@ namespace ZorkML
             return task;
         }
 
-        /// <summary>Queues a line from the player. Lines are handled one at a time, in order.</summary>
+        /// <summary>
+        /// Queues a line from the player, or a key. Lines are handled one at a time, in order, and are then part of the output.
+        /// </summary>
         public void Submit(string line)
         {
             // busy straight away (not only once the game task picks the line up), so that a key typed in the
             // meantime isn't sent as a second one
             isBusy = true;
             wantsKey = false;
-            HasInput = true;
 
             input.Writer.TryWrite(new PlayerInput(line));
         }
@@ -228,7 +224,7 @@ namespace ZorkML
 
         /// <summary>
         /// All of the text from before, which the player has seen already: when the game goes on from where they left it, or after
-        /// <see cref="ShowAgain"/>. To be taken before the output. Only if the place is kept.
+        /// <see cref="ShowAgain"/>. To be taken before the output.
         /// </summary>
         public bool TryTakeEarlier([NotNullWhen(true)] out IReadOnlyList<OutputEntry>? entries)
         {
@@ -299,21 +295,16 @@ namespace ZorkML
         {
             try
             {
-                await using KeptPlace? place = KeepsPlace ? new KeptPlace(storyPath) : null;
+                await using KeptPlace? place = OpenPlace();
 
                 GameMap directMap = new() { IsSavedWithGame = true };
 
                 await using ZGame game = await ContinueAsync(place, directMap) ?? await StartAsync(directMap);
 
-                // no command echo: the line goes to the game as the player typed it, and the screen shows that
+                // no command echo: the line goes to the game as the player typed it, and that's shown
                 await foreach (string line in ReadLinesAsync(game, directMap, place))
                 {
                     bool isKey = game.InputMode == ZInputMode.Key;
-
-                    if (KeepsPlace && !isKey)
-                    {
-                        Post(OutputKind.Player, line);
-                    }
 
                     ZLocation? before = game.Location;
 
@@ -361,23 +352,30 @@ namespace ZorkML
             }
         }
 
+        /// <summary>Where the player's place is kept. Null if it isn't: a map that's filled in never ends up in a game played for real.</summary>
+        private KeptPlace? OpenPlace() => fillMap ? null : new KeptPlace(storyPath);
+
         /// <summary>Starts the game where the player left it. Null if there's no such place, or if that fails.</summary>
         private async Task<ZGame?> ContinueAsync(KeptPlace? place, GameMap newMap)
         {
-            if (place is not { Exists: true })
+            KeptGame? kept = place == null ? null : await place.ContinueAsync(newMap);
+
+            ShowEarlier(place, kept?.Texts);
+
+            return kept?.Game;
+        }
+
+        /// <summary>Has the screen show the text from before, or a note if the player's place is there but couldn't be read.</summary>
+        private void ShowEarlier(KeptPlace? place, IReadOnlyList<KeptText>? kept)
+        {
+            if (kept == null)
             {
-                return null;
-            }
+                if (place is { Exists: true })
+                {
+                    Post(OutputKind.Info, "(The place where you left the game couldn't be read. It starts from the beginning.)");
+                }
 
-            ZGame game = new(storyPath);
-
-            if (await place.ContinueAsync(game, newMap) is not IReadOnlyList<KeptText> kept)
-            {
-                await game.DisposeAsync();
-
-                Post(OutputKind.Info, "(The place where you left the game couldn't be read. It starts from the beginning.)");
-
-                return null;
+                return;
             }
 
             lock (textsLock)
@@ -386,8 +384,6 @@ namespace ZorkML
 
                 earlierTexts = [.. texts];
             }
-
-            return game;
         }
 
         /// <summary>Keeps the player's place, if it can be done at this point of the game.</summary>
@@ -397,12 +393,13 @@ namespace ZorkML
 
             lock (textsLock)
             {
-                kept = [.. texts.Select(entry => KeptText.From(entry.Kind.ToString(), entry.Text))];
+                // not the notes, which are only about this time
+                kept = [.. texts.Where(entry => entry.Kind != OutputKind.Info).Select(entry => KeptText.From(entry.Kind.ToString(), entry.Text))];
             }
 
             try
             {
-                await place.KeepAsync(game, playedMap, kept);
+                await place.KeepAsync(game, playedMap, kept, session?.Agent.KeepHistory());
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -414,14 +411,15 @@ namespace ZorkML
         {
             try
             {
-                await using GameSession session = await GameSession.StartAsync(storyPath, server);
+                await using KeptPlace? place = OpenPlace();
+                await using GameSession session = await GameSession.StartAsync(storyPath, server, place: place);
 
                 this.session = session;
 
                 session.Agent.FileProblem += message => Post(OutputKind.Info, $"({message})");
                 session.Agent.Notice += message => Post(OutputKind.Info, $"\n({message})", speechText.Format(message));
 
-                // the player's own line is already on screen; only a suggestion they accepted is shown
+                // the player's own line is shown already; only a suggestion they accepted is new
                 session.Agent.CommandExecuted += (command, reply, asTyped) =>
                 {
                     if (!asTyped)
@@ -432,14 +430,22 @@ namespace ZorkML
                     PostGame(session.Game, reply);
                 };
 
-                PostGame(session.Game, session.IntroText);
+                ShowEarlier(place, session.EarlierTexts);
+
+                if (session.EarlierTexts == null)
+                {
+                    PostGame(session.Game, session.IntroText);
+                }
+
                 string model = session.ModelName is string name
                     ? $"Playing with {name}. Start a line with ! to send it straight to the game."
                     : "There's no language model to answer questions, so everything goes straight to the game. You can download one in the settings.";
 
                 Post(OutputKind.Info, $"\n{model}\nTranscript: {session.LogPath}");
 
-                await foreach (string line in ReadLinesAsync(session.Game, session.Agent.Map))
+                PostReply(session, session.Agent.OfferRecap());
+
+                await foreach (string line in ReadLinesAsync(session.Game, session.Agent.Map, place))
                 {
                     // a key press is for the game alone: there's nothing for the model to interpret
                     if (session.Game.InputMode == ZInputMode.Key)
@@ -455,12 +461,7 @@ namespace ZorkML
                         continue;
                     }
 
-                    string reply = await session.RespondAsync(line);
-
-                    if (!string.IsNullOrWhiteSpace(reply))
-                    {
-                        PostSpoken(OutputKind.Reply, ZText.Plain(reply), session.Agent.IsOfferOpen ? GameAgent.OfferHint : "");
-                    }
+                    PostReply(session, await session.RespondAsync(line));
                 }
             }
             catch (Exception ex)
@@ -477,8 +478,8 @@ namespace ZorkML
         /// The player's lines, one at a time, until the game ends or input stops. Busy is cleared while waiting for
         /// a line, and the status is updated before each wait.
         /// </summary>
-        /// <param name="place">Where to keep the player's place after each line, if that's wanted.</param>
-        private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap, KeptPlace? place = null)
+        /// <param name="place">Where to keep the player's place after each line. Null for nowhere.</param>
+        private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap, KeptPlace? place)
         {
             bool isPlaceNew = false;
 
@@ -540,6 +541,12 @@ namespace ZorkML
 
                 isBusy = true;
                 lastSaid = "";
+
+                // what was said is there already
+                if (next.Understood == null && game.InputMode != ZInputMode.Key)
+                {
+                    Post(OutputKind.Player, line);
+                }
 
                 yield return line;
 
@@ -618,8 +625,6 @@ namespace ZorkML
                     return null;
             }
 
-            HasInput = true;
-
             // whatever was said: most games want Space
             if (game.InputMode == ZInputMode.Key)
             {
@@ -658,6 +663,15 @@ namespace ZorkML
             PostSpoken(OutputKind.Game, text);
         }
 
+        /// <summary>Posts what the model has to say, if it's anything.</summary>
+        private void PostReply(GameSession session, string reply)
+        {
+            if (!string.IsNullOrWhiteSpace(reply))
+            {
+                PostSpoken(OutputKind.Reply, ZText.Plain(reply), session.Agent.IsOfferOpen ? GameAgent.OfferHint : "");
+            }
+        }
+
         /// <summary>Posts something that's also read aloud, and can be repeated.</summary>
         /// <param name="hint">Only shown, after the text.</param>
         private void PostSpoken(OutputKind kind, ZText text, string hint = "")
@@ -676,11 +690,7 @@ namespace ZorkML
             lock (textsLock)
             {
                 output.Enqueue(entry);
-
-                if (KeepsPlace)
-                {
-                    texts.Add(entry);
-                }
+                texts.Add(entry);
             }
         }
 

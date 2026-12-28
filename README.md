@@ -57,7 +57,9 @@ The same goes for commands about the game itself: `save`, `restore`, `restart`, 
 
 # Saving
 
-You can keep as many saves as you like:
+When you leave a game, or close the app, your place in it is kept. The next time, it goes on from there, with the text, the map and what the LLM remembers. The app opens the game that you played last. To start over, type `restart`. (The console version and the server for the phone don't do this yet: they start from the beginning.)
+
+You can also keep as many saves as you like:
 
 - `save`: choose a name for the save. A name is suggested, with where you are and your score
 - `restore`: go back to your latest save, or choose another one
@@ -78,7 +80,7 @@ The map shows the rooms you have been in and the ways you have taken between the
 
 The map tries not to give away more than the game does. Places that look the same, as in a maze, share one box, drawn as a stack.
 
-When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again. After a RESTORE, the LLM offers to sum up the story so far, in case it has been a while. You can also ask for that at any time, with "summary".
+When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again. After a RESTORE, or when you come back to a game after a few hours, the LLM offers to sum up the story so far. You can also ask for that at any time, with "summary".
 
 In a long game, the LLM only remembers the older parts as a summary, so it may have forgotten some details.
 

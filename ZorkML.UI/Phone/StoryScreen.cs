@@ -29,7 +29,7 @@ namespace ZorkML.UI
         /// or above it.</param>
         /// <param name="setMapShare">Remembers that.</param>
         /// <param name="isTypedInto">Whether the player types at a prompt in the text, and not into a text box of the app's.</param>
-        protected StoryScreen(PhoneBar bar, bool isTypedInto, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
+        protected StoryScreen(GameBar bar, GameColors colors, bool isTypedInto, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
         {
             this.getMapShare = getMapShare;
             this.setMapShare = setMapShare;
@@ -45,11 +45,14 @@ namespace ZorkML.UI
             Padding = new LayoutPadding(12);
             ChildSpacing = 8;
 
-            StoryConsole = new TouchConsoleView
+            StoryConsole = new ConsoleView
             {
+                ScrollsByDragging = true,
                 TextFont = layout.GetFont("GameFont"),
                 TapAction = TapText,
             };
+
+            Story = new GameText(StoryConsole, colors);
 
             if (isTypedInto)
             {
@@ -84,9 +87,12 @@ namespace ZorkML.UI
             Children.Add(split);
         }
 
-        public PhoneBar Bar { get; }
+        public GameBar Bar { get; }
 
-        protected TouchConsoleView StoryConsole { get; }
+        protected ConsoleView StoryConsole { get; }
+
+        /// <summary>What's shown in the <see cref="StoryConsole"/>.</summary>
+        protected GameText Story { get; }
 
         protected MapView Map { get; }
 
@@ -125,7 +131,7 @@ namespace ZorkML.UI
 
         private void TapText()
         {
-            if (!ContinueText())
+            if (!ContinueText() && Prompt?.Click() != true)
             {
                 TextTapped?.Invoke();
             }
@@ -139,7 +145,7 @@ namespace ZorkML.UI
 
             bool isShown = isMapWanted && !isKeyboardOpen;
 
-            Bar.SetMapShown(isShown);
+            Bar.IsMapOn = isShown;
 
             if (Map.Visible == isShown)
             {

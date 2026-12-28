@@ -11,7 +11,7 @@ namespace ZorkML.Desktop
 
         /// <summary>
         /// Usage: ZorkML.Desktop [game] [--direct] [--cheat] [--model file] [--games folder] [--phone]. The game is a story file, or
-        /// the name of one in the games folder, or the start of it; without one, the player chooses in the window. With --phone, it's the app as on a phone, without the model.
+        /// the name of one in the games folder, or the start of it; without one, it goes on with the last one, or the player chooses in the window. With --phone, it's the app as on a phone, without the model.
         /// </summary>
         [STAThread]
         static void Main(string[] args)
@@ -63,6 +63,10 @@ namespace ZorkML.Desktop
                 {
                     screen.ShowError(message);
                 }
+            }
+            else if (settings.LastGame is string lastGame && File.Exists(lastGame))
+            {
+                screen.StartGame(lastGame);
             }
 
             window.Run();

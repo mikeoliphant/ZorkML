@@ -23,13 +23,14 @@ namespace ZorkML.UI
 
         private readonly FittedTextBlock status;
         private readonly UpperWindowView upperWindow;
-        private readonly TouchConsoleView console;
+        private readonly ConsoleView console;
+        private readonly GameText story;
         private readonly MapView map;
 
         /// <param name="isTv">Whether it's a TV, with a remote control and no touch.</param>
         /// <param name="getAddress">The PC's address, or nothing if it isn't known yet.</param>
         /// <param name="askConnection">Asks for the PC's address, and what the device is for.</param>
-        public DisplayScreen(VoiceClient client, bool isTv, Func<string> getAddress, Action askConnection)
+        public DisplayScreen(VoiceClient client, GameColors colors, bool isTv, Func<string> getAddress, Action askConnection)
         {
             this.client = client;
             this.getAddress = getAddress;
@@ -73,11 +74,14 @@ namespace ZorkML.UI
                 top.Children.Add(new TextButton("PC...", askConnection) { HorizontalAlignment = EHorizontalAlignment.Right });
             }
 
-            console = new TouchConsoleView
+            console = new ConsoleView
             {
+                ScrollsByDragging = true,
                 TextFont = layout.GetFont("GameFont"),
                 PausesForUnread = false,
             };
+
+            story = new GameText(console, colors);
 
             map = new MapView();
 
@@ -114,12 +118,12 @@ namespace ZorkML.UI
                     continue;
                 }
 
-                StoryText.Add(console, text.Kind, text.Text);
+                story.Add(PhoneScreen.KindOf(text.Kind), text.Text);
 
                 console.ScrollToEnd();
             }
 
-            console.ShowPrompt(client.IsWaitingForSpeech);
+            story.ShowPrompt(client.IsWaitingForSpeech);
 
             map.SetMap(client.Map);
 

@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+﻿using System.Collections;
+using System.Reflection;
 using System.Text;
 using ZLR.VM;
 
@@ -56,6 +57,10 @@ namespace ZorkML
             typeof(ZMachine).GetField("stack", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new MissingFieldException(nameof(ZMachine), "stack");
 
+        private static readonly FieldInfo CallStackField =
+            typeof(ZMachine).GetField("callStack", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingFieldException(nameof(ZMachine), "callStack");
+
         private static readonly MethodInfo GetObjectNameMethod =
             typeof(ZMachine).GetMethod("GetObjectName", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(ushort)])
             ?? throw new MissingMethodException(nameof(ZMachine), "GetObjectName");
@@ -100,6 +105,8 @@ namespace ZorkML
             getObjectName = GetObjectNameMethod.CreateDelegate<Func<ushort, string>>(machine);
 
             rooms = new RoomTracker(this);
+
+            io.ScreenCleared = NoteRestart;
 
             if (Version <= 3)
             {
@@ -189,6 +196,9 @@ namespace ZorkML
 
         /// <summary>Whether the last line sent made the game go back to a save.</summary>
         public bool WasRestored { get; private set; }
+
+        /// <summary>Whether the last line sent made the game start over from its beginning.</summary>
+        public bool WasRestarted { get; private set; }
 
         /// <summary>
         /// Which story this is: its release number, serial number and checksum, from the header.
@@ -310,6 +320,7 @@ namespace ZorkML
             isQuick = gameCommand != null;
             WasSaved = false;
             WasRestored = false;
+            WasRestarted = false;
 
             object? stack = StackField.GetValue(machine);
             ushort[] before = rooms.Snapshot();
@@ -393,6 +404,12 @@ namespace ZorkML
 
             return io.FileProblem == null ? text : text.Append($"\n({io.FileProblem})");
         }
+
+        /// <summary>
+        /// Notices that the game starts over. The VM doesn't tell, but it clears the screen then, when no routine is running: the
+        /// game does that from its routines only.
+        /// </summary>
+        private void NoteRestart() => WasRestarted |= ((ICollection)CallStackField.GetValue(machine)!).Count == 0;
 
         /// <summary>Finds out whether the command saved or restored the game.</summary>
         /// <param name="stack">The VM's stack from before the command.</param>

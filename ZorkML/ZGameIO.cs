@@ -38,6 +38,9 @@ namespace ZorkML
         /// </summary>
         public string? RestorePath { get; private set; }
 
+        /// <summary>Called by the VM when the whole screen is cleared, which starting the game over does too.</summary>
+        public Action? ScreenCleared { get; set; }
+
         /// <summary>What went wrong with a file since the last input, for the player. Null if nothing did.</summary>
         public string? FileProblem { get; set; }
 
@@ -245,6 +248,8 @@ namespace ZorkML
         {
             if (num == -1)
             {
+                ScreenCleared?.Invoke();
+
                 upper.Split(0);
             }
 

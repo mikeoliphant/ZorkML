@@ -88,6 +88,30 @@ namespace ZorkML.UI
             console.ScrollToEnd();
         }
 
+        /// <summary>A click on the text: it goes on with that, or is the key that the game waits for.</summary>
+        /// <returns>Whether it did something.</returns>
+        public bool Click()
+        {
+            if (console.IsPaused)
+            {
+                console.Continue();
+
+                return true;
+            }
+
+            if (!CanType() || !WantsKey())
+            {
+                return false;
+            }
+
+            console.MarkRead();
+
+            // as for speech: most games want Space
+            SendKey(" ");
+
+            return true;
+        }
+
         /// <summary>
         /// Editing the line: the cursor keys, Home and End, Backspace and Delete, Up and Down for the lines entered before, and
         /// Enter. Home and End come first: on a Mac they're also Cmd with Left and Right.

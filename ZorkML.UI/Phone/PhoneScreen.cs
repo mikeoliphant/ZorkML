@@ -28,9 +28,9 @@ namespace ZorkML.UI
         /// <param name="startTyping">Changes to typing.</param>
         /// <param name="setVoice">Remembers how to read, and changes to it.</param>
         /// <param name="canTalk">Whether the device can listen and speak: otherwise the player only types.</param>
-        public PhoneScreen(PhoneBar bar, VoiceClient client, Func<string> getAddress, Action askConnection, Action startTyping,
+        public PhoneScreen(GameBar bar, VoiceClient client, GameColors colors, Func<string> getAddress, Action askConnection, Action startTyping,
             Action<VoiceSettings> setVoice, bool canTalk, bool isTypedInto, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
-            : base(bar, isTypedInto, getMapShare, setMapShare)
+            : base(bar, colors, isTypedInto, getMapShare, setMapShare)
         {
             this.client = client;
             this.getAddress = getAddress;
@@ -137,11 +137,11 @@ namespace ZorkML.UI
 
             if (Prompt != null && CanType && !WantsKey)
             {
-                StoryConsole.ShowPrompt(Prompt);
+                Story.ShowPrompt(Prompt);
             }
             else
             {
-                StoryConsole.ShowPrompt(client.IsWaitingForSpeech);
+                Story.ShowPrompt(client.IsWaitingForSpeech);
             }
 
             Map.SetMap(client.Map);
@@ -209,13 +209,16 @@ namespace ZorkML.UI
 
             lastGameText = kind == VoiceText.Game ? text : null;
 
-            if (kind == VoiceText.Player)
-            {
-                // what came before has been heard: a long answer starts at the top
-                StoryConsole.MarkRead();
-            }
-
-            StoryText.Add(StoryConsole, kind, text);
+            Story.Add(KindOf(kind), text);
         }
+
+        /// <summary>What a text from the PC is.</summary>
+        public static OutputKind KindOf(VoiceText kind) => kind switch
+        {
+            VoiceText.Player => OutputKind.Player,
+            VoiceText.Game => OutputKind.Game,
+            VoiceText.Reply => OutputKind.Reply,
+            _ => OutputKind.Info,
+        };
     }
 }
