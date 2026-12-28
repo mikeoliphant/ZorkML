@@ -113,4 +113,9 @@ New-Item -ItemType Directory -Force $native | Out-Null
 & (Join-Path $PSScriptRoot "copy-libraries.ps1") (Join-Path $work "bin") $native
 Copy-Item (Join-Path $work "bin/espeak-ng-data.bin") $native
 
+# The C# library looks for this name on a Mac, without the version
+if ($system -eq "osx") {
+    Move-Item (Join-Path $native "libaudiocpp.0.dylib") (Join-Path $native "libaudiocpp.dylib")
+}
+
 Write-Host "Built: $native"

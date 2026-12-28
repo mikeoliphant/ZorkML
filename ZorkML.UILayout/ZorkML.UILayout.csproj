@@ -7,10 +7,26 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Icon.ico</ApplicationIcon>
+
+    <!-- the version of a release, too -->
+    <Version>0.1.0</Version>
+    <AssemblyTitle>ZorkML</AssemblyTitle>
+    <Product>ZorkML</Product>
+  </PropertyGroup>
+
+  <!--
+    Published for a system (dotnet publish -r win-x64), it's one program that needs no .NET, with the native libraries beside
+    it. These are here and not on the command line, where they would go to UILayout's image processor too, which fails then.
+    No trimming: ZLR makes code while it runs, and the settings are read by reflection.
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AudioDsp" Version="0.1.0-preview.1" />
+    <PackageReference Include="AudioDsp" Version="0.1.0" />
     <PackageReference Include="AudioIOSharp.UILayout" Version="0.3.1-preview.2" />
   </ItemGroup>
 
@@ -41,5 +57,22 @@
   </ItemGroup>
 
   <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />
+
+  <!--
+    The native libraries in folders of their own stay there, as plain files: otherwise the Windows ones go missing when the
+    rest becomes one file. Whisper's come for every system, and only this one's are needed.
+  -->
+  <Target Name="KeepNativeFolders" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(RuntimeIdentifier)' != ''">
+    <PropertyGroup>
+      <WhisperFolder>runtimes/$(RuntimeIdentifier.Replace('osx-', 'macos-'))/</WhisperFolder>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <NativeFolderFile Include="@(ResolvedFileToPublish)" Condition="$([System.String]::new('%(RelativePath)').Replace('\', '/').StartsWith('llama/')) or $([System.String]::new('%(RelativePath)').Replace('\', '/').StartsWith('audiocpp/')) or $([System.String]::new('%(RelativePath)').Replace('\', '/').StartsWith('runtimes/'))" />
+      <ResolvedFileToPublish Remove="@(NativeFolderFile)" />
+      <NativeFolderFile Remove="@(NativeFolderFile)" Condition="$([System.String]::new('%(RelativePath)').Replace('\', '/').StartsWith('runtimes/')) and !$([System.String]::new('%(RelativePath)').Replace('\', '/').StartsWith('$(WhisperFolder)'))" />
+      <ResolvedFileToPublish Include="@(NativeFolderFile)" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
 
 </Project>

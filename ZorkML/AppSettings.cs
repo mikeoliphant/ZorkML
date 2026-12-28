@@ -55,6 +55,9 @@ namespace ZorkML
         public static string DocumentsFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ZorkML");
 
+        /// <summary>Where the transcripts go. Not beside the program, which may be installed where only an administrator can write.</summary>
+        public static string LogFolder => Path.Combine(DocumentsFolder, "Logs");
+
         /// <summary>Where the settings are, on Windows <c>%APPDATA%\ZorkML\settings.json</c>.</summary>
         public static string FilePath => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZorkML", "settings.json");

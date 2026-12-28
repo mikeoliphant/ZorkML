@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Icon.svg simplified: Icon.ico has this at 16 to 40 pixels, and Icon.icns at 32 and 64. The straight lines are on whole pixels at 32. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <circle cx="16" cy="3.5" r="2.5" fill="none" stroke="#a56b2d" stroke-width="2"/>
+  <path d="M11,9 H8.75 C6.75,9 5.85,10 5.6,12 L4,22 C3.8,24 4.5,25 6,25.75 L10,27.5 M21,9 H23.25 C25.25,9 26.15,10 26.4,12 L28,22 C28.2,24 27.5,25 26,25.75 L22,27.5" fill="none" stroke="#a56b2d" stroke-width="2"/>
+  <path d="M10,8 C11,5.5 13.5,5 16,5 C18.5,5 21,5.5 22,8 Z" fill="#be7d2b"/>
+  <path d="M11,8 H21 V11 H11 Z" fill="#8b5728"/>
+  <path d="M12,8 H14 V10 H12 Z" fill="#e3a849"/>
+  <path d="M11,11 H21 C22,14 23,17 23,19.5 C23,22 22,24 20.5,26 H11.5 C10,24 9,22 9,19.5 C9,17 10,14 11,11 Z" fill="#ffd02a" stroke="#8b5728" stroke-width="1"/>
+  <path d="M12,13 H20 V15.5 L15.3,21 H20 V24 H12 V21.5 L16.7,16 H12 Z" fill="#48280f"/>
+  <path d="M10,26 H22 L24,28 V31 H8 V28 Z" fill="#8b5728"/>
+  <path d="M10,28 H22 V30 H10 Z" fill="#be7d2b"/>
+  <path d="M10,28 H13 V30 H10 Z" fill="#e3a849"/>
+</svg>

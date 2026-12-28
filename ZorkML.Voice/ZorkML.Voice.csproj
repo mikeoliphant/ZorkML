@@ -9,7 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="AudioDecode" Version="0.1.0" />
-    <PackageReference Include="AudioDsp" Version="0.1.0-preview.1" />
+    <PackageReference Include="AudioDsp" Version="0.1.0" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
   </ItemGroup>

@@ -1,0 +1,191 @@
+# Makes ZorkML's packages, by hand or for Release, each on a runner of its own system, as audio.cpp can't be built for
+# another one:
+#   ZorkML-<version>-setup.exe        Windows installer (dist/zorkml.iss)
+#   ZorkML-<version>-win-x64.zip      the same files
+#   ZorkML-<version>-linux-x64.tgz    extracts to a ZorkML folder
+#   ZorkML-<version>-mac-arm64.dmg    ZorkML.app, to drag to Applications
+#
+# They hold the window, with .NET, llama.cpp's server and audio.cpp, and all their licenses. The version is <Version> in
+# ZorkML.UILayout/ZorkML.UILayout.csproj. The packages are attached to the run, as package-<system>.
+name: Package
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "The commit to package (default: the workflow's)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # UILayout without its Android part, which needs .NET's Android workload (Directory.Build.props)
+  UILayoutAndroid: false
+  VULKAN_SDK_VERSION: 1.4.370.0
+
+jobs:
+  # First, so that code that doesn't build takes no Mac runner
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ inputs.ref }}
+
+  package:
+    name: Package (${{ matrix.rid }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, linux-x64, osx-arm64]
+    # Ubuntu 24.04, as nam-cpu-trainer: audio.cpp's library may need up to glibc 2.39 then (linux-smoke-test.sh checks). Only
+    # change it on purpose. For Macs, a fixed version gets a runner sooner than macos-latest.
+    runs-on: ${{ fromJSON('{"win-x64":"windows-latest","linux-x64":"ubuntu-24.04","osx-arm64":"macos-15"}')[matrix.rid] }}
+    # with the wait for a Mac, and audio.cpp when it isn't cached
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ inputs.ref }}
+        submodules: true
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Version
+      id: version
+      run: |
+        version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ZorkML.UILayout/ZorkML.UILayout.csproj | tr -d '[:space:]')
+        [ -n "$version" ] || { echo "::error::No <Version> in ZorkML.UILayout.csproj"; exit 1; }
+
+        echo "Version $version"
+        echo "VERSION=$version" >> "$GITHUB_ENV"
+        echo "audiocpp=$(git -C Dependencies/audio.cpp rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+    # audio.cpp takes long to build, and rarely changes. With espeak-ng's license and source, which its build collects.
+    - name: Cached audio.cpp
+      id: audiocpp
+      uses: actions/cache@v5
+      with:
+        path: |
+          Dependencies/audiocpp-build/native
+          Dependencies/audiocpp-build/work/bin/licenses
+        key: audiocpp-${{ matrix.rid }}-${{ steps.version.outputs.audiocpp }}-${{ hashFiles('Dependencies/build-audiocpp.ps1', 'Dependencies/copy-libraries.ps1') }}-${{ env.VULKAN_SDK_VERSION }}
+
+    - name: Vulkan SDK (Windows)
+      if: runner.os == 'Windows' && steps.audiocpp.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        $file = "vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe"
+        $installer = "$env:RUNNER_TEMP\$file"
+
+        Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/$file" -OutFile $installer
+
+        $expected = (Invoke-RestMethod "https://sdk.lunarg.com/sdk/sha/$env:VULKAN_SDK_VERSION/windows/$file.json").sha
+        if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $expected) { throw "The Vulkan SDK didn't arrive as it should." }
+
+        Start-Process -FilePath $installer -ArgumentList '--root', 'C:\VulkanSDK', '--accept-licenses', '--default-answer', '--confirm-command', 'install' -Wait -NoNewWindow
+        "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+        "C:\VulkanSDK\Bin" >> $env:GITHUB_PATH
+
+    - name: Linux packages
+      if: runner.os == 'Linux'
+      # to build audio.cpp, and to start the window without a screen
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential cmake glslc libvulkan-dev spirv-headers \
+          xvfb libgl1 libegl1 libgl1-mesa-dri libgtk-3-0t64 libxi6 libxcursor1 libxrandr2 libxkbcommon0
+
+    - name: audio.cpp
+      if: steps.audiocpp.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: ./Dependencies/build-audiocpp.ps1 -Jobs ([Environment]::ProcessorCount)
+
+    - name: llama.cpp's server
+      shell: pwsh
+      run: ./Dependencies/get-llama-server.ps1 -Platform $env:RID
+
+    - name: Publish
+      run: bash .github/scripts/publish.sh "$RID" stage/ZorkML
+
+    # Windows: the installer and the zip
+
+    # What the native libraries need from Visual C++, which not every PC has: beside each of them, where Windows looks
+    - name: Visual C++ runtime
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./.github/scripts/copy-vc-runtime.ps1 stage/ZorkML
+
+    - name: Smoke test (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./.github/scripts/windows-smoke-test.ps1 stage/ZorkML
+
+    - name: Zip
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force packages | Out-Null
+        Compress-Archive -Path stage/ZorkML/* -DestinationPath "packages/ZorkML-$env:VERSION-win-x64.zip"
+
+    - name: Installer
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+
+        & $iscc /Q "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\stage\ZorkML" "/DOutputDir=$PWD\packages" dist\zorkml.iss
+        if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+    # Linux: the tarball
+
+    - name: Smoke test (Linux)
+      if: runner.os == 'Linux'
+      run: bash .github/scripts/linux-smoke-test.sh stage/ZorkML
+
+    - name: Tarball
+      if: runner.os == 'Linux'
+      run: |
+        mkdir -p packages
+        tar -czf "packages/ZorkML-$VERSION-linux-x64.tgz" --owner=0 --group=0 -C stage ZorkML
+
+    # Mac: the disk image
+
+    - name: Disk image
+      if: runner.os == 'macOS'
+      run: |
+        mkdir -p packages
+        bash .github/scripts/mac-dmg.sh stage/ZorkML "$VERSION" "packages/ZorkML-$VERSION-mac-arm64.dmg"
+
+    - name: Smoke test (Mac)
+      if: runner.os == 'macOS'
+      run: bash .github/scripts/mac-dmg-smoke-test.sh "packages/ZorkML-$VERSION-mac-arm64.dmg" "$RUNNER_TEMP/mac-app.png"
+
+    - name: Upload the Mac's screen
+      if: ${{ !cancelled() && runner.os == 'macOS' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: mac-screenshot
+        path: ${{ runner.temp }}/mac-app.png
+        if-no-files-found: ignore
+
+    - name: Upload
+      uses: actions/upload-artifact@v7
+      with:
+        name: package-${{ matrix.rid }}
+        path: packages/
+        if-no-files-found: error

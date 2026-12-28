@@ -81,7 +81,15 @@ If you build ZorkML yourself, you also need [the server that runs the LLM](#the-
 
 # Running
 
-There are no packaged downloads yet, so you need to [build from source](#building-from-source). Then, from the ZorkML folder:
+Download ZorkML from the [releases page](https://github.com/mikeoliphant/ZorkML/releases):
+
+- Windows: the installer (`setup.exe`), or the `.zip`
+- Mac, with Apple Silicon and macOS 15 or newer: the `.dmg`. ZorkML isn't notarized, so macOS blocks it the first time. Allow it in System Settings, under Privacy & Security
+- Linux, x64 with glibc 2.39 or newer (such as Ubuntu 24.04): the `.tgz`. It needs GTK 3, OpenMP (`libgomp1`) and OpenSSL 3, and `libvulkan1` for the graphics card
+
+The downloads have the window, with everything it needs except games and models. For the console version or the server for the phone, [build from source](#building-from-source).
+
+If you built it yourself, start it from the ZorkML folder:
 
 ```bash
 dotnet run -c Release --project ZorkML.UILayout
@@ -89,7 +97,7 @@ dotnet run -c Release --project ZorkML.UILayout
 
 Choose a game from the list at the top. The button next to it opens one from another folder.
 
-You can also start a game directly, by adding its name after `--`. The start of the name is enough (`-- enchanter`), and the path of a story file works too.
+You can also start a game directly, by adding its name after `--` (or after the name of the downloaded program). The start of the name is enough (`-- enchanter`), and the path of a story file works too.
 
 Options, which also go after `--`:
 
@@ -102,7 +110,7 @@ For the console version, use `--project ZorkMLConsole` instead. It has the same 
 
 The game's own SAVE and RESTORE commands use a single file next to the story file, with a .qzl extension, so each save replaces the last one. The map and what the LLM remembers are saved next to it, with .map.json and .history.json extensions.
 
-When playing with the LLM, a transcript of each session is written to a "logs" folder next to the application.
+When playing with the LLM, a transcript of each session is written to `ZorkML\Logs` in your Documents folder.
 
 # Playing by voice
 
@@ -112,7 +120,7 @@ It needs some models. The settings show where each one is, with a download butto
 
 For listening, [Whisper](https://huggingface.co/ggerganov/whisper.cpp) (`ggml-small.en.bin`, 488 MB) works out what you said. Other sizes work too, if you download them yourself.
 
-For reading, there are two models to choose between, Pocket TTS and Kokoro. They are in the format of audio.cpp, which you need to [build first](#the-voices):
+For reading, there are two models to choose between, Pocket TTS and Kokoro. They are in the format of audio.cpp. The downloads have it; if you build ZorkML yourself, [build it first](#the-voices):
 
 - [Pocket TTS](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/PocketTTS-GGUF/english) (223 MB) speaks with the voices of recordings. Four of [these audiobook readers](https://huggingface.co/kyutai/tts-voices/tree/main/voice-zero) are downloaded with it. To add more, put recordings of up to 10 seconds in the `narrators` folder beside the model, named as you want to see them in the app (`Stuart Bell.wav`)
 - [Kokoro](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/Kokoro-82M-GGUF) (212 MB) has narrators of its own
@@ -133,7 +141,7 @@ What you can say, besides what you would type (pause after each command):
 - "summary" tells the story so far
 - Questions work too, such as "what directions can I go?"
 
-What is heard is written down in the "logs" folder beside the program, including what isn't meant for the game. The sound isn't saved.
+What is heard is written down in `ZorkML\Logs` in your Documents folder, including what isn't meant for the game. The sound isn't saved.
 
 ## At the PC
 

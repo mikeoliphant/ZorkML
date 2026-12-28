@@ -55,10 +55,10 @@ namespace ZorkML
         /// Loads the story and runs it up to its first input request. The model is loaded in the meantime, and after that.
         /// </summary>
         /// <param name="server">Runs the model. It's left running when the game is over.</param>
-        /// <param name="logFolder">Where to write the transcript; by default a "logs" folder beside the app.</param>
+        /// <param name="logFolder">Where to write the transcript; by default <see cref="AppSettings.LogFolder"/>.</param>
         public static async Task<GameSession> StartAsync(string storyPath, LlamaServer server, string? logFolder = null)
         {
-            logFolder ??= Path.Combine(AppContext.BaseDirectory, "logs");
+            logFolder ??= AppSettings.LogFolder;
 
             _ = Task.Run(server.PreloadAsync);
 
