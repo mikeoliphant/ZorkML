@@ -97,7 +97,7 @@ namespace ZorkML.Desktop
 
             console = new ConsoleView
             {
-                Margin = new LayoutPadding(8, 4),
+                Margin = new LayoutPadding(0, 0, 8, 0),
                 TextFont = gameFont,
             };
 
@@ -188,16 +188,16 @@ namespace ZorkML.Desktop
             gameList.SelectAction = () => ChangeGame(gameList.Value);
             bar.Children.Add(gameList);
 
+            bar.Children.Add(new ImageButton("IconSearch")
+            {
+                ToolTip = "Find and download games, or open a file",
+                ClickAction = FindGames,
+            });
+
             bar.Children.Add(new ImageButton(Icons.Folder)
             {
                 ToolTip = "Open the game's folder, with its saves and what else came with it",
                 ClickAction = OpenGameFolder,
-            });
-
-            bar.Children.Add(new TextButton("Find Games...", FindGames)
-            {
-                ToolTip = "Find and download games from the Interactive Fiction Database",
-                VerticalAlignment = EVerticalAlignment.Stretch,
             });
 
             // the rest are at the right edge
@@ -230,7 +230,7 @@ namespace ZorkML.Desktop
             listenButton.ClickAction = () => SetListening(listenButton.IsPressed);
             bar.Children.Add(listenButton);
 
-            TextToggleButton mapButton = new("Map", "Map")
+            ImageToggleButton mapButton = new("IconMap", "IconMap")
             {
                 ToolTip = "Show or hide the map of where you've been",
             };
@@ -249,8 +249,19 @@ namespace ZorkML.Desktop
                 VerticalAlignment = EVerticalAlignment.Stretch,
             };
 
-            split = new HorizontalSplitPanel(middle, map)
+            Section textPanel = new(middle) { VerticalAlignment = EVerticalAlignment.Stretch };
+
+            // it fills its panel, up to the outline
+            Section mapPanel = new(map)
             {
+                VerticalAlignment = EVerticalAlignment.Stretch,
+                ContentPadding = new LayoutPadding(2),
+                Visible = map.Visible,
+            };
+
+            split = new HorizontalSplitPanel(textPanel, mapPanel)
+            {
+                Margin = new LayoutPadding(8, 0, 8, 8),
                 DefaultShare = ConsoleShare,
                 MinFirstSize = 300,
                 MinSecondSize = 150,
@@ -265,6 +276,7 @@ namespace ZorkML.Desktop
             mapButton.ClickAction = () =>
             {
                 map.Visible = mapButton.IsPressed;
+                mapPanel.Visible = map.Visible;
 
                 split.UpdateContentLayout();
                 split.InvalidateVisual();
@@ -349,8 +361,8 @@ namespace ZorkML.Desktop
 
         private string WelcomeText => gameList.Library.GetGames().Count > 0
             ? "Choose a game at the top."
-            : $"There are no games in {gameList.Library.Folder}. Press \"Find Games\" at the top to download one, " +
-              "or to open a story file (such as .z3 or .z5) that you have.";
+            : $"There are no games in {gameList.Library.Folder}. Press the magnifying glass at the top to find and download some, " +
+              "or to open one that you have.";
 
         /// <summary>Leaves the game being played, if any, and starts another one.</summary>
         public void StartGame(string storyPath)

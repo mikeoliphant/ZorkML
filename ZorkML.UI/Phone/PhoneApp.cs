@@ -128,9 +128,19 @@ namespace ZorkML.UI
             return true;
         }
 
-        /// <summary>Sends the key that the game waits for: a character, or empty for Enter.</summary>
+        /// <summary>
+        /// Sends the key that the game waits for: a character, or empty for Enter. While there's text that the player hasn't seen,
+        /// it goes on with that instead.
+        /// </summary>
         public void SendKey(string key)
         {
+            if (screen?.ContinueText() == true)
+            {
+                return;
+            }
+
+            screen?.MarkRead();
+
             if (IsFromPC)
             {
                 Client.SendKey(key);

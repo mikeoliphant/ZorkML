@@ -36,6 +36,7 @@ namespace ZorkML.Desktop
             GpuLayout layout = new() { ImageAssembly = typeof(PhoneApp).Assembly };
 
             using LayoutWindow window = new("ZorkML", 1000, 750, layout);
+            window.Host.RedrawOnlyWhenDirty = true;
 
             using VoiceControl voice = new(settings, store);
             using ModelDownloads downloads = new(store);
@@ -75,6 +76,7 @@ namespace ZorkML.Desktop
             PhoneLayout layout = new() { ImageAssembly = typeof(PhoneApp).Assembly };
 
             using LayoutWindow window = new("ZorkML", PhoneWidth, PhoneHeight, layout);
+            window.Host.RedrawOnlyWhenDirty = true;
 
             string message = "";
             string? storyPath = commandLine.Game is string name ? library.FindOne(name, out message) : null;

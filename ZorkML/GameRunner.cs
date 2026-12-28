@@ -241,14 +241,15 @@ namespace ZorkML
             return entries != null;
         }
 
-        /// <summary>For a new screen, which has nothing yet: gives it everything again.</summary>
+        /// <summary>
+        /// For a new screen, which has nothing yet: gives it everything again. What no screen has taken so far is still new, and stays
+        /// in the output: a game may have started before its screen was there.
+        /// </summary>
         public void ShowAgain()
         {
             lock (textsLock)
             {
-                output.Clear();
-
-                earlierTexts = [.. texts];
+                earlierTexts = [.. texts.Take(texts.Count - output.Count)];
             }
         }
 
@@ -382,9 +383,9 @@ namespace ZorkML
             lock (textsLock)
             {
                 texts.AddRange(kept.Select(text => new OutputEntry(Enum.Parse<OutputKind>(text.Kind), text.ToZText())));
-            }
 
-            ShowAgain();
+                earlierTexts = [.. texts];
+            }
 
             return game;
         }

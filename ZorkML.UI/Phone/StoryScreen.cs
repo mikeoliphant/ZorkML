@@ -48,6 +48,7 @@ namespace ZorkML.UI
             StoryConsole = new TouchConsoleView
             {
                 TextFont = layout.GetFont("GameFont"),
+                TapAction = TapText,
             };
 
             if (isTypedInto)
@@ -62,7 +63,7 @@ namespace ZorkML.UI
             }
             else
             {
-                StoryConsole.PauseText = "Swipe up for more";
+                StoryConsole.PauseText = "Tap or swipe to continue";
             }
 
             Map = new MapView { BackgroundColor = theme.Background };
@@ -102,11 +103,32 @@ namespace ZorkML.UI
 
         protected abstract void SendKey(string key);
 
-        /// <summary>Called when the player taps the text.</summary>
-        public Action? TextTapped
+        /// <summary>Called when the player taps the text, unless that was to go on with it.</summary>
+        public Action? TextTapped { get; set; }
+
+        /// <summary>Goes on with the text, if it waits for the player to read it.</summary>
+        /// <returns>Whether it did.</returns>
+        public bool ContinueText()
         {
-            get => StoryConsole.TapAction;
-            set => StoryConsole.TapAction = value;
+            if (!StoryConsole.IsPaused)
+            {
+                return false;
+            }
+
+            StoryConsole.Continue();
+
+            return true;
+        }
+
+        /// <summary>To be called when the player answers what's there: it has been read.</summary>
+        public void MarkRead() => StoryConsole.MarkRead();
+
+        private void TapText()
+        {
+            if (!ContinueText())
+            {
+                TextTapped?.Invoke();
+            }
         }
 
         /// <summary>Shows the map or not, as the player wants it, but never with the keyboard: there's no room for both.</summary>

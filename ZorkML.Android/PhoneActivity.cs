@@ -65,6 +65,9 @@ namespace ZorkML.Android
 
             view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneApp).Assembly });
 
+            // it saves the battery, and a TV's GPU can be slow
+            view.Host.RedrawOnlyWhenDirty = true;
+
             lineBox = new LineBox(this, () => app.WantsKey, line => app.SendLine(line), key => app.SendKey(key), () => app.SetTyping(false));
 
             content = new KeyboardLayout(this, view, lineBox);
@@ -146,9 +149,6 @@ namespace ZorkML.Android
 
         public void PrepareScreen(bool isDisplayOnly, bool isFromPC, bool isLight)
         {
-            // little changes there, and a TV's GPU can be slow
-            view.Host.RedrawOnlyWhenDirty = isDisplayOnly;
-
             // someone who types touches it often enough
             view.KeepScreenOn = isFromPC;
 
