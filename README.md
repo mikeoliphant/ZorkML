@@ -49,6 +49,19 @@ The usual text adventure commands go straight to the game, never to the LLM. The
 
 The same goes for commands about the game itself: `save`, `restore`, `restart`, `undo`, `score`, `version`, `verbose`, `brief`, `superbrief`, and so on. Not every game has all of them. Infocom's early games have no `undo`, for example.
 
+# Saving
+
+You can keep as many saves as you like:
+
+- `save`: choose a name for the save. A name is suggested, with where you are and your score
+- `restore`: go back to your latest save, or choose another one
+- `quicksave`: save without being asked anything. The newest 5 quicksaves are kept. Saves that you gave a name are never deleted
+- `quickrestore` or `quickload`: go back to your latest save, of either kind, without being asked
+
+On a phone, by voice and in the console version, `save` and `restore` do the same as `quicksave` and `quickrestore`.
+
+Saves are in a folder for each game, in `Saves` next to the story file. They are in the usual Quetzal format (.qzl), so other interpreters should be able to read them. The map and what the LLM remembers are in the same file.
+
 # The map
 
 The map shows the rooms you have been in and the ways you have taken between them. Dotted lines are ways that aren't compass directions, such as up, down, or "enter shack".
@@ -107,8 +120,6 @@ Options, which also go after `--`:
 - `--cheat`: start with the whole map filled in. This is one big spoiler, and is meant for testing the map. It only works with Infocom's version 3 games
 
 For the console version, use `--project ZorkMLConsole` instead. It has the same options, except for `--cheat`, and needs the name of a game. Without one, it lists the games you have.
-
-The game's own SAVE and RESTORE commands use a single file next to the story file, with a .qzl extension, so each save replaces the last one. The map and what the LLM remembers are saved next to it, with .map.json and .history.json extensions.
 
 When playing with the LLM, a transcript of each session is written to `ZorkML\Logs` in your Documents folder.
 

@@ -51,6 +51,11 @@ namespace ZorkML
             typeof(ZMachine).GetField("zmem", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new MissingFieldException(nameof(ZMachine), "zmem");
 
+        // a new one is made only when a game is restored from a file
+        private static readonly FieldInfo StackField =
+            typeof(ZMachine).GetField("stack", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingFieldException(nameof(ZMachine), "stack");
+
         private static readonly MethodInfo GetObjectNameMethod =
             typeof(ZMachine).GetMethod("GetObjectName", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(ushort)])
             ?? throw new MissingMethodException(nameof(ZMachine), "GetObjectName");
@@ -64,13 +69,20 @@ namespace ZorkML
 
         private Task? runTask;
 
+        // for the command being handled: whether it saves or restores without asking for a file
+        private bool isQuick;
+
         /// <param name="storyPath">The story file (.z1-.z8, or a Blorb containing one).</param>
-        /// <param name="savePath">Where the game's SAVE and RESTORE commands write and read; defaults to the
-        /// story path with a .qzl extension.</param>
-        public ZGame(string storyPath, string? savePath = null)
+        /// <param name="canSave">Whether the game's SAVE and RESTORE commands work. Without that, they fail.</param>
+        public ZGame(string storyPath, bool canSave = true)
         {
-            SavePath = savePath ?? Path.ChangeExtension(storyPath, ".qzl");
-            io = new ZGameIO(SavePath);
+            Saves = new GameSaves(storyPath);
+            io = new ZGameIO();
+
+            if (canSave)
+            {
+                io.ChooseFile = ChooseFileAsync;
+            }
 
             // ZLR reads the whole story into memory, but wants the stream to stay open for as long as it runs
             machine = new ZMachine(new MemoryStream(File.ReadAllBytes(storyPath)), io);
@@ -151,14 +163,23 @@ namespace ZorkML
         /// </summary>
         public string[] UpperWindow { get; private set; } = [];
 
-        /// <summary>The file the game's SAVE and RESTORE commands write and read.</summary>
-        public string SavePath { get; }
+        public GameSaves Saves { get; }
 
-        /// <summary>Whether the last line sent made the game write its save file.</summary>
-        public bool WasSaved => io.WasSaved;
+        /// <summary>
+        /// Asks the player for a file when the game saves or restores. The answer is its path, or null to leave it. The game waits
+        /// for it, on a thread of its own. Without this, the default, SAVE makes a quicksave and RESTORE takes the latest save,
+        /// as "quicksave" and "quickrestore" always do.
+        /// </summary>
+        public Func<SaveRequest, Task<string?>>? AskForFile { get; set; }
 
-        /// <summary>Whether the last line sent made the game read its save file.</summary>
-        public bool WasRestored => io.WasRestored;
+        /// <summary>The file that the game was last saved to or restored from. Null if it hasn't been.</summary>
+        public string? SavePath { get; private set; }
+
+        /// <summary>Whether the last line sent made the game save itself.</summary>
+        public bool WasSaved { get; private set; }
+
+        /// <summary>Whether the last line sent made the game go back to a save.</summary>
+        public bool WasRestored { get; private set; }
 
         /// <summary>
         /// Which story this is: its release number, serial number and checksum, from the header.
@@ -217,13 +238,43 @@ namespace ZorkML
                 throw new InvalidOperationException("The game has ended.");
             }
 
+            string? gameCommand = InputMode == ZInputMode.Line ? GameSaves.GameCommandFor(command) : null;
+
+            isQuick = gameCommand != null;
+            WasSaved = false;
+            WasRestored = false;
+
+            object? stack = StackField.GetValue(machine);
             ushort[] before = rooms.Snapshot();
 
             moves?.StartTurn();
 
-            io.SupplyInput(command);
+            io.SupplyInput(gameCommand ?? command);
 
-            return await ReceiveAsync(before);
+            return await ReceiveAsync(before, stack);
+        }
+
+        /// <summary>The file to save to or to restore from. Called by the VM, in the middle of a command.</summary>
+        private async Task<string?> ChooseFileAsync(bool isSaving)
+        {
+            if (AskForFile != null && !isQuick)
+            {
+                return await AskForFile(isSaving ? Saves.AskToSave(GameSaves.Describe(Status, Location)) : Saves.AskToRestore());
+            }
+
+            if (isSaving)
+            {
+                return Saves.NewQuicksavePath();
+            }
+
+            string? latest = Saves.FindLatest();
+
+            if (latest == null)
+            {
+                io.FileProblem = "There's no saved game yet.";
+            }
+
+            return latest;
         }
 
         #region Memory
@@ -252,9 +303,12 @@ namespace ZorkML
         #endregion
 
         /// <param name="before">The object tree's parents from before the command; null for the opening text.</param>
-        private async Task<ZText> ReceiveAsync(ushort[]? before = null)
+        /// <param name="stack">The VM's stack from before the command.</param>
+        private async Task<ZText> ReceiveAsync(ushort[]? before = null, object? stack = null)
         {
             ZGameOutput output = await io.NextOutputAsync();
+
+            NoteFiles(stack);
 
             InputMode = output.InputMode;
             UpperWindow = output.UpperWindow;
@@ -265,7 +319,35 @@ namespace ZorkML
 
             rooms.Update(before, text.Text);
 
-            return (Version <= 3) ? MarkRoomHeading(text) : text;
+            if (Version <= 3)
+            {
+                text = MarkRoomHeading(text);
+            }
+
+            return io.FileProblem == null ? text : text.Append($"\n({io.FileProblem})");
+        }
+
+        /// <summary>Finds out whether the command saved or restored the game.</summary>
+        /// <param name="stack">The VM's stack from before the command.</param>
+        private void NoteFiles(object? stack)
+        {
+            if (io.SavedPath != null)
+            {
+                WasSaved = true;
+                SavePath = io.SavedPath;
+
+                if (GameSaves.IsQuicksave(SavePath))
+                {
+                    Saves.RemoveOldQuicksaves(SavePath);
+                }
+            }
+
+            // being given a file isn't enough: it can be damaged, or another game's
+            if (io.RestorePath != null && stack != null && !ReferenceEquals(stack, StackField.GetValue(machine)))
+            {
+                WasRestored = true;
+                SavePath = io.RestorePath;
+            }
         }
 
         /// <summary>

@@ -29,7 +29,7 @@ namespace ZorkML
         [
             ["look", "l"], ["inventory", "inv", "i"], ["wait", "z"], ["diagnose"], ["time"],
 
-            ["save"], ["restore", "load"], ["restart"], ["quit", "q"], ["undo"],
+            ["save"], ["restore", "load"], ["quicksave"], ["quickrestore"], ["quickload"], ["restart"], ["quit", "q"], ["undo"],
             ["score"], ["fullscore", "full", "score"], ["notify"],
             ["version"], ["verify", "$verify"], ["pronouns", "nouns"], ["objects"], ["places"],
 
@@ -98,6 +98,12 @@ namespace ZorkML
             if (rest.Equals("game", StringComparison.OrdinalIgnoreCase) && GameCommands.Contains(word))
             {
                 rest = "";
+            }
+
+            // "quick save", as it's likely to be heard, and the others: the game itself knows none of these
+            if (GameSaves.GameCommandFor(input) != null)
+            {
+                return new Result(input.Trim());
             }
 
             if (word == "look" && rest.Equals("around", StringComparison.OrdinalIgnoreCase))

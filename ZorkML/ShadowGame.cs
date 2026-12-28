@@ -207,7 +207,8 @@ namespace ZorkML
 
             await DiscardCopyAsync();
 
-            copy = new ZGame(storyPath);
+            // it only tries things out: that mustn't save anything, or ask the player for a file
+            copy = new ZGame(storyPath, canSave: false);
 
             await copy.StartAsync();
 

@@ -26,6 +26,9 @@ namespace ZorkML.UILayout
         private const string KeyText = "Press a key";
         private const string HearingText = "...";
 
+        private const string SaveFilesName = "Saved Games";
+        private static readonly string SaveFilesPattern = SaveFile.Extension.TrimStart('.');
+
         // the console's part of the width, until the divider is dragged
         private const float ConsoleShare = 0.6f;
 
@@ -382,6 +385,57 @@ namespace ZorkML.UILayout
                 new DialogInput { Text = "Cancel", CloseOnInput = true, IsPrimary = true, IsCancel = true }));
         }
 
+        /// <summary>Asks for the file that the game wants to save to or to restore from.</summary>
+        private static void AskForFile(SaveQuestion question)
+        {
+            SaveRequest request = question.Request;
+
+            try
+            {
+                // the dialogs can only start in a folder that's there
+                Directory.CreateDirectory(request.Folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // then they start somewhere else
+            }
+
+            if (request.IsSaving)
+            {
+                question.Answer(Layout.Current.GetSaveFile(request.Folder, request.SuggestedName, SaveFilesName, SaveFilesPattern));
+
+                return;
+            }
+
+            if (request.Latest == null)
+            {
+                question.Answer(ChooseSave(request.Folder));
+
+                return;
+            }
+
+            // The system's dialog can't start with a file chosen, so the latest is offered first
+            string name = Path.GetFileNameWithoutExtension(request.Latest);
+            DateTime time = File.GetLastWriteTime(request.Latest);
+
+            VerticalStack contents = new() { ChildSpacing = 4 };
+            contents.Children.Add(new TextBlock("Restore your latest save?"));
+            contents.Children.Add(new TextBlock(name));
+            contents.Children.Add(new TextBlock($"{time:f}"));
+
+            Layout.Current.ShowPopup(new InputDialog(contents,
+                new DialogInput { Text = "Restore", CloseOnInput = true, IsPrimary = true, Action = () => question.Answer(request.Latest) },
+                new DialogInput { Text = "Choose Another", CloseOnInput = true, Action = () => question.Answer(ChooseSave(request.Folder)) },
+                new DialogInput { Text = "Cancel", CloseOnInput = true, IsCancel = true, Action = () => question.Answer(null) }));
+        }
+
+        private static string? ChooseSave(string folder)
+        {
+            string? path = Layout.Current.GetFile(folder, SaveFilesName, SaveFilesPattern);
+
+            return string.IsNullOrEmpty(path) ? null : path;
+        }
+
         private void SetGamesFolder(string? folder)
         {
             settings.GamesFolder = folder;
@@ -433,6 +487,12 @@ namespace ZorkML.UILayout
                 {
                     voice.Read(entry.Speech);
                 }
+            }
+
+            // Not while Enter is still down from the command: a dialog of the system's would get the rest of that key press
+            if (!inputManager.IsKeyDown(InputKey.Enter) && runner.TryTakeSaveQuestion(out SaveQuestion? question))
+            {
+                AskForFile(question);
             }
 
             // a change in its height moves everything below it

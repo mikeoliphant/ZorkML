@@ -80,15 +80,12 @@ namespace ZorkML
         public record Route(ushort Destination, string Label, List<RouteStep> Steps, bool Guessed);
 
         /// <summary>
-        /// The file the map is kept in along with the game's own save (<see cref="RecordTurn"/>). Null, the default, for none.
+        /// Whether the map is saved and restored with the game (<see cref="RecordTurn"/>). Not by default.
         /// </summary>
-        public string? FilePath { get; set; }
+        public bool IsSavedWithGame { get; set; }
 
-        /// <summary>Raised with a message for the player when the map's file can't be written or read.</summary>
+        /// <summary>Raised with a message for the player when the map can't be saved or restored.</summary>
         public event Action<string>? FileProblem;
-
-        /// <summary>The file for a game's map: beside its save file, with the same name.</summary>
-        public static string FilePathFor(ZGame game) => Path.ChangeExtension(game.SavePath, ".map.json");
 
         /// <summary>
         /// Updates the map after a command was sent to the game. When that saved the game, the map is saved too, and when it
@@ -96,7 +93,7 @@ namespace ZorkML
         /// </summary>
         public void RecordTurn(ZGame game, ZLocation? before, string command, string gameReply)
         {
-            if (game.WasRestored && TryLoad(game.StoryId))
+            if (game.WasRestored && TryLoad(game))
             {
                 // the room from before the restore may not be on this map
                 Record(null, command, game.Location, gameReply);
@@ -108,20 +105,20 @@ namespace ZorkML
 
             if (game.WasSaved)
             {
-                TrySave(game.StoryId);
+                TrySave(game);
             }
         }
 
-        private void TrySave(string story)
+        private void TrySave(ZGame game)
         {
-            if (FilePath == null)
+            if (!IsSavedWithGame)
             {
                 return;
             }
 
             try
             {
-                ToSaved(story).Write(FilePath);
+                ToSaved(game.StoryId).Write(game.SavePath!);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -130,16 +127,16 @@ namespace ZorkML
             }
         }
 
-        private bool TryLoad(string story)
+        private bool TryLoad(ZGame game)
         {
-            if (FilePath == null)
+            if (!IsSavedWithGame)
             {
                 return false;
             }
 
             try
             {
-                if (SavedMap.Read(FilePath, story) is not SavedMap saved)
+                if (SavedMap.Read(game.SavePath!, game.StoryId) is not SavedMap saved)
                 {
                     return false;
                 }

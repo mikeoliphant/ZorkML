@@ -31,8 +31,8 @@ namespace ZorkML
             shadow = new ShadowGame(storyPath);
             Agent = new GameAgent(chatClient, game, LlamaServer.ContextSize, log, shadow, SummarizeAtTokens,
                                   () => server.MustLoad, () => server.HasModel);
-            Agent.Map.FilePath = GameMap.FilePathFor(game);
-            Agent.HistoryPath = SavedHistory.FilePathFor(game);
+            Agent.Map.IsSavedWithGame = true;
+            Agent.IsHistorySavedWithGame = true;
 
             Agent.Begin(introText.Text);
         }

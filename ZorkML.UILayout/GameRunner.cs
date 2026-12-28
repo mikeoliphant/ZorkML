@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using ZorkML.Voice;
 
@@ -28,6 +29,10 @@ namespace ZorkML.UILayout
     /// <param name="Speech">What to read aloud for it, if anything.</param>
     public readonly record struct OutputEntry(OutputKind Kind, ZText Text, string Speech = "");
 
+    /// <summary>Asks the player for a file to save to or to restore from, while the game waits.</summary>
+    /// <param name="Answer">Takes the file's path, or null for none.</param>
+    public record SaveQuestion(SaveRequest Request, Action<string?> Answer);
+
     /// <summary>
     /// Plays a game on a task of its own, so that the UI thread never waits on the game or the model. Player lines go
     /// in with <see cref="Submit"/>; output comes back through <see cref="TryTakeOutput"/>, which the UI polls each
@@ -41,6 +46,10 @@ namespace ZorkML.UILayout
     {
         private readonly ConcurrentQueue<OutputEntry> output = new();
         private readonly Channel<PlayerInput> input = Channel.CreateUnbounded<PlayerInput>();
+
+        // where the game is waiting for a file, if it is
+        private readonly ConcurrentQueue<SaveQuestion> saveQuestions = new();
+        private volatile TaskCompletionSource<string?>? saveAnswer;
 
         private Task task = Task.CompletedTask;
         private volatile GameSession? session;
@@ -173,6 +182,9 @@ namespace ZorkML.UILayout
 
             input.Writer.TryComplete();
 
+            // the game may be waiting for a file
+            saveAnswer?.TrySetResult(null);
+
             session?.Abandon();
 
             return task;
@@ -203,12 +215,37 @@ namespace ZorkML.UILayout
 
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
+        /// <summary>A question about a save, if there's one. The game waits until it's answered.</summary>
+        public bool TryTakeSaveQuestion([NotNullWhen(true)] out SaveQuestion? question) => saveQuestions.TryDequeue(out question);
+
+        /// <summary>Has the UI ask the player for a file. Called by the game.</summary>
+        private async Task<string?> AskForFileAsync(SaveRequest request)
+        {
+            TaskCompletionSource<string?> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            saveAnswer = answer;
+
+            // nobody is there to answer any more
+            if (isLeft)
+            {
+                return null;
+            }
+
+            saveQuestions.Enqueue(new SaveQuestion(request, path => answer.TrySetResult(path)));
+
+            return await answer.Task;
+        }
+
         /// <summary>
         /// Stops taking input and waits (up to the timeout) for the game to wind down. A request the model is still working on is abandoned when the timeout runs out.
         /// </summary>
         public void Stop(TimeSpan timeout)
         {
+            isLeft = true;
+
             input.Writer.TryComplete();
+
+            saveAnswer?.TrySetResult(null);
 
             try
             {
@@ -231,7 +268,7 @@ namespace ZorkML.UILayout
                 PostGame(game, introText);
 
                 // the opening text normally describes the starting room, as a look would
-                GameMap directMap = new() { FilePath = GameMap.FilePathFor(game) };
+                GameMap directMap = new() { IsSavedWithGame = true };
 
                 directMap.Record(null, "look", game.Location, introText.Text);
 
@@ -332,12 +369,13 @@ namespace ZorkML.UILayout
         private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap)
         {
             gameMap = playedMap;
+            game.AskForFile = AskForFileAsync;
             playedMap.FileProblem += message => Post(OutputKind.Info, $"({message})");
 
             if (fillMap)
             {
-                // a file of its own, so that the whole map never ends up in a game played for real
-                playedMap.FilePath = Path.ChangeExtension(game.SavePath, ".cheat.map.json");
+                // so that the whole map never ends up in a game played for real
+                playedMap.IsSavedWithGame = false;
 
                 Post(OutputKind.Info, await StoryMap.FillAsync(playedMap, game, storyPath)
                     ? "\n(Cheating: the whole map is filled in.)"
@@ -465,7 +503,7 @@ namespace ZorkML.UILayout
             Post(OutputKind.Player, line.Text);
 
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
-            return line.Kind == SpokenKind.Incomplete && session != null ? "!" + line.Text : line.Text;
+            return line.Kind == SpokenKind.Incomplete && session != null ? "!" + line.Text : GameSaves.WithoutAsking(line.Text);
         }
 
         private async Task FinishAsync()

@@ -139,7 +139,7 @@ namespace ZorkML
 
         private static readonly HashSet<string> BlockedVerbs = new(StringComparer.OrdinalIgnoreCase)
         {
-            "save", "restore", "restart", "quit", "q", "script", "unscript",
+            "save", "restore", "quicksave", "quickrestore", "restart", "quit", "q", "script", "unscript",
         };
 
         private readonly IChatClient chatClient;
@@ -263,10 +263,9 @@ namespace ZorkML
         public event Action<string, ZText, bool>? CommandExecuted;
 
         /// <summary>
-        /// The file the model's history is kept in along with the game's own save: it's written when the game is saved, and
-        /// read when the game is restored. Null, the default, for none.
+        /// Whether what the model remembers is saved and restored with the game. Not by default.
         /// </summary>
-        public string? HistoryPath { get; set; }
+        public bool IsHistorySavedWithGame { get; set; }
 
         /// <summary>Whether the player has just been offered something, and can say yes to it with the next line.</summary>
         public bool IsOfferOpen => suggestion != null || isRecapOffered;
@@ -274,7 +273,7 @@ namespace ZorkML
         /// <summary>Everything in the game so far, oldest first, including what the model only has a summary of.</summary>
         public IReadOnlyList<string> HistoryTexts => [.. pastTurns.Concat(history).SelectMany(turn => turn).Select(message => message.Text)];
 
-        /// <summary>Raised with a message for the player when the history's file can't be written or read.</summary>
+        /// <summary>Raised with a message for the player when the history can't be saved or restored.</summary>
         public event Action<string>? FileProblem;
 
         /// <summary>Raised with a message for the player when the model is about to do something that takes a while.</summary>
@@ -1226,15 +1225,15 @@ namespace ZorkML
 
         private void TrySaveHistory()
         {
-            if (HistoryPath == null)
+            if (!IsHistorySavedWithGame)
             {
                 return;
             }
 
             try
             {
-                new SavedHistory(SavedHistory.CurrentFormat, SavedHistory.IdOf(game.SavePath), SavedHistory.From(history),
-                    summary, SavedHistory.From(pastTurns)).Write(HistoryPath);
+                new SavedHistory(SavedHistory.CurrentFormat, "", SavedHistory.From(history), summary,
+                    SavedHistory.From(pastTurns)).Write(game.SavePath!);
 
                 Log($"HISTORY: saved {history.Count} exchanges");
             }
@@ -1251,14 +1250,14 @@ namespace ZorkML
         /// </summary>
         private bool TryLoadHistory()
         {
-            if (HistoryPath == null)
+            if (!IsHistorySavedWithGame)
             {
                 return false;
             }
 
             try
             {
-                if (SavedHistory.Read(HistoryPath, game.SavePath) is not SavedHistory saved)
+                if (SavedHistory.Read(game.SavePath!) is not SavedHistory saved)
                 {
                     Log("HISTORY: none saved with this game");
 

@@ -11,7 +11,6 @@ namespace ZorkML
     {
         private readonly ZText.Builder output = new();
         private readonly UpperWindow upper = new(80);
-        private readonly string savePath;
 
         private TaskCompletionSource<ZGameOutput> outputReady = NewSource<ZGameOutput>();
         private TaskCompletionSource<string>? pendingInput;
@@ -20,19 +19,27 @@ namespace ZorkML
         // V1-3: the status line, which the interpreter draws (above any upper window the game splits off)
         private string? statusLine;
 
-        public ZGameIO(string savePath)
-        {
-            this.savePath = savePath;
-        }
+        /// <summary>
+        /// Says which file to save to (true) or to restore from (false), when the game wants to. A null answer is for none: the
+        /// game says that it failed. Null, the default, is for never saving or restoring.
+        /// </summary>
+        public Func<bool, Task<string?>>? ChooseFile { get; set; }
 
         /// <summary>
         /// Decides, for each piece of text the game prints to the main window, whether to keep it. Null keeps all.
         /// </summary>
         public Func<string, bool>? KeepText { get; set; }
 
-        /// <summary>Whether the game has written its save file, or read it, since the last input.</summary>
-        public bool WasSaved { get; private set; }
-        public bool WasRestored { get; private set; }
+        /// <summary>The file the game has been saved to since the last input. Null if it hasn't been.</summary>
+        public string? SavedPath { get; private set; }
+
+        /// <summary>
+        /// The file the game was given to restore from since the last input, whether it could use it or not. Null if none.
+        /// </summary>
+        public string? RestorePath { get; private set; }
+
+        /// <summary>What went wrong with a file since the last input, for the player. Null if nothing did.</summary>
+        public string? FileProblem { get; set; }
 
         /// <summary>
         /// Completes when the VM next stops for input, or when the game ends.
@@ -49,8 +56,9 @@ namespace ZorkML
 
             pendingInput = null;
             outputReady = NewSource<ZGameOutput>();
-            WasSaved = false;
-            WasRestored = false;
+            SavedPath = null;
+            RestorePath = null;
+            FileProblem = null;
 
             input.SetResult(text);
         }
@@ -277,27 +285,91 @@ namespace ZorkML
 
         #region Saving
 
-        public Task<Stream?> OpenSaveFileAsync(int size, CancellationToken cancellationToken = default)
+        public async Task<Stream?> OpenSaveFileAsync(int size, CancellationToken cancellationToken = default)
         {
-            Stream file = File.Create(savePath);
-
-            WasSaved = true;
-
-            return Task.FromResult<Stream?>(file);
-        }
-
-        public Task<Stream?> OpenRestoreFileAsync(CancellationToken cancellationToken = default)
-        {
-            if (!File.Exists(savePath))
+            if (ChooseFile == null || await ChooseFile(true) is not string path)
             {
-                return Task.FromResult<Stream?>(null);
+                return null;
             }
 
-            Stream file = File.OpenRead(savePath);
+            try
+            {
+                SaveFile.Prepare(path);
+            }
+            catch (Exception ex) when (IsFileProblem(ex))
+            {
+                FileProblem = $"The game couldn't be saved: {ex.Message}";
 
-            WasRestored = true;
+                return null;
+            }
 
-            return Task.FromResult<Stream?>(file);
+            return new SaveStream(contents => WriteSave(path, contents));
+        }
+
+        private void WriteSave(string path, byte[] contents)
+        {
+            try
+            {
+                SaveFile.Write(path, contents);
+
+                SavedPath = path;
+            }
+            catch (Exception ex) when (IsFileProblem(ex))
+            {
+                // the game thinks that it worked
+                FileProblem = $"The game couldn't be saved: {ex.Message}";
+            }
+        }
+
+        public async Task<Stream?> OpenRestoreFileAsync(CancellationToken cancellationToken = default)
+        {
+            if (ChooseFile == null || await ChooseFile(false) is not string path)
+            {
+                return null;
+            }
+
+            try
+            {
+                Stream file = new MemoryStream(await File.ReadAllBytesAsync(path, cancellationToken));
+
+                RestorePath = path;
+
+                return file;
+            }
+            catch (Exception ex) when (IsFileProblem(ex))
+            {
+                FileProblem = $"The save couldn't be read: {ex.Message}";
+
+                return null;
+            }
+        }
+
+        // the last are for a path that can't be one
+        private static bool IsFileProblem(Exception ex) =>
+            ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
+
+        /// <summary>Keeps what the game writes, and passes all of it on when it's done.</summary>
+        private class SaveStream : MemoryStream
+        {
+            private Action<byte[]>? written;
+
+            public SaveStream(Action<byte[]> written)
+            {
+                this.written = written;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                Action<byte[]>? done = written;
+                written = null;
+
+                if (disposing && Length > 0)
+                {
+                    done?.Invoke(ToArray());
+                }
+
+                base.Dispose(disposing);
+            }
         }
 
         public Task<Stream?> OpenAuxiliaryFileAsync(string name, int size, bool writing,
@@ -316,7 +388,7 @@ namespace ZorkML
         public short ReadKey(int time, TimedInputCallback callback, CharTranslator translator) =>
             throw new NotSupportedException();
 
-        // ZLR still calls OpenRestoreFile for the V5+ extended restore opcode; ours complete synchronously anyway
+        // ZLR restores with this one. It waits for the player's answer, on the VM's own thread.
         public Stream? OpenSaveFile(int size) => OpenSaveFileAsync(size).Result;
 
         public Stream? OpenRestoreFile() => OpenRestoreFileAsync().Result;

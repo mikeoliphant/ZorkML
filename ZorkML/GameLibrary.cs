@@ -1,6 +1,6 @@
 namespace ZorkML
 {
-    /// <summary>The games in the player's games folder. A game's saves and map are kept beside it.</summary>
+    /// <summary>The games in the player's games folder. Their saves are in a folder beside them.</summary>
     public class GameLibrary
     {
         /// <summary>The file extensions of story files, without the dot.</summary>
