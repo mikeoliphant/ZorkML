@@ -1,12 +1,19 @@
+using UILayout;
 using ZorkML.Remote;
 
 namespace ZorkML.UI
 {
-    /// <summary>What <see cref="PhoneApp"/> needs of the device it's on. Everything is called on the UI thread.</summary>
+    /// <summary>
+    /// What <see cref="PhoneApp"/> needs of the device it's on, and what it can do more there: that's what has a default here.
+    /// Everything is called on the UI thread.
+    /// </summary>
     public interface IPhonePlatform
     {
         /// <summary>Whether it's a TV, with a remote control and no touch.</summary>
         bool IsTv { get; }
+
+        /// <summary>Whether it's used with a finger, and not with a mouse.</summary>
+        bool IsForTouch { get; }
 
         /// <summary>Whether the player types into a text box of the system's, with a keyboard on the screen. If not, they type at a
         /// prompt in the text.</summary>
@@ -62,5 +69,18 @@ namespace ZorkML.UI
 
         /// <summary>Runs something on the UI thread. Called on any thread.</summary>
         void Run(Action action);
+
+        /// <summary>Reads and listens while the game is played here. Null if nothing does.</summary>
+        IGameVoice? GameVoice => null;
+
+        /// <summary>Shows a folder in the system's file manager. Null if there's no such thing.</summary>
+        Action<string>? ShowFolder => null;
+
+        /// <summary>Asks which file to save to or to restore from, with the system's own dialogs.</summary>
+        /// <returns>False if it has none. Then the app asks.</returns>
+        bool AskForSave(SaveQuestion question) => false;
+
+        /// <summary>The settings, if there are more here than the usual ones.</summary>
+        InputDialog? CreateSettings() => null;
     }
 }

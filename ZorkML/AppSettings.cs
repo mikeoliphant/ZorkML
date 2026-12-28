@@ -57,7 +57,7 @@ namespace ZorkML
         /// <summary>The game played last, to go on with when the app starts, or null.</summary>
         public string? LastGame { get; set; }
 
-        /// <summary>On a phone: whether a PC plays the game, with ZorkML.Server.</summary>
+        /// <summary>Whether another PC plays the game, with ZorkML.Server.</summary>
         public bool IsFromPC { get; set; }
 
         /// <summary>That PC's address; null if it isn't known yet.</summary>
@@ -72,13 +72,13 @@ namespace ZorkML
         /// <summary>Whether a device only shows a PC's game; null for what's usual for it.</summary>
         public bool? IsDisplayOnly { get; set; }
 
-        /// <summary>On a phone: whether the map is shown.</summary>
+        /// <summary>Whether the map is shown.</summary>
         public bool IsMapShown { get; set; } = true;
 
-        /// <summary>On a phone held upright: the map's part of the height, or null if the player left it.</summary>
+        /// <summary>On a screen that's higher than wide: the map's part of the height, or null if the player left it.</summary>
         public float? MapShareAbove { get; set; }
 
-        /// <summary>On a phone held sideways: the map's part of the width, or null if the player left it.</summary>
+        /// <summary>On a screen that's wider than high: the map's part of the width, or null if the player left it.</summary>
         public float? MapShareBeside { get; set; }
 
         /// <summary>The folder for what the player may want to get at: games, saves and downloaded models.</summary>

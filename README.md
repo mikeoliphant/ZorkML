@@ -77,6 +77,9 @@ The map shows the rooms you have been in and the ways you have taken between the
 - Drag the background to look around, and double-click it to go back to the current room
 - Drag a room to move it. This pins it, and automatic layout will leave it where you put it
 - Double-click a pinned room (or click its pin) to un-pin it
+- On a phone, hold a room for a moment before you drag it, and double-tap to un-pin it
+
+The map is beside the text, or above it if the window or the screen is higher than it is wide. The button at the top hides it.
 
 The map tries not to give away more than the game does. Places that look the same, as in a maze, share one box, drawn as a stack.
 
@@ -90,7 +93,7 @@ No games are included. You need a story file, such as one from a copy of an Info
 
 The easiest way to get one of those is Find Games, the magnifying glass at the top of the window. It searches the Interactive Fiction Database for games that ZorkML can play, shows what they are about and how they are rated, and downloads them to your games folder, also from `.zip` files. Leave the search box empty to see the best rated ones. The search works as on the website, so `genre:mystery` or `author:plotkin` work too. What you search for is sent to ifdb.org, and the games come from wherever it says they are, mostly the Interactive Fiction Archive.
 
-Your games are in `ZorkML\Games` in your Documents folder. Each downloaded game has a folder of its own, with its saves and whatever else came with it, such as a manual. The folder button at the top opens it. You can also put games there yourself, with or without a folder. To keep them somewhere else, change the folder in the app's settings.
+Your games are in `ZorkML\Games` in your Documents folder. Each downloaded game has a folder of its own, with its saves and whatever else came with it, such as a manual. The folder button at the top opens it. "Open a File..." in Find Games opens a story file from elsewhere, or adds the games in a `.zip`. You can also put games there yourself, with or without a folder. To keep them somewhere else, change the folder in the app's settings.
 
 Version 6 games (Zork Zero, Shogun, Journey and Arthur) need graphics, which ZorkML doesn't support.
 
@@ -197,9 +200,11 @@ dotnet run -c Release --project ZorkML.Server -- <game>
 
 The game is the name of one in your games folder, or the path of a story file.
 
+The window on a PC has "Play from PC..." too, for a game on another PC, but there you can only type.
+
 The app finds the server by itself, if both are on the same network. If it doesn't, press "PC..." and enter the address that the server shows. The options for the voice are under "Voice...", where you can also choose between the PC's voice and the phone's own.
 
-The map is above the text, or beside it when you hold the phone sideways. Drag the grip between them to give either more room.
+Drag the grip between the map and the text to give either more room.
 
 To type instead of talking, press "Type". The microphone is off then, and nothing is read aloud. The map makes room for the keyboard, and is back when you close it. "Talk" goes back to talking.
 

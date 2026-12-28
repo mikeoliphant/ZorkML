@@ -4,10 +4,10 @@ using ZorkML.Remote;
 namespace ZorkML.UI
 {
     /// <summary>
-    /// The app as it is on a phone, wherever it runs (<see cref="IPhonePlatform"/>). It plays games itself, by typing, and goes on
-    /// where the player left them. It can also play from a PC: then it listens as long as it's on the screen, and in the background
-    /// it hears nothing. The player can also type there, and then it doesn't listen at all. On a TV, or if the player wants, it only
-    /// shows the PC's game: the text and the map.
+    /// The app, the same on a phone and in a window on the PC: what differs is up to the <see cref="IPhonePlatform"/>. It plays games
+    /// itself, and goes on where the player left them. It can also play from a PC: then, on a phone, it listens as long as it's on the
+    /// screen, and in the background it hears nothing. The player can also type there, and then it doesn't listen at all. On a TV, or
+    /// if the player wants, it only shows the PC's game: the text and the map.
     /// </summary>
     public class PhoneApp
     {
@@ -17,9 +17,6 @@ namespace ZorkML.UI
         private readonly IPhonePlatform platform;
         private readonly Layout layout;
         private readonly AppSettings settings;
-
-        // the game that's played here, if there is one
-        private readonly LocalGame game;
 
         // null while the device only shows the game
         private StoryScreen? screen;
@@ -31,51 +28,61 @@ namespace ZorkML.UI
         private bool isVisible;
         private bool isClosed;
 
+        // whether the platform's voice does what the settings say: not while the PC plays the game
+        private bool isGameVoiceOn;
+
+        // the player drags all the time: that's not the time to write a file
+        private bool isMapShareSaved = true;
+
         // the servers that the player was asked to choose from, by their ids
         private string offeredServers = "";
 
         /// <param name="layout">With its images loaded, which the screens need.</param>
+        /// <param name="game">Plays the games here. None has been started yet.</param>
         /// <param name="storyPath">A game to play, or null to go on with the last one.</param>
-        public PhoneApp(IPhonePlatform platform, Layout layout, AppSettings settings, GameLibrary library, string? storyPath = null)
+        public PhoneApp(IPhonePlatform platform, Layout layout, AppSettings settings, LocalGame game, string? storyPath = null)
         {
             this.platform = platform;
             this.layout = layout;
             this.settings = settings;
 
-            game = new LocalGame(settings, library);
+            Game = game;
 
             if (storyPath != null)
             {
-                game.Start(storyPath);
+                Game.Start(storyPath);
             }
             else if (!IsFromPC)
             {
-                game.StartLast();
+                Game.StartLast();
             }
 
             Client = CreateScreen();
 
             // from now on, there's a screen to change
-            game.Started = ShowGame;
+            Game.Started = ShowGame;
         }
 
-        /// <summary>The connection to the PC, if that plays the game.</summary>
+        /// <summary>The game that's played here, if there is one.</summary>
+        public LocalGame Game { get; }
+
+        /// <summary>The connection to the PC, if that plays the Game.</summary>
         public VoiceClient Client { get; private set; }
 
         /// <summary>Whether this device only shows the game: a TV, unless the player wants something else.</summary>
         public bool IsDisplayOnly => settings.IsDisplayOnly ?? platform.IsTv;
 
-        /// <summary>Whether it's a PC that plays the game.</summary>
+        /// <summary>Whether it's a PC that plays the Game.</summary>
         private bool IsFromPC => IsDisplayOnly || settings.IsFromPC;
 
         /// <summary>Whether the player types, and doesn't talk, while playing from the PC.</summary>
         private bool IsTypingToPC => IsFromPC && !IsDisplayOnly && (settings.IsTyping || !platform.CanTalk);
 
         /// <summary>Whether there's something to type into.</summary>
-        private bool IsTyping => IsFromPC ? IsTypingToPC : game.Runner is { IsFinished: false };
+        private bool IsTyping => IsFromPC ? IsTypingToPC : Game.Runner is { IsFinished: false };
 
         /// <summary>Whether the game waits for a single key, and not for a line.</summary>
-        public bool WantsKey => IsFromPC ? Client.WantsKey : game.WantsKey;
+        public bool WantsKey => IsFromPC ? Client.WantsKey : Game.WantsKey;
 
         private bool IsLightWanted => settings.Theme == AppTheme.System ? platform.IsSystemLight : settings.Theme == AppTheme.Light;
 
@@ -99,21 +106,26 @@ namespace ZorkML.UI
 
             platform.StopMicrophone();
             Client.Disconnect();
+
+            SaveMapShare();
         }
 
         /// <summary>Ends everything. The game's place is kept.</summary>
-        public void Close()
+        /// <param name="maxTime">For the game to end; null for the usual, short time.</param>
+        public void Close(TimeSpan? maxTime = null)
         {
             isClosed = true;
 
+            SaveMapShare();
+
             Client.Disconnect();
-            game.Leave(MaxEndTime);
+            Game.Leave(maxTime ?? MaxEndTime);
             voice?.Dispose();
         }
 
         /// <summary>Sends a line that the player typed.</summary>
         /// <returns>Whether the game took it.</returns>
-        public bool SendLine(string line) => IsFromPC ? Client.SendLine(line) : game.Send(line);
+        public bool SendLine(string line) => IsFromPC ? Client.SendLine(line) : Game.Send(line);
 
         /// <summary>
         /// Sends the key that the game waits for: a character, or empty for Enter. While there's text that the player hasn't seen,
@@ -135,7 +147,7 @@ namespace ZorkML.UI
                 return;
             }
 
-            game.Send(key);
+            Game.Send(key);
         }
 
         /// <summary>Changes between typing and talking to the PC, and remembers it.</summary>
@@ -143,7 +155,7 @@ namespace ZorkML.UI
         {
             settings.IsTyping = isTyping;
 
-            game.SaveSettings();
+            Game.SaveSettings();
 
             if (isTyping)
             {
@@ -181,10 +193,52 @@ namespace ZorkML.UI
         /// <summary>To be called when the system's colors may have changed.</summary>
         public void UpdateTheme()
         {
-            if (IsLightWanted != isLight)
+            if (IsLightWanted == isLight)
+            {
+                return;
+            }
+
+            if (screen == null)
             {
                 ChangeUse();
+
+                return;
             }
+
+            ApplyTheme();
+
+            screen.ChangeColors(CreateBar(screen.Bar.Games.Shown), Colors);
+
+            UpdateScreen();
+
+            layout.UpdateLayout();
+        }
+
+        /// <summary>Adds a note to the story, if there is one.</summary>
+        public void AddNote(string note) => screen?.AddNote(note);
+
+        /// <summary>Uses another games folder from now on. Null for the usual one.</summary>
+        public void SetGamesFolder(string? folder)
+        {
+            Game.SetFolder(folder);
+
+            if (screen != null)
+            {
+                screen.Bar.Games.Library = Game.Library;
+            }
+        }
+
+        /// <summary>Changes to other colors, remembers them, and shows the settings again in them. The ones that are open have the old
+        /// colors, and must be closed before.</summary>
+        public void SetTheme(AppTheme theme)
+        {
+            settings.Theme = theme;
+
+            Game.SaveSettings();
+
+            UpdateTheme();
+
+            ShowSettings();
         }
 
         /// <summary>Copies a story file, or a zip with one, to the games, and plays it.</summary>
@@ -193,7 +247,7 @@ namespace ZorkML.UI
         /// <see cref="UnauthorizedAccessException"/> if it can't.</param>
         public async void AddGame(string name, Func<byte[]> read)
         {
-            GameInstaller installer = new(game.Library);
+            GameInstaller installer = new(Game.Library);
             Task<IReadOnlyList<string>> installing = Task.Run(() => installer.InstallFile(name, read()));
 
             // what went wrong is told below
@@ -203,7 +257,7 @@ namespace ZorkML.UI
             {
                 if (!isClosed)
                 {
-                    game.Add(() => installing.GetAwaiter().GetResult());
+                    Game.Add(() => installing.GetAwaiter().GetResult());
                 }
             });
         }
@@ -214,12 +268,10 @@ namespace ZorkML.UI
         /// <summary>Makes the client and the screen for what the device is for.</summary>
         private VoiceClient CreateScreen()
         {
-            isLight = IsLightWanted;
+            // first: what's made below takes the colors
+            ApplyTheme();
 
-            // first: what's made below takes them
-            (isLight ? ThemeColors.Light : ThemeColors.Dark).ApplyTo(layout.Theme);
-
-            platform.PrepareScreen(IsDisplayOnly, IsFromPC, isLight);
+            UpdateGameVoice();
 
             Client = CreateClient();
 
@@ -244,6 +296,32 @@ namespace ZorkML.UI
             }
 
             return Client;
+        }
+
+        private void ApplyTheme()
+        {
+            isLight = IsLightWanted;
+
+            (isLight ? ThemeColors.Light : ThemeColors.Dark).ApplyTo(layout.Theme);
+
+            platform.PrepareScreen(IsDisplayOnly, IsFromPC, isLight);
+        }
+
+        /// <summary>Has the platform's voice read and listen as the player wants it, but only to a game that's played here.</summary>
+        private void UpdateGameVoice()
+        {
+            bool isWanted = !IsFromPC;
+
+            // It isn't told again for every game: something may be missing, and it would say so each time
+            if (platform.GameVoice is not IGameVoice gameVoice || isGameVoiceOn == isWanted)
+            {
+                return;
+            }
+
+            isGameVoiceOn = isWanted;
+
+            gameVoice.SetReading(isWanted && settings.IsReadingAloud);
+            gameVoice.SetListening(isWanted && settings.IsListening);
         }
 
         private VoiceClient CreateClient()
@@ -284,36 +362,71 @@ namespace ZorkML.UI
         }
 
         private PhoneScreen CreatePCScreen() =>
-            new(CreateBar(GameList.FirstValue), Client, Colors, () => settings.PCAddress ?? "", AskConnection, () => SetTyping(true), SetVoice,
-                platform.CanTalk, !platform.HasTextBox, GetMapShare, SetMapShare);
+            new(CreateBar(GameList.FirstValue), Client, Colors, Options, () => settings.PCAddress ?? "", AskConnection, () => SetTyping(true),
+                SetVoice, platform.CanTalk);
 
-        private LocalScreen CreateLocalScreen()
+        private LocalScreen CreateLocalScreen() =>
+            new(CreateBar(Game.StoryPath), Game, ShowTextBox, Colors, Options, platform.GameVoice, platform.AskForSave);
+
+        private StoryOptions Options => new(platform.IsForTouch, !platform.HasTextBox, GetMapShare, SetMapShare);
+
+        private GameBar CreateBar(string? shownGame)
         {
-            // it may have been on another screen before
-            game.Runner?.ShowAgain();
+            // the PC reads and listens itself
+            bool hasVoice = platform.GameVoice != null && !IsFromPC;
 
-            return new LocalScreen(CreateBar(game.StoryPath), game, ShowTextBox, Colors, !platform.HasTextBox, GetMapShare, SetMapShare);
+            BarActions actions = new(ChangeGame, FindGames, ShowMap, ShowSettings)
+            {
+                OpenFolder = platform.ShowFolder != null ? OpenGameFolder : null,
+                SetReading = hasVoice ? SetReading : null,
+                SetListening = hasVoice ? SetListening : null,
+            };
+
+            return new GameBar(Game.Library, shownGame, actions, platform.IsForTouch, canPlayFromPC: true)
+            {
+                IsReadingOn = platform.GameVoice?.IsReading == true,
+                IsListeningOn = platform.GameVoice?.IsListening == true,
+            };
         }
 
-        private GameBar CreateBar(string? shownGame) =>
-            new(game.Library, shownGame, new BarActions(ChangeGame, FindGames, ShowMap, ShowSettings), isForTouch: true, canPlayFromPC: true);
+        /// <summary>Shows the folder of the game being played, or of all games.</summary>
+        private void OpenGameFolder() =>
+            platform.ShowFolder?.Invoke(Game.StoryPath is string path ? Path.GetDirectoryName(path)! : Game.Library.Folder);
+
+        private void SetReading(bool isOn)
+        {
+            settings.IsReadingAloud = isOn;
+
+            platform.GameVoice?.SetReading(isOn);
+
+            Game.SaveSettings();
+        }
+
+        private void SetListening(bool isOn)
+        {
+            settings.IsListening = isOn;
+
+            platform.GameVoice?.SetListening(isOn);
+
+            Game.SaveSettings();
+        }
 
         /// <summary>Plays a game here, or goes over to the PC's.</summary>
         private void ChangeGame(string path)
         {
             if (path != GameList.FirstValue)
             {
-                game.Start(path);
+                Game.Start(path);
 
                 return;
             }
 
             // its place is kept
-            game.Leave(MaxEndTime);
+            Game.Leave(MaxEndTime);
 
             settings.IsFromPC = true;
 
-            game.SaveSettings();
+            Game.SaveSettings();
 
             ShowGame();
         }
@@ -322,6 +435,7 @@ namespace ZorkML.UI
         private void ShowGame()
         {
             platform.ClearTextBox();
+            platform.GameVoice?.StopReading();
 
             ChangeUse();
         }
@@ -330,7 +444,7 @@ namespace ZorkML.UI
         {
             platform.CloseKeyboard();
 
-            game.Find(platform.ChooseStory);
+            Game.Find(platform.ChooseStory);
         }
 
         /// <summary>Shows the map or hides it, and remembers it.</summary>
@@ -338,7 +452,7 @@ namespace ZorkML.UI
         {
             settings.IsMapShown = isShown;
 
-            game.SaveSettings();
+            Game.SaveSettings();
 
             // there's no room for both; a tap on the text box brings the keyboard back
             if (isShown && platform.IsKeyboardOpen)
@@ -353,23 +467,7 @@ namespace ZorkML.UI
         {
             platform.CloseKeyboard();
 
-            PhoneSettingsDialog? dialog = null;
-
-            dialog = new PhoneSettingsDialog(settings.Theme, theme =>
-            {
-                settings.Theme = theme;
-
-                game.SaveSettings();
-
-                // everything is made again, in the other colors
-                dialog!.Exit();
-
-                UpdateTheme();
-
-                ShowSettings();
-            });
-
-            layout.ShowPopup(dialog);
+            layout.ShowPopup(platform.CreateSettings() ?? new PhoneSettingsDialog(settings.Theme, SetTheme));
         }
 
         /// <summary>Shows the text box while the player types, if that's how they type here.</summary>
@@ -384,13 +482,13 @@ namespace ZorkML.UI
         {
             settings.PhoneVoice = voiceSettings.ToString();
 
-            game.SaveSettings();
+            Game.SaveSettings();
 
             Client.Settings = voiceSettings;
         }
 
         /// <summary>How much of the screen the player gave the map, or null if they left it.</summary>
-        /// <param name="isBeside">With the phone held sideways.</param>
+        /// <param name="isBeside">On a screen that's wider than high.</param>
         private float? GetMapShare(bool isBeside) => isBeside ? settings.MapShareBeside : settings.MapShareAbove;
 
         private void SetMapShare(bool isBeside, float? share)
@@ -404,7 +502,19 @@ namespace ZorkML.UI
                 settings.MapShareAbove = share;
             }
 
-            game.SaveSettings();
+            isMapShareSaved = false;
+        }
+
+        private void SaveMapShare()
+        {
+            if (isMapShareSaved)
+            {
+                return;
+            }
+
+            isMapShareSaved = true;
+
+            Game.SaveSettings();
         }
 
         private void Connect()
@@ -477,7 +587,7 @@ namespace ZorkML.UI
 
             settings.PCAddress = known;
 
-            game.SaveSettings();
+            Game.SaveSettings();
         }
 
         /// <summary>Remembers the PC's address, if there is one, and what the device is for, and connects.</summary>
@@ -499,7 +609,7 @@ namespace ZorkML.UI
             // it was the PC's game before, and stays that
             settings.IsFromPC = true;
 
-            game.SaveSettings();
+            Game.SaveSettings();
 
             ChangeUse();
         }

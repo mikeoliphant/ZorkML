@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using AudioIOSharp;
+using ZorkML.UI;
 using ZorkML.Voice;
 
 namespace ZorkML.Desktop
@@ -10,7 +12,7 @@ namespace ZorkML.Desktop
     /// the other. The speech models are only loaded, and the audio device is only open, when they're needed; the microphone
     /// only while listening. All the slow work is done on other threads: the window polls for what comes of it.
     /// </summary>
-    public class VoiceControl : IDisposable
+    public class VoiceControl : IGameVoice, IDisposable
     {
         // Of an utterance, the silence kept before it, and a little more: a key pressed then has nothing to do with it
         private static readonly TimeSpan BeforeSpeech = TimeSpan.FromMilliseconds(500);
@@ -75,10 +77,6 @@ namespace ZorkML.Desktop
             Listening,
             Choosing,
         }
-
-        /// <summary>Something the player said, as recognized.</summary>
-        /// <param name="Utterance">For <see cref="LearnVoice"/>.</param>
-        public record HeardText(string Text, Utterance Utterance);
 
         public bool IsReading => isReading;
 
@@ -169,13 +167,10 @@ namespace ZorkML.Desktop
         /// <summary>Says that the player is typing: the microphone hears that, and it's not speech.</summary>
         public void NoteTyping() => Interlocked.Exchange(ref lastTyped, Environment.TickCount64);
 
-        /// <summary>Says that something heard was the player's, and not a noise.</summary>
-        public void LearnVoice(Utterance utterance) => talk.LearnVoice(utterance);
-
-        public bool TryTakeHeard(out HeardText? heard) => heardTexts.TryDequeue(out heard);
+        public bool TryTakeHeard([NotNullWhen(true)] out HeardText? heard) => heardTexts.TryDequeue(out heard);
 
         /// <summary>Something to tell the player, such as what's missing.</summary>
-        public bool TryTakeMessage(out string? message) => messages.TryDequeue(out message);
+        public bool TryTakeMessage([NotNullWhen(true)] out string? message) => messages.TryDequeue(out message);
 
         /// <summary>Opens the device with everything the player has chosen for it, for the audio settings.</summary>
         /// <returns>The engine to choose with, until <see cref="EndAudioSettings"/>.</returns>
@@ -391,7 +386,7 @@ namespace ZorkML.Desktop
 
                     if (!utterance.WhileSpeaking || !OwnVoice.IsHeardIn(text, spokenText))
                     {
-                        heardTexts.Enqueue(new HeardText(text, utterance));
+                        heardTexts.Enqueue(new HeardText(text, utterance.WhileSpeaking, () => talk.LearnVoice(utterance)));
                     }
                 }
                 catch (Exception ex)

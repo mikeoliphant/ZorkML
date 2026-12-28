@@ -1,11 +1,12 @@
+using System.Diagnostics.CodeAnalysis;
 using UILayout;
 using ZorkML.Remote;
 
 namespace ZorkML.UI
 {
     /// <summary>
-    /// Playing from the PC: what's going on under the bar, then the map and the story so far, and big buttons at the bottom for
-    /// when talking won't do. While the player types, the app has a text box in place of the buttons.
+    /// Playing from a PC: what's going on under the bar, then the map and the story so far, and big buttons at the bottom for when
+    /// talking won't do. While the player types, there's a text box or a prompt in place of the buttons.
     /// </summary>
     public class PhoneScreen : StoryScreen
     {
@@ -14,11 +15,17 @@ namespace ZorkML.UI
 
         private readonly VoiceClient client;
         private readonly Func<string> getAddress;
+        private readonly Action askConnection;
+        private readonly Action startTyping;
         private readonly Action<VoiceSettings> setVoice;
+        private readonly bool canTalk;
 
-        private readonly FittedTextBlock status;
-        private readonly TextButton stopButton;
-        private readonly HorizontalStack buttons;
+        // made again for other colors
+        private FittedTextBlock status;
+        private TextButton stopButton;
+        private HorizontalStack buttons;
+
+        private bool isTyping;
 
         // the last thing shown, if it's the game's
         private ZText? lastGameText;
@@ -28,19 +35,41 @@ namespace ZorkML.UI
         /// <param name="startTyping">Changes to typing.</param>
         /// <param name="setVoice">Remembers how to read, and changes to it.</param>
         /// <param name="canTalk">Whether the device can listen and speak: otherwise the player only types.</param>
-        public PhoneScreen(GameBar bar, VoiceClient client, GameColors colors, Func<string> getAddress, Action askConnection, Action startTyping,
-            Action<VoiceSettings> setVoice, bool canTalk, bool isTypedInto, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
-            : base(bar, colors, isTypedInto, getMapShare, setMapShare)
+        public PhoneScreen(GameBar bar, VoiceClient client, GameColors colors, StoryOptions options, Func<string> getAddress, Action askConnection,
+            Action startTyping, Action<VoiceSettings> setVoice, bool canTalk)
+            : base(bar, colors, options)
         {
             this.client = client;
             this.getAddress = getAddress;
+            this.askConnection = askConnection;
+            this.startTyping = startTyping;
             this.setVoice = setVoice;
+            this.canTalk = canTalk;
 
+            AddControls();
+
+            if (getAddress().Length == 0)
+            {
+                StoryConsole.AddText("Start ZorkML.Server on your PC with a game. If it isn't found, press \"PC...\", and enter the address it shows.",
+                    colors.Info);
+            }
+        }
+
+        [MemberNotNull(nameof(status), nameof(stopButton), nameof(buttons))]
+        protected override void AddControls()
+        {
             HorizontalStack top = new()
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 ChildSpacing = 8,
             };
+
+            if (!IsForTouch)
+            {
+                // as the bar above it
+                top.Padding = new LayoutPadding(8, 0, 8, 4);
+            }
+
             Children.Insert(1, top);
 
             status = new FittedTextBlock
@@ -63,6 +92,7 @@ namespace ZorkML.UI
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 DesiredHeight = BigButtonHeight,
                 ChildSpacing = 8,
+                Visible = !isTyping,
             };
             Children.Add(buttons);
 
@@ -78,6 +108,7 @@ namespace ZorkML.UI
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Stretch,
             };
+            muteButton.SetPressed(client.IsMuted);
             muteButton.ClickAction = () => client.IsMuted = muteButton.IsPressed;
             buttons.Children.Add(muteButton);
 
@@ -86,21 +117,17 @@ namespace ZorkML.UI
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Stretch,
             });
-
-            if (getAddress().Length == 0)
-            {
-                StoryConsole.AddText("Start ZorkML.Server on your PC with a game. If it isn't found, press \"PC...\", and enter the address it shows.",
-                    Layout.Current.Theme.MutedText);
-            }
         }
 
-        /// <summary>Makes room for the app's text box, which is there in place of the buttons, or takes it back.</summary>
+        /// <summary>Takes the buttons away while the player types, or puts them back.</summary>
         public void SetTyping(bool isTyping)
         {
-            if (buttons.Visible == !isTyping)
+            if (this.isTyping == isTyping)
             {
                 return;
             }
+
+            this.isTyping = isTyping;
 
             buttons.Visible = !isTyping;
 

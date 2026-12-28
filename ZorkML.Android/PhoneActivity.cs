@@ -47,6 +47,8 @@ namespace ZorkML.Android
 
         public bool IsTv => PackageManager!.HasSystemFeature(PackageManager.FeatureLeanback);
 
+        public bool IsForTouch => true;
+
         public bool HasTextBox => true;
 
         public bool CanTalk => true;
@@ -73,7 +75,9 @@ namespace ZorkML.Android
             content = new KeyboardLayout(this, view, lineBox);
 
             // only now: the screens' elements need the images, which the view loads
-            app = new PhoneApp(this, view.Layout, AppSettings.Load(), new GameLibrary());
+            AppSettings settings = AppSettings.Load();
+
+            app = new PhoneApp(this, view.Layout, settings, new LocalGame(settings, new GameLibrary()));
 
             microphone.Failed += problem => app.Client.Show(problem);
             microphone.Heard += samples => app.Client.Write(samples);

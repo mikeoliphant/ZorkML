@@ -3,8 +3,9 @@ using UILayout;
 namespace ZorkML.UI
 {
     /// <summary>
-    /// Playing on the device itself, by typing: the bar, and the game's text and map. On a phone, the app has a text box under this
-    /// for the player's lines. Each frame it takes the <see cref="GameRunner"/>'s new output.
+    /// Playing on the device itself: the bar, and the game's text and map. The player types, and can talk if there's an
+    /// <see cref="IGameVoice"/>: what's said is shown as if it had been typed. On a phone, the app has a text box under this for the
+    /// player's lines. Each frame it takes the <see cref="GameRunner"/>'s new output.
     /// </summary>
     public class LocalScreen : StoryScreen
     {
@@ -14,6 +15,11 @@ namespace ZorkML.UI
         private readonly LocalGame game;
         private readonly GameRunner? runner;
         private readonly Action gameEnded;
+        private readonly IGameVoice? voice;
+        private readonly Func<SaveQuestion, bool> askForSave;
+
+        // whether the runner can take speech
+        private bool isSpeechEnabled;
 
         private DateTime busySince = DateTime.MaxValue;
 
@@ -23,14 +29,36 @@ namespace ZorkML.UI
 
         /// <param name="game">The game being played, if there is one. For another one, there's another screen.</param>
         /// <param name="gameEnded">Called when it's over.</param>
-        public LocalScreen(GameBar bar, LocalGame game, Action gameEnded, GameColors colors, bool isTypedInto, Func<bool, float?> getMapShare,
-            Action<bool, float?> setMapShare)
-            : base(bar, colors, isTypedInto, getMapShare, setMapShare)
+        /// <param name="voice">Reads and listens. Null if nothing does.</param>
+        /// <param name="askForSave">Asks which file to save to or to restore from, in the system's way. False if it has none: then
+        /// this asks.</param>
+        public LocalScreen(GameBar bar, LocalGame game, Action gameEnded, GameColors colors, StoryOptions options, IGameVoice? voice,
+            Func<SaveQuestion, bool> askForSave)
+            : base(bar, colors, options)
         {
             this.game = game;
+            this.gameEnded = gameEnded;
+            this.voice = voice;
+            this.askForSave = askForSave;
 
             runner = game.Runner;
-            this.gameEnded = gameEnded;
+
+            if (voice != null)
+            {
+                voice.Prompt = () => runner?.SpeechPrompt ?? "";
+            }
+
+            Map.RoomMoved = (room, dx, dy) =>
+            {
+                runner?.MoveRoom(room, dx, dy);
+                ShowMap();
+            };
+
+            Map.RoomUnpinned = room =>
+            {
+                runner?.UnpinRoom(room);
+                ShowMap();
+            };
 
             if (runner == null)
             {
@@ -44,23 +72,38 @@ namespace ZorkML.UI
 
         protected override bool WantsKey => game.WantsKey;
 
-        protected override void SendLine(string line) => game.Send(line);
+        protected override void SendLine(string line)
+        {
+            voice?.StopReading();
+
+            game.Send(line);
+        }
 
         protected override void SendKey(string key) => game.Send(key);
+
+        private void ShowMap() => Map.SetMap(runner?.Map ?? MapSnapshot.Empty);
 
         public override void HandleInput(InputManager inputManager)
         {
             base.HandleInput(inputManager);
+
+            UpdateVoice(inputManager);
 
             if (runner == null)
             {
                 return;
             }
 
-            Story.TakeOutput(runner, Prompt);
+            Story.TakeOutput(runner, Prompt, entry =>
+            {
+                if (entry.Speech.Length > 0)
+                {
+                    voice?.Read(entry.Speech);
+                }
+            });
 
             ShowUpperWindow(runner.UpperWindow);
-            Map.SetMap(runner.Map);
+            ShowMap();
 
             ShowTail();
             AskForSave(inputManager);
@@ -71,6 +114,55 @@ namespace ZorkML.UI
                 Bar.Games.ShowGame(null);
 
                 gameEnded();
+            }
+        }
+
+        public override bool HandleTextInput(char c)
+        {
+            voice?.NoteTyping();
+
+            return base.HandleTextInput(c);
+        }
+
+        /// <summary>Takes what the player said, and shows how it's going.</summary>
+        private void UpdateVoice(InputManager inputManager)
+        {
+            if (voice == null)
+            {
+                return;
+            }
+
+            if (inputManager.WasPressed("Cancel"))
+            {
+                voice.StopReading();
+            }
+
+            while (voice.TryTakeMessage(out string? message))
+            {
+                AddNote($"({message})");
+            }
+
+            // they go off by themselves if something is missing
+            Bar.IsReadingOn = voice.IsReading;
+            Bar.IsListeningOn = voice.IsListening;
+
+            if (!isSpeechEnabled && runner != null && voice.Vocabulary is Vocabulary vocabulary)
+            {
+                isSpeechEnabled = true;
+
+                runner.EnableSpeech(vocabulary);
+            }
+
+            while (voice.TryTakeHeard(out HeardText? heard))
+            {
+                // without a game, it's for nobody
+                runner?.SubmitSpeech(heard.Text, heard.WhileSpeaking, () =>
+                {
+                    // as entering a command does
+                    voice.StopReading();
+
+                    heard.Learn();
+                });
             }
         }
 
@@ -99,6 +191,10 @@ namespace ZorkML.UI
             {
                 Story.ShowThinking();
             }
+            else if (voice is { IsHearing: true } && Prompt?.IsEmpty != false)
+            {
+                Story.ShowHearing();
+            }
             else if (Prompt != null)
             {
                 Story.ShowPrompt(Prompt);
@@ -125,6 +221,11 @@ namespace ZorkML.UI
 
             // Not while Enter is still down from the command: a dialog would take it for its own
             if (saveQuestion != null || inputManager.IsKeyDown(InputKey.Enter) || !runner!.TryTakeSaveQuestion(out SaveQuestion? question))
+            {
+                return;
+            }
+
+            if (askForSave(question))
             {
                 return;
             }

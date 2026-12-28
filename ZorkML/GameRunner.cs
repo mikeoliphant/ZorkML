@@ -214,8 +214,8 @@ namespace ZorkML
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
         /// <summary>
-        /// All of the text from before, which the player has seen already: when the game goes on from where they left it, or after
-        /// <see cref="ShowAgain"/>. To be taken before the output.
+        /// All of the text from before, which the player has seen already, when the game goes on from where they left it. To be taken
+        /// before the output.
         /// </summary>
         public bool TryTakeEarlier([NotNullWhen(true)] out IReadOnlyList<OutputEntry>? entries)
         {
@@ -226,18 +226,6 @@ namespace ZorkML
             }
 
             return entries != null;
-        }
-
-        /// <summary>
-        /// For a new screen, which has nothing yet: gives it everything again. What no screen has taken so far is still new, and stays
-        /// in the output: a game may have started before its screen was there.
-        /// </summary>
-        public void ShowAgain()
-        {
-            lock (textsLock)
-            {
-                earlierTexts = [.. texts.Take(texts.Count - output.Count)];
-            }
         }
 
         /// <summary>A question about a save, if there's one. The game waits until it's answered.</summary>

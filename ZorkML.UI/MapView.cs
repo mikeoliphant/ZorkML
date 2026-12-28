@@ -38,6 +38,10 @@ namespace ZorkML.UI
 
         // how far a press moves before it's a drag and not a click
         private const float DragStart = 4;
+        private const float TouchDragStart = 12;
+
+        // how long a finger holds a room before it can move it
+        private const int HoldTime = 400;
 
         private readonly record struct Box(MapRoom Room, List<string> Lines);
 
@@ -54,6 +58,7 @@ namespace ZorkML.UI
         // the room pressed on, and where; while it's dragged, the rooms that move with it, and how far
         private ushort? pressedRoom;
         private Vector2 pressPosition;
+        private long pressTime;
         private bool isPinPressed;
         private HashSet<ushort> dragged = [];
         private Vector2 dragOffset;
@@ -73,6 +78,10 @@ namespace ZorkML.UI
         /// <summary>The player dragged a room this many places across and down. Without this, rooms can't be dragged, and dragging
         /// one looks around too.</summary>
         public Action<ushort, int, int>? RoomMoved { get; set; }
+
+        /// <summary>For a finger: a room is only moved when it was held for a moment first. Otherwise dragging looks around, also from a
+        /// room: a small map is full of them. And it takes a double tap to un-pin one, as the pin is too small to aim at.</summary>
+        public bool HoldsToMove { get; set; }
 
         /// <summary>The player un-pinned a room.</summary>
         public Action<ushort>? RoomUnpinned { get; set; }
@@ -164,8 +173,9 @@ namespace ZorkML.UI
                     MapRoom? room = RoomMoved != null ? RoomAt(touch.Position) : null;
 
                     pressedRoom = room?.Id;
-                    isPinPressed = room is { IsPinned: true } && PinBounds(room, Offset).Contains(touch.Position);
+                    isPinPressed = !HoldsToMove && room is { IsPinned: true } && PinBounds(room, Offset).Contains(touch.Position);
                     pressPosition = touch.Position;
+                    pressTime = Environment.TickCount64;
                     lastDragPosition = touch.Position;
                     break;
 
@@ -213,8 +223,18 @@ namespace ZorkML.UI
 
             dragOffset = position - pressPosition;
 
-            if (dragged.Count == 0 && dragOffset.Length() >= DragStart)
+            if (dragged.Count == 0 && dragOffset.Length() >= (HoldsToMove ? TouchDragStart : DragStart))
             {
+                if (HoldsToMove && Environment.TickCount64 - pressTime < HoldTime)
+                {
+                    // it's for looking around
+                    pressedRoom = null;
+
+                    Drag(position);
+
+                    return;
+                }
+
                 dragged = map.MovesWith(room);
             }
 
