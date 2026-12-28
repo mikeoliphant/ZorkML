@@ -12,8 +12,10 @@
   <Project Path="ZorkML.Android/ZorkML.Android.csproj">
     <Deploy />
   </Project>
+  <Project Path="ZorkML.ConsoleApp/ZorkML.ConsoleApp.csproj" />
+  <Project Path="ZorkML.Desktop/ZorkML.Desktop.csproj" />
+  <Project Path="ZorkML.Remote/ZorkML.Remote.csproj" />
   <Project Path="ZorkML.Server/ZorkML.Server.csproj" />
-  <Project Path="ZorkML.UILayout/ZorkML.UILayout.csproj" />
+  <Project Path="ZorkML.UI/ZorkML.UI.csproj" />
   <Project Path="ZorkML.Voice/ZorkML.Voice.csproj" />
-  <Project Path="ZorkMLConsole/ZorkMLConsole.csproj" />
 </Solution>

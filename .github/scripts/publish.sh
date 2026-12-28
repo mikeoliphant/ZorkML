@@ -14,7 +14,7 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 
 mkdir -p "$out"
 
-dotnet publish ZorkML.UILayout/ZorkML.UILayout.csproj -c Release -r "$rid" -p:NativePlatform="$rid" -p:DebugType=None -o "$out"
+dotnet publish ZorkML.Desktop/ZorkML.Desktop.csproj -c Release -r "$rid" -p:NativePlatform="$rid" -p:DebugType=None -o "$out"
 
 case $rid in
   win-*) exe=.exe; prefix=; library=dll; whisper=$rid ;;
@@ -22,7 +22,7 @@ case $rid in
   *)     exe=; prefix=lib; library=so; whisper=$rid ;;
 esac
 
-mv "$out/ZorkML.UILayout$exe" "$out/ZorkML$exe"
+mv "$out/ZorkML.Desktop$exe" "$out/ZorkML$exe"
 rm -f "$out/ZLR.VM.xml"
 
 # Whisper's, for a Mac's graphics card

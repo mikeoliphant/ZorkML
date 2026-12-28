@@ -68,7 +68,7 @@ namespace ZorkML.Voice
         /// <summary>True while the player is saying something.</summary>
         public bool IsHearing => segmenter.IsHearing;
 
-        /// <summary>Takes in what the microphone hears: mono, at <see cref="VoiceProtocol.SampleRate"/>.</summary>
+        /// <summary>Takes in what the microphone hears: mono, at <see cref="SpeechAudio.SampleRate"/>.</summary>
         public void Listen(ReadOnlySpan<float> samples) => segmenter.Write(samples);
 
         /// <summary>Says that an utterance was the player's (see <see cref="Segmenter.LearnVoice"/>).</summary>

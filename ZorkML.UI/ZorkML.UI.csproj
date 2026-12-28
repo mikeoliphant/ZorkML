@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The UI that the apps for the PC and for Android have in common (UILayout), with its fonts and icons. Nothing of one system. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- UILayout is the submodule, for OpenGL ES 2 (older TVs), until its next package has it -->
+  <ItemGroup>
+    <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\ZorkML.Remote\ZorkML.Remote.csproj" />
+    <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
+  </ItemGroup>
+
+  <!--
+    The image sheets: UILayout's defaults and our fonts, rendered together into sheets embedded here (the apps set
+    Layout.ImageAssembly to this assembly). The game text is Inter, in regular and italic (the static TTFs from the Inter 4.1
+    release, https://github.com/rsms/inter; SIL Open Font License, in Fonts/Inter-License.txt, which must stay with
+    the fonts). No bold: the game's bold text is shown by colour. The upper window, a fixed grid of characters, is
+    in JetBrains Mono Bold (2.304 release, https://github.com/JetBrains/JetBrainsMono; also SIL OFL, in
+    Fonts/JetBrainsMono-License.txt). Sizes are points at 96 DPI, as UILayout's own font (Inter Bold, 14).
+  -->
+  <PropertyGroup>
+    <ImageSheetIncludeReferences>true</ImageSheetIncludeReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ImageFont Include="Fonts\Inter-Regular.ttf" Name="GameFont" Size="14" />
+    <ImageFont Include="Fonts\Inter-Italic.ttf" Name="GameFontItalic" Size="14" />
+    <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="MonoFont" Size="13" />
+    <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="SmallMonoFont" Size="10" />
+    <ImageSource Include="Icons\*.svg" NamePrefix="Icon" ForceWhite="true" Size="24" />
+  </ItemGroup>
+
+  <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />
+
+</Project>

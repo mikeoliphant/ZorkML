@@ -1,6 +1,6 @@
 using Android.App;
 using Android.Content;
-using ZorkML.Voice;
+using ZorkML.Remote;
 using AndroidString = Android.Resource.String;
 
 namespace ZorkML.Android

@@ -1,7 +1,6 @@
-
 namespace ZorkML.Voice
 {
-    /// <summary>Something that was said: mono, at <see cref="VoiceProtocol.SampleRate"/>, with a little silence around it.</summary>
+    /// <summary>Something that was said: mono, at <see cref="SpeechAudio.SampleRate"/>, with a little silence around it.</summary>
     /// <param name="WhileSpeaking">It began while the app itself was speaking.</param>
     /// <param name="Level">How loud the speech in it was, before the samples were brought to full level.</param>
     public record Utterance(float[] Samples, bool WhileSpeaking, float Level);
@@ -13,7 +12,7 @@ namespace ZorkML.Voice
     public class Segmenter
     {
         private const int FramesPerSecond = 50;
-        private const int FrameSize = VoiceProtocol.SampleRate / FramesPerSecond;
+        private const int FrameSize = SpeechAudio.SampleRate / FramesPerSecond;
 
         /// <summary>Seconds of silence that end an utterance. All of it is added to the time a reply takes.</summary>
         private const float EndSilence = 0.7f;
@@ -123,7 +122,7 @@ namespace ZorkML.Voice
             loudFrames += isLoud ? 1 : 0;
             quietFrames = isLoud ? 0 : quietFrames + 1;
 
-            bool isTooLong = current.Count >= MaxLength * VoiceProtocol.SampleRate;
+            bool isTooLong = current.Count >= MaxLength * SpeechAudio.SampleRate;
 
             if (quietFrames < EndSilence * FramesPerSecond && !isTooLong)
             {

@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\ZorkML.Remote\ZorkML.Remote.csproj" />
     <ProjectReference Include="..\ZorkML.Voice\ZorkML.Voice.csproj" />
   </ItemGroup>
 

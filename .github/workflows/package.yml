@@ -6,7 +6,7 @@
 #   ZorkML-<version>-mac-arm64.dmg    ZorkML.app, to drag to Applications
 #
 # They hold the window, with .NET, llama.cpp's server and audio.cpp, and all their licenses. The version is <Version> in
-# ZorkML.UILayout/ZorkML.UILayout.csproj. The packages are attached to the run, as package-<system>.
+# ZorkML.Desktop/ZorkML.Desktop.csproj. The packages are attached to the run, as package-<system>.
 name: Package
 
 on:
@@ -68,8 +68,8 @@ jobs:
     - name: Version
       id: version
       run: |
-        version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ZorkML.UILayout/ZorkML.UILayout.csproj | tr -d '[:space:]')
-        [ -n "$version" ] || { echo "::error::No <Version> in ZorkML.UILayout.csproj"; exit 1; }
+        version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ZorkML.Desktop/ZorkML.Desktop.csproj | tr -d '[:space:]')
+        [ -n "$version" ] || { echo "::error::No <Version> in ZorkML.Desktop.csproj"; exit 1; }
 
         echo "Version $version"
         echo "VERSION=$version" >> "$GITHUB_ENV"

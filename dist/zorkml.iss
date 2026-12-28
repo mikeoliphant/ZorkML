@@ -1,5 +1,5 @@
 ; ZorkML's Windows installer (Inno Setup 6), built by the Package workflow, which passes:
-;   AppVersion  the version (ZorkML.UILayout.csproj's)
+;   AppVersion  the version (ZorkML.Desktop.csproj's)
 ;   SourceDir   the assembled folder, as in the zip
 ;   OutputDir   where the installer goes
 
@@ -21,7 +21,7 @@ DefaultGroupName=ZorkML
 DisableProgramGroupPage=yes
 ; For everyone (needs administrator rights) or just the current user, as chosen.
 PrivilegesRequiredOverridesAllowed=dialog
-SetupIconFile=..\ZorkML.UILayout\Icon.ico
+SetupIconFile=..\ZorkML.Desktop\Icon.ico
 UninstallDisplayIcon={app}\ZorkML.exe
 UninstallDisplayName=ZorkML
 LicenseFile=..\LICENSE

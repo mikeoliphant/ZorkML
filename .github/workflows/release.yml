@@ -2,7 +2,7 @@
 # installer and zip, the Mac disk image and the Linux tarball) and creates a draft GitHub release on the tag v<version>, with
 # them attached and no notes. Write the notes and publish it on GitHub.
 #
-# The version is <Version> in ZorkML.UILayout/ZorkML.UILayout.csproj: set it and commit it before running this. The tag input
+# The version is <Version> in ZorkML.Desktop/ZorkML.Desktop.csproj: set it and commit it before running this. The tag input
 # is optional; if given, it must be v<version>. A version with a suffix (0.1.0-preview.1) makes a pre-release.
 #
 # The tag is made on the commit the workflow runs on, and pushed only once every package is made and tried, so a failed run
@@ -51,7 +51,7 @@ jobs:
     - name: Check the version and the tag
       id: check
       run: |
-        version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ZorkML.UILayout/ZorkML.UILayout.csproj | head -n 1)
+        version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ZorkML.Desktop/ZorkML.Desktop.csproj | head -n 1)
         if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
           echo "The project's version '$version' isn't like 0.1.0 (or 0.1.0-preview.1)."; exit 1
         fi

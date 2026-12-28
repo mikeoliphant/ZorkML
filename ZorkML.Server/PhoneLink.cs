@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
+using ZorkML.Remote;
 using ZorkML.Voice;
 
 namespace ZorkML.Server
@@ -90,7 +91,7 @@ namespace ZorkML.Server
             await ShowWantsKeyAsync(game.WantsKey);
 
             await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n",
-                VoiceProtocol.Models.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
+                VoiceModels.All.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
 
             await LoadVoiceAsync();
 

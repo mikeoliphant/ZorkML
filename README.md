@@ -115,7 +115,7 @@ The downloads have the window, with everything it needs except games and models.
 If you built it yourself, start it from the ZorkML folder:
 
 ```bash
-dotnet run -c Release --project ZorkML.UILayout
+dotnet run -c Release --project ZorkML.Desktop
 ```
 
 Choose a game from the list at the top. To play one from another folder, press "Open a File..." in Find Games. It asks if you want to add it to your games, unless it is there already. If you do, it is copied to your games folder, with any saves it has.
@@ -130,7 +130,7 @@ Options, which also go after `--`:
 - `--games <folder>`: use another games folder this time
 - `--cheat`: start with the whole map filled in. This is one big spoiler, and is meant for testing the map. It only works with Infocom's version 3 games
 
-For the console version, use `--project ZorkMLConsole` instead. It has the same options, except for `--cheat`, and needs the name of a game. Without one, it lists the games you have.
+For the console version, use `--project ZorkML.ConsoleApp` instead. It has the same options, except for `--cheat`, and needs the name of a game. Without one, it lists the games you have.
 
 When playing with the LLM, a transcript of each session is written to `ZorkML\Logs` in your Documents folder.
 
@@ -236,7 +236,7 @@ Then build using Visual Studio, or:
 dotnet build ZorkML.slnx -c Release
 ```
 
-The solution includes the Android app, which needs .NET's Android workload (`dotnet workload install android`). Without it, build the project you want instead, such as `ZorkML.UILayout`.
+The solution includes the Android app, which needs .NET's Android workload (`dotnet workload install android`). Without it, build the project you want instead, such as `ZorkML.Desktop`.
 
 ## The LLM
 

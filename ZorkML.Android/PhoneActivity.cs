@@ -8,8 +8,8 @@ using Android.Provider;
 using Android.Runtime;
 using Android.Views;
 using UILayout;
-using ZorkML.UILayout;
-using ZorkML.Voice;
+using ZorkML.Remote;
+using ZorkML.UI;
 using AndroidUri = Android.Net.Uri;
 using Manifest = Android.Manifest;
 
@@ -63,7 +63,7 @@ namespace ZorkML.Android
         {
             base.OnCreate(savedInstanceState);
 
-            view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneActivity).Assembly });
+            view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneApp).Assembly });
 
             lineBox = new LineBox(this, () => app.WantsKey, line => app.SendLine(line), key => app.SendKey(key), () => app.SetTyping(false));
 

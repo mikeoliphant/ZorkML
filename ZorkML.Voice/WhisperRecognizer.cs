@@ -26,10 +26,10 @@ namespace ZorkML.Voice
         /// <param name="prompt">Text to go on from, for its style and its words.</param>
         public async Task<string> RecognizeAsync(float[] speech, string prompt)
         {
-            float[] samples = new float[Math.Max(speech.Length, (int)(MinSeconds * VoiceProtocol.SampleRate))];
+            float[] samples = new float[Math.Max(speech.Length, (int)(MinSeconds * SpeechAudio.SampleRate))];
             speech.CopyTo(samples, 0);
 
-            int context = samples.Length * ContextPerSecond / VoiceProtocol.SampleRate + SpareContext;
+            int context = samples.Length * ContextPerSecond / SpeechAudio.SampleRate + SpareContext;
 
             await using WhisperProcessor processor = factory.CreateBuilder()
                 .WithLanguage("en")

@@ -1,4 +1,4 @@
-using ZorkML.Voice;
+using ZorkML.Remote;
 
 namespace ZorkML.Server
 {

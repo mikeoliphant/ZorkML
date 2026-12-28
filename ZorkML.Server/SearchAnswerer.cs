@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
-using ZorkML.Voice;
+using ZorkML.Remote;
 
 namespace ZorkML.Server
 {

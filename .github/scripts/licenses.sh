@@ -22,7 +22,7 @@ package()
 {
   local version
 
-  version=$(sed -n "s:^ *\"$1/\([^\"]*\)\".*:\1:p" ZorkML.UILayout/obj/project.assets.json | head -1 | tr -d '\r')
+  version=$(sed -n "s:^ *\"$1/\([^\"]*\)\".*:\1:p" ZorkML.Desktop/obj/project.assets.json | head -1 | tr -d '\r')
   [ -n "$version" ] || { echo "::error::$1 isn't among the packages" >&2; return 1; }
 
   echo "$HOME/.nuget/packages/$(echo "$1/$version" | tr '[:upper:]' '[:lower:]')"

@@ -25,7 +25,7 @@ mkdir -p "$code" "$resources"
 cp -R "$dir/." "$code/"
 
 # What's only for reading
-cp ZorkML.UILayout/Icon.icns "$resources/"
+cp ZorkML.Desktop/Icon.icns "$resources/"
 mv "$code/LICENSE" "$code/THIRD-PARTY-NOTICES.txt" "$code/README.txt" "$code/licenses" "$resources/"
 
 mkdir -p "$resources/licenses/llama.cpp"

@@ -1,6 +1,6 @@
 using System.Text;
 using System.Threading.Channels;
-using ZorkML.Voice;
+using ZorkML.Remote;
 
 namespace ZorkML.Server
 {
