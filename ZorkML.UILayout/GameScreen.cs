@@ -180,6 +180,12 @@ namespace ZorkML.UILayout
                 ClickAction = OpenGame,
             });
 
+            bar.Children.Add(new ImageButton(Icons.Folder)
+            {
+                ToolTip = "Open the game's folder, with its saves and what else came with it",
+                ClickAction = OpenGameFolder,
+            });
+
             bar.Children.Add(new TextButton("Find Games...", FindGames)
             {
                 ToolTip = "Find and download games from the Interactive Fiction Database",
@@ -322,7 +328,7 @@ namespace ZorkML.UILayout
             }
         }
 
-        /// <summary>Called with the path of a game when it's started.</summary>
+        /// <summary>Called with the name of a game when it's started.</summary>
         public Action<string>? GameStarted { get; set; }
 
         private string WelcomeText => gameList.Library.GetGames().Count > 0
@@ -347,7 +353,7 @@ namespace ZorkML.UILayout
             console.Clear();
             gameList.ShowGame(storyPath);
 
-            GameStarted?.Invoke(storyPath);
+            GameStarted?.Invoke(gameList.Library.NameOf(storyPath));
         }
 
         /// <summary>Shows an error, while no game is being played.</summary>
@@ -364,20 +370,97 @@ namespace ZorkML.UILayout
         {
             string? path = Layout.Current.GetFile(gameList.Library.Folder, "Story Files", string.Join(",", GameLibrary.Extensions));
 
-            if (!string.IsNullOrEmpty(path))
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            if (gameList.Library.Contains(path))
             {
                 ChangeGame(path);
             }
+            else
+            {
+                AskToLeave(() => AskToAdd(path));
+            }
         }
+
+        /// <summary>
+        /// Asks whether a game from another folder is to be added to the games folder, and starts it there or where it is. If it's
+        /// in the games folder already, it only offers to play that one.
+        /// </summary>
+        private void AskToAdd(string storyPath)
+        {
+            if (FindSame(storyPath) is LibraryGame same)
+            {
+                Layout.Current.ShowPopup(new InputDialog(new TextBlock($"This game is already in your games, as {same.Name}."),
+                    new DialogInput { Text = "Play", CloseOnInput = true, IsPrimary = true, Action = () => StartGame(same.Path) },
+                    new DialogInput { Text = "Cancel", CloseOnInput = true, IsCancel = true }));
+
+                return;
+            }
+
+            VerticalStack question = new() { ChildSpacing = 4 };
+            question.Children.Add(new TextBlock($"Add {Path.GetFileNameWithoutExtension(storyPath)} to your games?"));
+            question.Children.Add(new TextBlock("It will be copied to your games folder, with any saves it has."));
+
+            Layout.Current.ShowPopup(new InputDialog(question,
+                new DialogInput { Text = "Add and Play", CloseOnInput = true, IsPrimary = true, Action = () => AddAndStart(storyPath) },
+                new DialogInput { Text = "Only Play", CloseOnInput = true, Action = () => StartGame(storyPath) },
+                new DialogInput { Text = "Cancel", CloseOnInput = true, IsCancel = true }));
+        }
+
+        private LibraryGame? FindSame(string storyPath)
+        {
+            try
+            {
+                return gameList.Library.FindSame(storyPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // if that's a problem, adding or playing it says so
+                return null;
+            }
+        }
+
+        private void AddAndStart(string storyPath)
+        {
+            string path;
+
+            try
+            {
+                path = new GameInstaller(gameList.Library).InstallCopy(storyPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                VerticalStack message = new() { ChildSpacing = 4 };
+                message.Children.Add(new TextBlock("The game couldn't be added."));
+                message.Children.Add(new TextBlock(ex.Message));
+
+                Layout.Current.ShowPopup(new InputDialog(message,
+                    new DialogInput { Text = "Close", CloseOnInput = true, IsPrimary = true, IsCancel = true }));
+
+                return;
+            }
+
+            StartGame(path);
+        }
+
+        /// <summary>Shows the folder of the game being played, or of all games, in the system's file manager.</summary>
+        private void OpenGameFolder() =>
+            Layout.Current.OpenExternal(gameList.Shown is string path ? Path.GetDirectoryName(path)! : gameList.Library.Folder);
 
         private void FindGames() => Layout.Current.ShowPopup(new FindGamesDialog(ifdb, gameList.Library, ChangeGame));
 
         /// <summary>Starts a game that the player chose, after asking if that loses something.</summary>
-        private void ChangeGame(string storyPath)
+        private void ChangeGame(string storyPath) => AskToLeave(() => StartGame(storyPath));
+
+        /// <summary>Goes on to another game, after asking if that loses something.</summary>
+        private void AskToLeave(Action goOn)
         {
             if (runner.IsFinished || !runner.HasInput)
             {
-                StartGame(storyPath);
+                goOn();
 
                 return;
             }
@@ -387,10 +470,10 @@ namespace ZorkML.UILayout
 
             gameList.ShowGame(current);
 
-            TextBlock question = new($"Leave {Path.GetFileNameWithoutExtension(current)}? What you did since your last SAVE will be lost.");
+            TextBlock question = new($"Leave {gameList.Library.NameOf(current!)}? What you did since your last SAVE will be lost.");
 
             Layout.Current.ShowPopup(new InputDialog(question,
-                new DialogInput { Text = "Leave Game", CloseOnInput = true, Action = () => StartGame(storyPath) },
+                new DialogInput { Text = "Leave Game", CloseOnInput = true, Action = goOn },
                 new DialogInput { Text = "Cancel", CloseOnInput = true, IsPrimary = true, IsCancel = true }));
         }
 

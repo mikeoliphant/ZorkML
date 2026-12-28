@@ -56,27 +56,18 @@ namespace ZorkML.UILayout
 
         private void ReadGames()
         {
-            List<string> games = [.. library.GetGames()];
+            List<LibraryGame> games = [.. library.GetGames()];
 
-            if (Shown != null && !games.Contains(Shown, StringComparer.OrdinalIgnoreCase))
+            int shown = games.FindIndex(game => string.Equals(game.Path, Shown, StringComparison.OrdinalIgnoreCase));
+
+            if (Shown != null && shown < 0)
             {
-                games.Insert(0, Shown);
+                games.Insert(0, new LibraryGame(Shown, Path.GetFileNameWithoutExtension(Shown)));
+
+                shown = 0;
             }
 
-            int shown = games.FindIndex(game => string.Equals(game, Shown, StringComparison.OrdinalIgnoreCase));
-
-            SetItems(games.Select(game => (NameOf(game, games), game)), shown);
-        }
-
-        // with the extension only where it tells two games apart
-        private static string NameOf(string path, List<string> games)
-        {
-            string name = Path.GetFileNameWithoutExtension(path);
-
-            bool isUnique = games.Count(game =>
-                Path.GetFileNameWithoutExtension(game).Equals(name, StringComparison.OrdinalIgnoreCase)) == 1;
-
-            return isUnique ? name : Path.GetFileName(path);
+            SetItems(games.Select(game => (game.Name, game.Path)), shown);
         }
     }
 }

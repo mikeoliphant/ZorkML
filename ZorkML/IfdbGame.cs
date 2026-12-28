@@ -24,7 +24,9 @@ namespace ZorkML
     /// <summary>A story file that can be downloaded. It isn't on IFDB itself, but where <paramref name="Address"/> says.</summary>
     /// <param name="Title">What IFDB calls it, such as "Story File".</param>
     /// <param name="Description">More about it, such as which release it is. Can be empty.</param>
-    public record IfdbDownload(string Title, string Description, Uri Address)
+    /// <param name="IsZip">Whether it's in a zip file, maybe with others.</param>
+    /// <param name="MainFile">Which file in the zip it is. Empty if that's not known.</param>
+    public record IfdbDownload(string Title, string Description, Uri Address, bool IsZip = false, string MainFile = "")
     {
         public string FileName => Path.GetFileName(Uri.UnescapeDataString(Address.AbsolutePath));
     }

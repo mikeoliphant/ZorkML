@@ -31,7 +31,7 @@ namespace ZorkML.UILayout
 
             GameScreen screen = new(settings, library, options, voice, store, downloads, server)
             {
-                GameStarted = storyPath => window.Title = $"ZorkML - {Path.GetFileNameWithoutExtension(storyPath)}",
+                GameStarted = game => window.Title = $"ZorkML - {game}",
             };
 
             layout.RootUIElement = screen;

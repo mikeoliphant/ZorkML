@@ -1163,7 +1163,7 @@ namespace ZorkML
             Log($"HISTORY: summarizing the oldest {summarizedTurns} exchanges");
 
             Notice?.Invoke("The story is getting long, so the model is now summarizing the older part of it. This can take " +
-                           "a minute or so. You can go on playing, but questions have to wait until it's done.");
+                           "a minute or so. You can go on playing, but questions have to wait until it is done.");
 
             async Task<string?> SummarizeAsync(string? earlier, CancellationToken cancellationToken)
             {

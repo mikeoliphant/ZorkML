@@ -15,6 +15,9 @@ namespace ZorkML
     /// </summary>
     public class GameSaves
     {
+        /// <summary>The folder beside a story that has a folder for its saves, and those of other stories there.</summary>
+        public const string FolderName = "Saves";
+
         /// <summary>How many quicksaves are kept.</summary>
         public const int MaxQuicksaves = 5;
 
@@ -35,7 +38,7 @@ namespace ZorkML
         {
             string fullPath = Path.GetFullPath(storyPath);
 
-            Folder = Path.Combine(Path.GetDirectoryName(fullPath)!, "Saves", Path.GetFileNameWithoutExtension(fullPath));
+            Folder = Path.Combine(Path.GetDirectoryName(fullPath)!, FolderName, Path.GetFileNameWithoutExtension(fullPath));
             oldPath = Path.ChangeExtension(fullPath, SaveFile.Extension);
         }
 
@@ -75,6 +78,23 @@ namespace ZorkML
             }
 
             return saves.MaxBy(File.GetLastWriteTimeUtc);
+        }
+
+        /// <summary>Copies all of the saves to those of a copy of the game, which has none yet.</summary>
+        public void CopyTo(GameSaves other)
+        {
+            // copies keep the time of the file, so the latest is still the latest
+            foreach (string path in SavesInFolder())
+            {
+                Directory.CreateDirectory(other.Folder);
+
+                File.Copy(path, Path.Combine(other.Folder, Path.GetFileName(path)));
+            }
+
+            if (File.Exists(oldPath))
+            {
+                File.Copy(oldPath, other.oldPath);
+            }
         }
 
         /// <summary>The path for a new quicksave.</summary>

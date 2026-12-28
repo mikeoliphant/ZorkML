@@ -93,7 +93,7 @@ namespace ZorkML.Server
                               (port == VoiceProtocol.DefaultPort ? "" : $", port {port}"));
             Console.WriteLine($"Transcript: {game.LogPath}\nCtrl+C stops.\n");
 
-            using SearchAnswerer answerer = new(port, Path.GetFileNameWithoutExtension(storyPath));
+            using SearchAnswerer answerer = new(port, library.NameOf(storyPath));
 
             try
             {

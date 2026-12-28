@@ -84,6 +84,7 @@ namespace ZorkML
             List<IfdbDownload> downloads = [];
             bool needsGraphics = false;
             bool isPacked = false;
+            bool isElsewhere = false;
 
             foreach (JsonElement link in links.ValueKind == JsonValueKind.Array ? links.EnumerateArray() : default)
             {
@@ -94,9 +95,12 @@ namespace ZorkML
                     continue;
                 }
 
-                IfdbDownload download = new(PlainText(Text(link, "title")), PlainText(Text(link, "desc")), address);
+                string compression = Text(link, "compression");
 
-                if (Text(link, "compression").Length > 0)
+                IfdbDownload download = new(PlainText(Text(link, "title")), PlainText(Text(link, "desc")), address,
+                                            compression == "zip", Text(link, "compressedPrimary"));
+
+                if (compression.Length > 0 && !download.IsZip)
                 {
                     isPacked = true;
                 }
@@ -104,19 +108,34 @@ namespace ZorkML
                 {
                     needsGraphics = true;
                 }
+                else if (!IsFile(download))
+                {
+                    isElsewhere = true;
+                }
                 else
                 {
                     downloads.Add(download);
                 }
             }
 
+            // the first is the one that's offered: rather the game alone, if there's a choice
+            downloads = [.. downloads.OrderBy(download => download.IsZip)];
+
             string? problem = downloads.Count > 0 ? null
                             : needsGraphics ? StoryFile.NeedsGraphics
-                            : isPacked ? "This game comes in an archive, which ZorkML can't open. You can get it from its page on IFDB."
+                            : isPacked ? "This game comes in a kind of archive that ZorkML can't open. You can get it from its page on IFDB."
+                            : isElsewhere ? "This game is on a website that ZorkML can't download from. You can get it from its page on IFDB."
                             : "There's no file of this game that ZorkML can download.";
 
             return new IfdbDetails(PlainText(Text(bibliographic, "description")), PlainText(Text(bibliographic, "genre")), downloads, problem);
         }
+
+        /// <summary>
+        /// Whether a link clearly leads to the file itself. Others lead to a page to download it from, as on itch.io or Google Drive.
+        /// </summary>
+        private static bool IsFile(IfdbDownload download) =>
+            GameLibrary.HasStoryExtension(download.FileName) ||
+            Path.GetExtension(download.FileName).Equals(".zip", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>A game's cover art, as an image file. Null if it has none.</summary>
         public async Task<byte[]?> GetCoverAsync(IfdbGame game, CancellationToken cancellationToken)
@@ -129,20 +148,34 @@ namespace ZorkML
             return await GetAnswerAsync($"{game.CoverAddress}&thumbnail={CoverSize}x{CoverSize}", cancellationToken);
         }
 
-        /// <summary>Downloads a story file into the games folder.</summary>
-        /// <returns>Its path, which can be that of a game that was there already, if it's the same.</returns>
-        public async Task<string> DownloadAsync(IfdbDownload download, GameLibrary library, CancellationToken cancellationToken)
+        /// <summary>Downloads a game into the games folder, with its cover.</summary>
+        /// <returns>The paths of its stories, as <see cref="GameInstaller.Install"/> gives them.</returns>
+        public async Task<IReadOnlyList<string>> DownloadAsync(IfdbGame game, IfdbDownload download, GameLibrary library,
+                                                               CancellationToken cancellationToken)
         {
-            byte[] story = await ReceiveAsync(download.Address, MaxStorySize, cancellationToken);
+            byte[] file = await ReceiveAsync(download.Address, MaxStorySize, cancellationToken);
 
-            if (StoryFile.FindProblem(story) is string problem)
+            // some sites show a page about the file instead
+            if (file.AsSpan().TrimStart("\uFEFF \t\r\n"u8).StartsWith("<"u8))
             {
-                throw new IOException(problem);
+                throw new IOException("The link leads to a web page, not to the game. You can get it from its page on IFDB.");
+            }
+
+            byte[]? cover = null;
+
+            try
+            {
+                cover = await GetCoverAsync(game, cancellationToken);
+            }
+            catch (IOException)
+            {
+                // the game is what matters
             }
 
             try
             {
-                return library.Add(download.FileName, story);
+                return new GameInstaller(library).Install(new GameInfo(game.Title, game.Author, game.Id), download.FileName, file,
+                                                          download.MainFile, cover);
             }
             catch (UnauthorizedAccessException ex)
             {

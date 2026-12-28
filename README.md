@@ -60,7 +60,7 @@ You can keep as many saves as you like:
 
 On a phone, by voice and in the console version, `save` and `restore` do the same as `quicksave` and `quickrestore`.
 
-Saves are in a folder for each game, in `Saves` next to the story file. They are in the usual Quetzal format (.qzl), so other interpreters should be able to read them. The map and what the LLM remembers are in the same file.
+Saves are in a folder named after the story file, in `Saves` next to it. They are in the usual Quetzal format (.qzl), so other interpreters should be able to read them. The map and what the LLM remembers are in the same file.
 
 # The map
 
@@ -80,9 +80,9 @@ In a long game, the LLM only remembers the older parts as a summary, so it may h
 
 No games are included. You need a story file, such as one from a copy of an Infocom game that you own. There are also many freely available games at the [Interactive Fiction Archive](https://www.ifarchive.org) and the [Interactive Fiction Database](https://ifdb.org).
 
-The easiest way to get one of those is "Find Games" at the top of the window. It searches the Interactive Fiction Database for games that ZorkML can play, shows what they are about and how they are rated, and downloads them to your games folder. Leave the search box empty to see the best rated ones. The search works as on the website, so `genre:mystery` or `author:plotkin` work too. What you search for is sent to ifdb.org, and the games come from wherever it says they are, mostly the Interactive Fiction Archive.
+The easiest way to get one of those is "Find Games" at the top of the window. It searches the Interactive Fiction Database for games that ZorkML can play, shows what they are about and how they are rated, and downloads them to your games folder, also from `.zip` files. Leave the search box empty to see the best rated ones. The search works as on the website, so `genre:mystery` or `author:plotkin` work too. What you search for is sent to ifdb.org, and the games come from wherever it says they are, mostly the Interactive Fiction Archive.
 
-You can also put games in `ZorkML\Games` in your Documents folder. To keep them somewhere else, change the folder in the app's settings.
+Your games are in `ZorkML\Games` in your Documents folder. Each downloaded game has a folder of its own, with its saves and whatever else came with it, such as a manual. The folder button at the top opens it. You can also put games there yourself, with or without a folder. To keep them somewhere else, change the folder in the app's settings.
 
 Version 6 games (Zork Zero, Shogun, Journey and Arthur) need graphics, which ZorkML doesn't support.
 
@@ -112,7 +112,7 @@ If you built it yourself, start it from the ZorkML folder:
 dotnet run -c Release --project ZorkML.UILayout
 ```
 
-Choose a game from the list at the top. The button next to it opens one from another folder.
+Choose a game from the list at the top. The button next to it opens one from another folder, and asks if you want to add it to your games, unless it is there already. If you do, it is copied to your games folder, with any saves it has.
 
 You can also start a game directly, by adding its name after `--` (or after the name of the downloaded program). The start of the name is enough (`-- enchanter`), and the path of a story file works too.
 
@@ -190,7 +190,7 @@ While a phone is connected, the server keeps a Windows PC from going to sleep by
 
 ## With a TV
 
-While you play with a phone, an Android TV or a tablet can show the game's text and the map. Any number of them can connect. It's the same app: to install it on a TV, turn on USB or network debugging there, connect to it (`adb connect <the TV's address>`), and use the command above. With several devices connected, add `-p:AdbTarget="-s <device>"`, with a name from `adb devices`.
+While you play with a phone, an Android TV or a tablet can show the game's text and the map. Any number of them can connect. It is the same app: to install it on a TV, turn on USB or network debugging there, connect to it (`adb connect <the TV's address>`), and use the command above. With several devices connected, add `-p:AdbTarget="-s <device>"`, with a name from `adb devices`.
 
 It finds the server by itself too. If it doesn't, press OK on the TV's remote control to enter the PC's address. Up and down scroll the text. On another device, press "PC..." and choose "Only show the map and the text".
 

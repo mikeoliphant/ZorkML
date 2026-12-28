@@ -20,8 +20,8 @@ namespace ZorkML.UILayout
 
         private const float CoverSize = 150;
 
-        // for the longest of its texts: the button doesn't grow with them
-        private const float DownloadButtonWidth = 140;
+        // fits most file names
+        private const float StoryListWidth = 280;
 
         private const string DefaultNote = "Games belong to their authors. IFDB says where they are.";
 
@@ -48,12 +48,13 @@ namespace ZorkML.UILayout
         private readonly FittedTextBlock source;
         private readonly FittedTextBlock note;
         private readonly TextButton downloadButton;
+        private readonly HorizontalStack buttons;
 
         // what's going on, or null
         private Task<IfdbPage>? search;
         private Task<IfdbDetails>? loading;
         private Task<UIImage?>? coverLoading;
-        private Task<string>? downloading;
+        private Task<IReadOnlyList<string>>? downloading;
 
         // to stop them; a download goes on when another game is selected, but not when the dialog is closed
         private readonly CancellationTokenSource closing = new();
@@ -68,7 +69,7 @@ namespace ZorkML.UILayout
         private IfdbDownload? downloadingFile;
 
         // where the files are that were downloaded, and what went wrong with others
-        private readonly Dictionary<Uri, string> paths = [];
+        private readonly Dictionary<Uri, IReadOnlyList<string>> paths = [];
         private readonly Dictionary<Uri, string> problems = [];
 
         /// <param name="play">Called with the path of a game that the player wants to play, after this is closed.</param>
@@ -175,13 +176,19 @@ namespace ZorkML.UILayout
 
             downloadButton = new TextButton("Download", DownloadOrPlay)
             {
-                DesiredWidth = DownloadButtonWidth,
                 Primary = true,
                 ToolTip = $"Download to {library.Folder}, or play it from there",
             };
 
-            HorizontalStack buttons = new() { ChildSpacing = 8, MatchAutoSize = true };
+            // the other button is at the right edge, so that it stays where it is when this one's text changes
+            buttons = new HorizontalStack
+            {
+                HorizontalAlignment = EHorizontalAlignment.Stretch,
+                ChildSpacing = 8,
+                MatchAutoSize = true,
+            };
             buttons.Children.Add(downloadButton);
+            buttons.Children.Add(new UIElement { HorizontalAlignment = EHorizontalAlignment.Stretch });
             buttons.Children.Add(new TextButton("View on IFDB", ViewPage) { ToolTip = "Open the game's page, with reviews and more, in your browser" });
 
             details = new VerticalStack
@@ -463,7 +470,7 @@ namespace ZorkML.UILayout
             files.SetItems([]);
             files.Visible = false;
             source.Text = "";
-            downloadButton.Text = "Download";
+            SetDownloadText("Download");
             downloadButton.Enabled = false;
 
             ShowLine(note, "", isWarning: false);
@@ -545,7 +552,7 @@ namespace ZorkML.UILayout
         }
 
         // the titles are often alike
-        private static string NameOf(IfdbDownload download) => download.Title.Contains(download.FileName, StringComparison.OrdinalIgnoreCase)
+        private static string NameOf(IfdbDownload download) => download.Title.Length > 0 && download.Title.Contains(download.FileName, StringComparison.OrdinalIgnoreCase)
             ? download.Title
             : $"{download.FileName} - {download.Title}";
 
@@ -564,14 +571,14 @@ namespace ZorkML.UILayout
 
             source.Text = $"{file.FileName}, from {file.Address.Host}{about}";
 
-            bool isThere = paths.TryGetValue(file.Address, out string? path);
+            bool isThere = paths.TryGetValue(file.Address, out IReadOnlyList<string>? stories);
 
-            downloadButton.Text = isThere ? "Play" : downloadingFile == file ? "Downloading..." : "Download";
+            SetDownloadText(isThere ? "Play" : downloadingFile == file ? "Downloading..." : "Download");
             downloadButton.Enabled = isThere || downloading == null;
 
             if (isThere)
             {
-                ShowLine(note, $"It's in your games folder, as {Path.GetFileName(path)}.", isWarning: false);
+                ShowLine(note, $"It is in your games folder, as {string.Join(" and ", stories!.Take(2).Select(library.NameOf))}{(stories!.Count > 2 ? " and others" : "")}.", isWarning: false);
             }
             else if (problems.TryGetValue(file.Address, out string? problem))
             {
@@ -583,6 +590,20 @@ namespace ZorkML.UILayout
             }
         }
 
+        /// <summary>Changes the button's text, and lays out its row, as the button's size changes with it.</summary>
+        private void SetDownloadText(string text)
+        {
+            if (text == downloadButton.Text)
+            {
+                return;
+            }
+
+            downloadButton.Text = text;
+
+            buttons.UpdateContentLayout();
+            buttons.InvalidateVisual();
+        }
+
         private void DownloadOrPlay()
         {
             if (SelectedFile is not IfdbDownload file)
@@ -590,14 +611,15 @@ namespace ZorkML.UILayout
                 return;
             }
 
-            if (paths.TryGetValue(file.Address, out string? path))
+            if (paths.TryGetValue(file.Address, out IReadOnlyList<string>? stories))
             {
-                Exit();
-
-                play(path);
+                Play(stories);
 
                 return;
             }
+
+            // there are details, so there's a game
+            IfdbGame game = shown!;
 
             if (downloading != null)
             {
@@ -607,9 +629,39 @@ namespace ZorkML.UILayout
             problems.Remove(file.Address);
 
             downloadingFile = file;
-            downloading = Task.Run(() => client.DownloadAsync(file, library, closing.Token));
+            downloading = Task.Run(() => client.DownloadAsync(game, file, library, closing.Token));
 
             ShowFile();
+        }
+
+        /// <summary>Plays the game, after asking which one if there are several.</summary>
+        private void Play(IReadOnlyList<string> stories)
+        {
+            if (stories.Count == 1)
+            {
+                Start(stories[0]);
+
+                return;
+            }
+
+            DropDown<string> choice = new() { DesiredWidth = StoryListWidth };
+
+            choice.SetItems(stories.Select(path => (Path.GetFileName(path), path)));
+
+            HorizontalStack row = new() { ChildSpacing = 8 };
+            row.Children.Add(new TextBlock("Game to play:"));
+            row.Children.Add(choice);
+
+            Layout.Current.ShowPopup(new InputDialog(row,
+                new DialogInput { Text = "Play", CloseOnInput = true, IsPrimary = true, Action = () => Start(choice.Value) },
+                new DialogInput { Text = "Cancel", CloseOnInput = true, IsCancel = true }));
+        }
+
+        private void Start(string storyPath)
+        {
+            Exit();
+
+            play(storyPath);
         }
 
         private void ViewPage()

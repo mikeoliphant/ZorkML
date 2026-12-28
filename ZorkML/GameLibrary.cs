@@ -1,13 +1,30 @@
 namespace ZorkML
 {
-    /// <summary>The games in the player's games folder. Their saves are in a folder beside them.</summary>
+    /// <summary>A game in the games folder.</summary>
+    /// <param name="Path">Its story file.</param>
+    /// <param name="Name">What it's called in lists. No other game there has the same.</param>
+    public record LibraryGame(string Path, string Name);
+
+    /// <summary>
+    /// The games in the player's games folder. A game has a folder of its own there, with its saves and what else belongs to it
+    /// (<see cref="GameInstaller"/> makes them, and the player can too). A story file that's just in the games folder is fine as well.
+    /// </summary>
     public class GameLibrary
     {
+        /// <summary>Folders that start with this aren't games, but something unfinished.</summary>
+        public const char HiddenPrefix = '.';
+
         /// <summary>
         /// The file extensions of story files, without the dot. Not "z6": those need graphics (<see cref="StoryFile.NeedsGraphics"/>).
         /// </summary>
         public static readonly IReadOnlyList<string> Extensions =
             ["z1", "z2", "z3", "z4", "z5", "z7", "z8", "zblorb", "zlb", "blorb", "blb"];
+
+        // these can be for another interpreter
+        private static readonly string[] SharedExtensions = [".blorb", ".blb"];
+
+        // deep enough for what's in a zip file
+        private static readonly EnumerationOptions InGameFolder = new() { RecurseSubdirectories = true, MaxRecursionDepth = 5 };
 
         /// <param name="folder">The games folder; null for <see cref="DefaultFolder"/>, which is made if it isn't there.</param>
         public GameLibrary(string? folder = null)
@@ -32,141 +49,136 @@ namespace ZorkML
 
         public string Folder { get; }
 
-        /// <summary>The paths of the games there now, by name. None if the folder can't be read.</summary>
-        public IReadOnlyList<string> GetGames()
+        /// <summary>The games there now, by name. None if the folder can't be read.</summary>
+        public IReadOnlyList<LibraryGame> GetGames()
         {
+            // each with a longer name, for when another game has the same
+            List<(string Path, string Name, string LongName)> games = [];
+
             try
             {
-                return [.. Directory.EnumerateFiles(Folder)
-                    .Where(IsGame)
-                    .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)];
+                games.AddRange(Directory.EnumerateFiles(Folder)
+                                        .Where(HasStoryExtension)
+                                        .Select(path => (path, Path.GetFileNameWithoutExtension(path), Path.GetFileName(path))));
+
+                foreach (string folder in GetGameFolders())
+                {
+                    IReadOnlyList<string> stories = FindStories(folder);
+
+                    string folderName = Path.GetFileName(folder);
+                    string title = GameInfo.Read(folder)?.Title ?? folderName;
+
+                    games.AddRange(stories.Select(path => stories.Count == 1
+                        ? (path, title, folderName)
+                        : (path, $"{title} - {Path.GetFileName(path)}", $"{folderName} - {Path.GetRelativePath(folder, path)}")));
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 return [];
             }
+
+            HashSet<string> shared = new(games.GroupBy(game => game.Name, StringComparer.OrdinalIgnoreCase)
+                                              .Where(group => group.Count() > 1)
+                                              .Select(group => group.Key), StringComparer.OrdinalIgnoreCase);
+
+            return [.. games.Select(game => new LibraryGame(game.Path, shared.Contains(game.Name) ? game.LongName : game.Name))
+                            .OrderBy(game => game.Name, StringComparer.CurrentCultureIgnoreCase)];
         }
+
+        /// <summary>The name of a game, also of one that's somewhere else.</summary>
+        public string NameOf(string storyPath)
+        {
+            string path = Path.GetFullPath(storyPath);
+
+            LibraryGame? known = GetGames().FirstOrDefault(game => game.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+
+            return known?.Name ?? Path.GetFileNameWithoutExtension(path);
+        }
+
+        /// <summary>Whether a file is somewhere in the games folder.</summary>
+        public bool Contains(string path)
+        {
+            string relativePath = Path.GetRelativePath(Folder, Path.GetFullPath(path));
+
+            // it stays a full path if it's on another drive
+            return !Path.IsPathRooted(relativePath) && relativePath.Split(Path.DirectorySeparatorChar)[0] != "..";
+        }
+
+        /// <summary>The game there that's the same as a story file from somewhere else, whatever it's called. Null if there's none.</summary>
+        /// <exception cref="IOException">A file can't be read.</exception>
+        /// <exception cref="UnauthorizedAccessException">A file can't be read.</exception>
+        public LibraryGame? FindSame(string storyPath) => GetGames().FirstOrDefault(game => HaveSameContents(game.Path, storyPath));
+
+        public static bool HaveSameContents(string path, string otherPath) =>
+            new FileInfo(path).Length == new FileInfo(otherPath).Length &&
+            File.ReadAllBytes(path).AsSpan().SequenceEqual(File.ReadAllBytes(otherPath));
+
+        /// <summary>The folder of a game from IFDB, or null if it isn't there.</summary>
+        public string? FindFolder(GameInfo info) => info.IfdbId == null || !Directory.Exists(Folder)
+            ? null
+            : GetGameFolders().FirstOrDefault(folder => GameInfo.Read(folder)?.IfdbId == info.IfdbId);
+
+        /// <summary>The story files in a game's folder, also in those within it.</summary>
+        public static IReadOnlyList<string> FindStories(string folder) =>
+        [
+            .. Directory.EnumerateFiles(folder, "*", InGameFolder)
+                        .Where(path => HasStoryExtension(path) && !IsForOtherInterpreter(path))
+                        .Order(StringComparer.OrdinalIgnoreCase),
+        ];
+
+        public static bool HasStoryExtension(string path) =>
+            Extensions.Contains(Path.GetExtension(path).TrimStart('.'), StringComparer.OrdinalIgnoreCase);
+
+        private IEnumerable<string> GetGameFolders() => Directory.EnumerateDirectories(Folder).Where(folder =>
+            Path.GetFileName(folder) is string name && !name.StartsWith(HiddenPrefix) &&
+            !name.Equals(GameSaves.FolderName, StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsForOtherInterpreter(string path) =>
+            SharedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) && FindVersion(path) == null;
 
         /// <summary>
-        /// Puts a story file in the folder, under its own name if no other game has that. One that's there already, under any name,
-        /// isn't added again.
+        /// The game meant by a path, or by the name of a game in the folder or of its file: all of it, or the start of it. More
+        /// than one if the name fits several.
         /// </summary>
-        /// <param name="fileName">What it was called where it comes from.</param>
-        /// <returns>The path of the game.</returns>
-        /// <exception cref="IOException">It can't be written.</exception>
-        /// <exception cref="UnauthorizedAccessException">It can't be written.</exception>
-        public string Add(string fileName, byte[] story)
-        {
-            Directory.CreateDirectory(Folder);
-
-            IReadOnlyList<string> games = GetGames();
-
-            if (games.FirstOrDefault(game => HasContents(game, story)) is string same)
-            {
-                return same;
-            }
-
-            string path = Path.Combine(Folder, FindFreeName(fileName, story, games));
-            string partPath = path + ModelDownload.PartExtension;
-
-            try
-            {
-                File.WriteAllBytes(partPath, story);
-
-                File.Move(partPath, path);
-            }
-            finally
-            {
-                File.Delete(partPath);
-            }
-
-            return path;
-        }
-
-        private static bool HasContents(string path, byte[] contents)
-        {
-            try
-            {
-                return new FileInfo(path).Length == contents.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(contents);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// A file name for a new game. The extension isn't enough to tell it from another game: the folder with a game's saves is
-        /// named without it.
-        /// </summary>
-        private static string FindFreeName(string fileName, byte[] story, IReadOnlyList<string> games)
-        {
-            // the name comes from somewhere else: only what's allowed on every system
-            string safeName = string.Concat(fileName.Select(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? '_' : c));
-
-            string extension = Path.GetExtension(safeName);
-
-            if (!Extensions.Contains(extension.TrimStart('.'), StringComparer.OrdinalIgnoreCase))
-            {
-                extension = StoryFile.IsBlorb(story) ? ".zblorb" : $".z{StoryFile.FindVersion(story)}";
-            }
-
-            string name = Path.GetFileNameWithoutExtension(safeName).Trim(' ', '.');
-
-            if (name.Length == 0)
-            {
-                name = "story";
-            }
-
-            HashSet<string> taken = new(games.Select(game => Path.GetFileNameWithoutExtension(game)), StringComparer.OrdinalIgnoreCase);
-
-            string freeName = name;
-
-            for (int i = 2; taken.Contains(freeName); i++)
-            {
-                freeName = $"{name} ({i})";
-            }
-
-            return freeName + extension;
-        }
-
-        /// <summary>
-        /// The game meant by a path, or by the name of a game in the folder: all of it, or the start of it. More than one if
-        /// the name fits several.
-        /// </summary>
-        public IReadOnlyList<string> Find(string name)
+        public IReadOnlyList<LibraryGame> Find(string name)
         {
             if (File.Exists(name))
             {
-                return [Path.GetFullPath(name)];
+                string path = Path.GetFullPath(name);
+
+                return [new LibraryGame(path, NameOf(path))];
             }
 
-            IReadOnlyList<string> games = GetGames();
+            IReadOnlyList<LibraryGame> games = GetGames();
 
-            List<string> exact = [.. games.Where(game =>
-                Path.GetFileName(game).Equals(name, StringComparison.OrdinalIgnoreCase) ||
-                Path.GetFileNameWithoutExtension(game).Equals(name, StringComparison.OrdinalIgnoreCase))];
+            List<LibraryGame> exact = [.. games.Where(game =>
+                game.Name.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                Path.GetFileName(game.Path).Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                Path.GetFileNameWithoutExtension(game.Path).Equals(name, StringComparison.OrdinalIgnoreCase))];
 
             if (exact.Count > 0)
             {
                 return exact;
             }
 
-            return [.. games.Where(game => Path.GetFileName(game).StartsWith(name, StringComparison.OrdinalIgnoreCase))];
+            return [.. games.Where(game =>
+                game.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase) ||
+                Path.GetFileName(game.Path).StartsWith(name, StringComparison.OrdinalIgnoreCase))];
         }
 
         /// <summary>
-        /// The one game meant by what the player asked for (see <see cref="Find"/>), or null with a message that says why
-        /// not, and lists the games there are.
+        /// The path of the one game meant by what the player asked for (see <see cref="Find"/>), or null with a message that says
+        /// why not, and lists the games there are.
         /// </summary>
         /// <param name="name">Null if they asked for none.</param>
         public string? FindOne(string? name, out string message)
         {
-            IReadOnlyList<string> found = (name == null) ? [] : Find(name);
+            IReadOnlyList<LibraryGame> found = (name == null) ? [] : Find(name);
 
             if (found.Count == 1)
             {
-                if (NeedsGraphics(found[0]))
+                if (FindVersion(found[0].Path) == StoryFile.GraphicalVersion)
                 {
                     message = StoryFile.NeedsGraphics;
 
@@ -175,10 +187,10 @@ namespace ZorkML
 
                 message = "";
 
-                return found[0];
+                return found[0].Path;
             }
 
-            IReadOnlyList<string> listed = (found.Count > 1) ? found : GetGames();
+            IReadOnlyList<LibraryGame> listed = (found.Count > 1) ? found : GetGames();
 
             string problem = (name == null) ? "" : (found.Count > 1)
                 ? $"\"{name}\" fits more than one game. "
@@ -186,25 +198,22 @@ namespace ZorkML
 
             message = problem + ((listed.Count == 0)
                 ? $"There are no games in {Folder}."
-                : $"Games in {Folder}:\n" + string.Join("\n", listed.Select(game => $"  {Path.GetFileName(game)}")));
+                : $"Games in {Folder}:\n" + string.Join("\n", listed.Select(game => $"  {game.Name}")));
 
             return null;
         }
 
-        private static bool NeedsGraphics(string path)
+        /// <summary>The Z-machine version of a story file. Null if it isn't one, or can't be read.</summary>
+        private static int? FindVersion(string path)
         {
             try
             {
-                return StoryFile.FindVersion(File.ReadAllBytes(path)) == StoryFile.GraphicalVersion;
+                return StoryFile.FindVersion(File.ReadAllBytes(path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // starting it says what's wrong
-                return false;
+                return null;
             }
         }
-
-        private static bool IsGame(string path) =>
-            Extensions.Contains(Path.GetExtension(path).TrimStart('.'), StringComparer.OrdinalIgnoreCase);
     }
 }

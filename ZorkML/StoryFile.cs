@@ -8,6 +8,8 @@ namespace ZorkML
         /// <summary>Why version 6 is refused: the interpreter has neither its pictures nor its windows.</summary>
         public const string NeedsGraphics = "This game needs graphics that ZorkML doesn't support.";
 
+        public const string NotAStory = "This isn't a Z-machine game.";
+
         /// <summary>The version with graphics, which can't be played.</summary>
         public const int GraphicalVersion = 6;
 
@@ -48,10 +50,17 @@ namespace ZorkML
             return story[0];
         }
 
+        /// <summary>
+        /// Whether a story file has a serial number, mostly the date it was made, as all but the oldest do. For files that don't have
+        /// the extension of a story: <see cref="FindVersion"/> alone can take something else for one.
+        /// </summary>
+        public static bool HasSerialNumber(ReadOnlySpan<byte> story) =>
+            story.Length >= HeaderSize && !story.Slice(0x12, 6).ContainsAnyExceptInRange((byte)' ', (byte)'~');
+
         /// <summary>Why a file can't be played, or null if it can.</summary>
         public static string? FindProblem(ReadOnlySpan<byte> file) => FindVersion(file) switch
         {
-            null => "This isn't a Z-machine game.",
+            null => NotAStory,
             GraphicalVersion => NeedsGraphics,
             _ => null,
         };
