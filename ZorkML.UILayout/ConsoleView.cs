@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using UILayout;
 
@@ -62,6 +63,12 @@ namespace ZorkML.UILayout
         // how far it was dragged that hasn't been scrolled yet
         private float dragged;
         private float lastDragY;
+
+        // a finger is never quite still
+        private const float MaxTapDistance = 8;
+
+        private Vector2 pressedAt;
+        private bool isTap;
 
         public ConsoleView()
         {
@@ -323,6 +330,9 @@ namespace ZorkML.UILayout
         /// <summary>Whether dragging the text scrolls it, as on a touch screen.</summary>
         public bool ScrollsByDragging { get; set; }
 
+        /// <summary>Called when the text is tapped, and not dragged, if <see cref="ScrollsByDragging"/>.</summary>
+        public Action? TapAction { get; set; }
+
         public override bool HandleTouch(in Touch touch)
         {
             if (!ScrollsByDragging)
@@ -337,6 +347,9 @@ namespace ZorkML.UILayout
 
                     lastDragY = touch.Position.Y;
                     dragged = 0;
+
+                    pressedAt = touch.Position;
+                    isTap = true;
                     break;
 
                 case ETouchState.Moved:
@@ -344,6 +357,8 @@ namespace ZorkML.UILayout
                     {
                         dragged += lastDragY - touch.Position.Y;
                         lastDragY = touch.Position.Y;
+
+                        isTap &= Vector2.Distance(touch.Position, pressedAt) < MaxTapDistance;
 
                         ScrollDragged();
                     }
@@ -355,6 +370,11 @@ namespace ZorkML.UILayout
                     if (HaveTouchCapture)
                     {
                         ReleaseTouch();
+
+                        if (isTap && touch.TouchState == ETouchState.Released)
+                        {
+                            TapAction?.Invoke();
+                        }
                     }
 
                     break;

@@ -13,13 +13,16 @@ namespace ZorkML
         {
             WriteIndented = true,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            Converters = { new JsonStringEnumConverter() },
         };
+
+        // where these are saved
+        private string path = FilePath;
 
         /// <summary>Where the player keeps their games; null for <see cref="GameLibrary.DefaultFolder"/>.</summary>
         public string? GamesFolder { get; set; }
 
-        /// <summary>Whether the window has light colors, and not dark ones.</summary>
-        public bool IsLightMode { get; set; }
+        public AppTheme Theme { get; set; } = AppTheme.Dark;
 
         /// <summary>Whether text is read aloud, in the window.</summary>
         public bool IsReadingAloud { get; set; }
@@ -51,6 +54,33 @@ namespace ZorkML
         /// <summary>Where the Whisper model is, in the same way.</summary>
         public string? WhisperPath { get; set; }
 
+        /// <summary>On a phone: the game to go on with, or null.</summary>
+        public string? LastGame { get; set; }
+
+        /// <summary>On a phone: whether a PC plays the game, with ZorkML.Server.</summary>
+        public bool IsFromPC { get; set; }
+
+        /// <summary>That PC's address; null if it isn't known yet.</summary>
+        public string? PCAddress { get; set; }
+
+        /// <summary>On a phone: whether the player types, and doesn't talk, while a PC plays the game.</summary>
+        public bool IsTyping { get; set; }
+
+        /// <summary>On a phone: how a game that a PC plays is read; null for the defaults.</summary>
+        public string? PhoneVoice { get; set; }
+
+        /// <summary>Whether a device only shows a PC's game; null for what's usual for it.</summary>
+        public bool? IsDisplayOnly { get; set; }
+
+        /// <summary>On a phone: whether the map is shown.</summary>
+        public bool IsMapShown { get; set; } = true;
+
+        /// <summary>On a phone held upright: the map's part of the height, or null if the player left it.</summary>
+        public float? MapShareAbove { get; set; }
+
+        /// <summary>On a phone held sideways: the map's part of the width, or null if the player left it.</summary>
+        public float? MapShareBeside { get; set; }
+
         /// <summary>The folder for what the player may want to get at: games, saves and downloaded models.</summary>
         public static string DocumentsFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ZorkML");
@@ -63,25 +93,34 @@ namespace ZorkML
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZorkML", "settings.json");
 
         /// <summary>The saved settings, or the defaults if there are none, or they can't be read.</summary>
-        public static AppSettings Load()
+        /// <param name="path">Another file than <see cref="FilePath"/>, for tests. They're saved there too.</param>
+        public static AppSettings Load(string? path = null)
         {
+            path ??= FilePath;
+
+            AppSettings settings;
+
             try
             {
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+                settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Options) ?? new AppSettings();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                return new AppSettings();
+                settings = new AppSettings();
             }
+
+            settings.path = path;
+
+            return settings;
         }
 
         /// <exception cref="IOException">The file can't be written.</exception>
         /// <exception cref="UnauthorizedAccessException">The file can't be written.</exception>
         public void Save()
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
+            File.WriteAllText(path, JsonSerializer.Serialize(this, Options));
         }
     }
 }

@@ -1,8 +1,7 @@
 using UILayout;
-using ZorkML.UILayout;
 using ZorkML.Voice;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>
     /// Playing from the PC: what's going on under the bar, then the map and the story so far, and big buttons at the bottom for
@@ -28,9 +27,10 @@ namespace ZorkML.Android
         /// <param name="askConnection">Asks for the PC's address, and what the device is for.</param>
         /// <param name="startTyping">Changes to typing.</param>
         /// <param name="setVoice">Remembers how to read, and changes to it.</param>
+        /// <param name="canTalk">Whether the device can listen and speak: otherwise the player only types.</param>
         public PhoneScreen(PhoneBar bar, VoiceClient client, Func<string> getAddress, Action askConnection, Action startTyping,
-            Action<VoiceSettings> setVoice, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
-            : base(bar, getMapShare, setMapShare)
+            Action<VoiceSettings> setVoice, bool canTalk, bool isTypedInto, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
+            : base(bar, isTypedInto, getMapShare, setMapShare)
         {
             this.client = client;
             this.getAddress = getAddress;
@@ -51,7 +51,10 @@ namespace ZorkML.Android
             };
             top.Children.Add(status);
 
-            top.Children.Add(new TextButton("Voice...", ShowVoiceDialog) { HorizontalAlignment = EHorizontalAlignment.Right });
+            if (canTalk)
+            {
+                top.Children.Add(new TextButton("Voice...", ShowVoiceDialog) { HorizontalAlignment = EHorizontalAlignment.Right });
+            }
 
             top.Children.Add(new TextButton("PC...", askConnection) { HorizontalAlignment = EHorizontalAlignment.Right });
 
@@ -105,6 +108,14 @@ namespace ZorkML.Android
             InvalidateVisual();
         }
 
+        protected override bool CanType => client.IsConnected && client.CanType && client.State != VoiceState.Thinking;
+
+        protected override bool WantsKey => client.WantsKey;
+
+        protected override void SendLine(string line) => client.SendLine(line);
+
+        protected override void SendKey(string key) => client.SendKey(key);
+
         private void ShowVoiceDialog() => Layout.Current.ShowPopup(new VoiceDialog(client, setVoice));
 
         public override void HandleInput(InputManager inputManager)
@@ -124,7 +135,14 @@ namespace ZorkML.Android
                 ShowText(text.Kind, text.Text);
             }
 
-            StoryConsole.ShowPrompt(client.IsWaitingForSpeech);
+            if (Prompt != null && CanType && !WantsKey)
+            {
+                StoryConsole.ShowPrompt(Prompt);
+            }
+            else
+            {
+                StoryConsole.ShowPrompt(client.IsWaitingForSpeech);
+            }
 
             Map.SetMap(client.Map);
 

@@ -4,7 +4,7 @@ namespace ZorkML.UILayout
 {
     /// <summary>
     /// Finds games on IFDB: a search, what it found, and what there is on the selected one, with a button that downloads it to
-    /// the games folder, and then plays it. In a narrow window, as on a phone, it's either the list or the selected game.
+    /// the games folder, and then plays it. A game that the player has already can be opened from here too. In a narrow window, as on a phone, it's either the list or the selected game.
     /// </summary>
     /// <remarks>
     /// Everything from the network comes from tasks that <see cref="HandleInput"/> looks at each frame. A task that isn't wanted
@@ -94,7 +94,8 @@ namespace ZorkML.UILayout
         private readonly Dictionary<Uri, string> problems = [];
 
         /// <param name="play">Called with the path of a game that the player wants to play, after this is closed.</param>
-        public FindGamesDialog(IfdbClient client, GameLibrary library, Action<string> play)
+        /// <param name="openFile">Has the player choose a story file of their own, after this is closed.</param>
+        public FindGamesDialog(IfdbClient client, GameLibrary library, Action<string> play, Action openFile)
         {
             this.client = client;
             this.library = library;
@@ -258,6 +259,7 @@ namespace ZorkML.UILayout
 
             SetContents(contents);
 
+            AddInput(new DialogInput { Text = "Open a File...", CloseOnInput = true, Action = openFile });
             AddInput(new DialogInput { Text = "Close", IsCancel = true, Action = Exit });
         }
 

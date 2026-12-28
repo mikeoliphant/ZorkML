@@ -1,8 +1,7 @@
 using UILayout;
-using ZorkML.UILayout;
 using ZorkML.Voice;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>
     /// The screen of a device that only shows the game, such as a TV: the text, and the map beside it. It works without

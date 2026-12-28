@@ -1,8 +1,7 @@
 using UILayout;
-using ZorkML.UILayout;
 using ZorkML.Voice;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>How the PC's texts look in a console.</summary>
     public static class StoryText

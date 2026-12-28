@@ -1,6 +1,6 @@
 using UILayout;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>What to tell the player while there's no connection.</summary>
     public static class ConnectionProblem

@@ -1,9 +1,10 @@
 using Android.Media;
+using ZorkML.UILayout;
 
 namespace ZorkML.Android
 {
     /// <summary>Plays the PC's voice, which arrives in pieces. Each text that's read has a number.</summary>
-    public class StreamedSpeaker
+    public class StreamedSpeaker : IStreamedVoice
     {
         // Little, as playing only starts when this much is there
         private const float BufferSeconds = 0.25f;

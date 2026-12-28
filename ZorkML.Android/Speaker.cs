@@ -1,11 +1,12 @@
 using Android.Content;
 using Android.OS;
+using ZorkML.UILayout;
 using Android.Speech.Tts;
 
 namespace ZorkML.Android
 {
     /// <summary>Android's own voice, reading texts that each have a number.</summary>
-    public class Speaker : UtteranceProgressListener, TextToSpeech.IOnInitListener
+    public class Speaker : UtteranceProgressListener, TextToSpeech.IOnInitListener, IPhoneVoice
     {
         // after a heading, such as a room's name
         private const long HeadingPauseMilliseconds = 800;

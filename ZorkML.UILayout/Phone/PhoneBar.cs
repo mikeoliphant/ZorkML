@@ -1,14 +1,12 @@
 using UILayout;
-using ZorkML.UILayout;
 using ImageButton = UILayout.ImageButton;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>What the buttons and the list at the top do. All are called on the UI thread.</summary>
-    /// <param name="ChangeGame">Plays the game with this path, or the PC's (<see cref="GameList.LastValue"/>).</param>
-    /// <param name="OpenGame">Has the player choose a file to add.</param>
+    /// <param name="ChangeGame">Plays the game with this path, or the PC's (<see cref="GameList.FirstValue"/>).</param>
     /// <param name="ShowMap">Shows the map, or hides it.</param>
-    public record PhoneActions(Action<string> ChangeGame, Action FindGames, Action OpenGame, Action<bool> ShowMap, Action ShowSettings);
+    public record PhoneActions(Action<string> ChangeGame, Action FindGames, Action<bool> ShowMap, Action ShowSettings);
 
     /// <summary>The bar at the top, like the one in ZorkML's window: which game is played, and buttons for the rest.</summary>
     public class PhoneBar : HorizontalStack
@@ -16,7 +14,9 @@ namespace ZorkML.Android
         // for a finger
         private const float Height = 44;
         private const float ButtonWidth = 44;
-        private const float GamePadding = 10;
+
+        /// <summary>Around the items of a drop-down, for a finger too.</summary>
+        public const float ItemPadding = 10;
 
         private const string PCText = "Play from PC...";
 
@@ -33,15 +33,14 @@ namespace ZorkML.Android
             {
                 HorizontalAlignment = EHorizontalAlignment.Stretch,
                 VerticalAlignment = EVerticalAlignment.Stretch,
-                ItemPadding = GamePadding,
-                LastText = PCText,
+                ItemPadding = ItemPadding,
+                FirstText = PCText,
             };
             Games.ShowGame(shownGame);
             Games.SelectAction = () => actions.ChangeGame(Games.Value);
             Children.Add(Games);
 
             Children.Add(Prepare(new ImageButton("IconSearch") { ClickAction = actions.FindGames }));
-            Children.Add(Prepare(new ImageButton(Icons.FileOpen) { ClickAction = actions.OpenGame }));
 
             mapButton = Prepare(new ImageToggleButton("IconMap", "IconMap"));
             mapButton.ClickAction = () => actions.ShowMap(mapButton.IsPressed);

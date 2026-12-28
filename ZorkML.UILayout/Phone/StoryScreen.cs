@@ -1,7 +1,6 @@
 using UILayout;
-using ZorkML.UILayout;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>
     /// What the phone's screens have in common: the bar at the top, the game's status line, and the map and the story so far under
@@ -29,7 +28,8 @@ namespace ZorkML.Android
         /// <param name="getMapShare">How much of the room the player gave the map, or null if they left it: beside the story (true),
         /// or above it.</param>
         /// <param name="setMapShare">Remembers that.</param>
-        protected StoryScreen(PhoneBar bar, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
+        /// <param name="isTypedInto">Whether the player types at a prompt in the text, and not into a text box of the app's.</param>
+        protected StoryScreen(PhoneBar bar, bool isTypedInto, Func<bool, float?> getMapShare, Action<bool, float?> setMapShare)
         {
             this.getMapShare = getMapShare;
             this.setMapShare = setMapShare;
@@ -48,8 +48,22 @@ namespace ZorkML.Android
             StoryConsole = new TouchConsoleView
             {
                 TextFont = layout.GetFont("GameFont"),
-                PauseText = "Swipe up for more",
             };
+
+            if (isTypedInto)
+            {
+                Prompt = new PromptLine(StoryConsole)
+                {
+                    CanType = () => CanType,
+                    WantsKey = () => WantsKey,
+                    SendLine = SendLine,
+                    SendKey = SendKey,
+                };
+            }
+            else
+            {
+                StoryConsole.PauseText = "Swipe up for more";
+            }
 
             Map = new MapView { BackgroundColor = theme.Background };
 
@@ -74,6 +88,26 @@ namespace ZorkML.Android
         protected TouchConsoleView StoryConsole { get; }
 
         protected MapView Map { get; }
+
+        /// <summary>Where the player types, or null if that's not in the text.</summary>
+        protected PromptLine? Prompt { get; }
+
+        /// <summary>Whether the game takes anything now. This and the next three are for the <see cref="Prompt"/>.</summary>
+        protected abstract bool CanType { get; }
+
+        /// <summary>Whether it wants a single key, and not a line.</summary>
+        protected abstract bool WantsKey { get; }
+
+        protected abstract void SendLine(string line);
+
+        protected abstract void SendKey(string key);
+
+        /// <summary>Called when the player taps the text.</summary>
+        public Action? TextTapped
+        {
+            get => StoryConsole.TapAction;
+            set => StoryConsole.TapAction = value;
+        }
 
         /// <summary>Shows the map or not, as the player wants it, but never with the keyboard: there's no room for both.</summary>
         public void ArrangeMap(bool isMapWanted, bool isKeyboardOpen)
@@ -148,9 +182,23 @@ namespace ZorkML.Android
 
         public override void HandleInput(InputManager inputManager)
         {
+            Prompt?.HandleKeys(inputManager);
+
             base.HandleInput(inputManager);
 
             PlaceMap();
+        }
+
+        public override bool HandleTextInput(char c)
+        {
+            if (Prompt == null)
+            {
+                return base.HandleTextInput(c);
+            }
+
+            Prompt.HandleText(c);
+
+            return true;
         }
     }
 }

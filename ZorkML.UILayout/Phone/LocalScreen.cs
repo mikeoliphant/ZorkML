@@ -1,11 +1,10 @@
 using UILayout;
-using ZorkML.UILayout;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>
-    /// Playing on the phone itself, by typing: the bar, and the game's text and map. The app has a text box under this for the
-    /// player's lines. Each frame it takes the <see cref="GameRunner"/>'s new output.
+    /// Playing on the device itself, by typing: the bar, and the game's text and map. On a phone, the app has a text box under this
+    /// for the player's lines. Each frame it takes the <see cref="GameRunner"/>'s new output.
     /// </summary>
     public class LocalScreen : StoryScreen
     {
@@ -28,23 +27,31 @@ namespace ZorkML.Android
 
         /// <param name="runner">The game being played, or null for none.</param>
         /// <param name="gameEnded">Called when it's over.</param>
-        public LocalScreen(PhoneBar bar, GameLibrary library, GameRunner? runner, Action gameEnded, bool isLightMode, Func<bool, float?> getMapShare,
+        public LocalScreen(PhoneBar bar, GameLibrary library, GameRunner? runner, Action gameEnded, bool isLight, bool isTypedInto, Func<bool, float?> getMapShare,
             Action<bool, float?> setMapShare)
-            : base(bar, getMapShare, setMapShare)
+            : base(bar, isTypedInto, getMapShare, setMapShare)
         {
             this.runner = runner;
             this.gameEnded = gameEnded;
 
-            colors = GameColors.For(ThemeColors.Of(Layout.Current.Theme), isLightMode);
+            colors = GameColors.For(ThemeColors.Of(Layout.Current.Theme), isLight);
 
             if (runner == null)
             {
                 StoryConsole.AddText(library.GetGames().Count > 0
                     ? "Choose a game at the top."
-                    : "There are no games here yet. Press the magnifying glass at the top to find and download some, or the button beside it to add one that you have.",
+                    : "There are no games here yet. Press the magnifying glass at the top to find and download some, or to open one that you have.",
                     colors.Info);
             }
         }
+
+        protected override bool CanType => runner is { IsBusy: false, IsFinished: false };
+
+        protected override bool WantsKey => runner is { WantsKey: true };
+
+        protected override void SendLine(string line) => runner!.Submit(line);
+
+        protected override void SendKey(string key) => runner!.Submit(key);
 
         public override void HandleInput(InputManager inputManager)
         {
@@ -83,7 +90,7 @@ namespace ZorkML.Android
             Map.SetMap(runner.Map);
 
             ShowTail();
-            AskForSave();
+            AskForSave(inputManager);
 
             // once it has ended, it can be chosen again
             if (runner.IsFinished && Bar.Games.Shown != null)
@@ -115,7 +122,8 @@ namespace ZorkML.Android
                 run.Style.HasFlag(ZTextStyle.Bold) ? colors.Heading : color)));
         }
 
-        /// <summary>Says at the end of the text if the game wants a key, or takes long.</summary>
+        /// <summary>Says at the end of the text if the game wants a key, or takes long. Otherwise the prompt is there, if there is
+        /// one.</summary>
         private void ShowTail()
         {
             if (!runner!.IsBusy)
@@ -127,23 +135,40 @@ namespace ZorkML.Android
                 busySince = DateTime.UtcNow;
             }
 
-            string tail = runner.IsFinished ? ""
+            string tail = "";
+            int cursor = -1;
+            UIColor color = colors.Info;
+
+            string message = runner.IsFinished ? ""
                         : runner.WantsKey ? KeyText
                         : runner.IsBusy && DateTime.UtcNow - busySince > ShortWait ? ThinkingText
                         : "";
 
-            if (tail == shownTail)
+            if (message.Length > 0)
+            {
+                tail = "\n" + message;
+            }
+            else if (Prompt != null && !runner.IsFinished)
+            {
+                tail = "\n" + Prompt.Text;
+                cursor = 1 + Prompt.Cursor;
+                color = colors.Player;
+            }
+
+            string shown = $"{tail}|{cursor}";
+
+            if (shown == shownTail)
             {
                 return;
             }
 
-            shownTail = tail;
+            shownTail = shown;
 
-            StoryConsole.SetTail(tail.Length == 0 ? null : [new ConsoleSegment("\n" + tail, colors.Info)]);
+            StoryConsole.SetTail(tail.Length == 0 ? null : [new ConsoleSegment(tail, color)], cursor);
         }
 
         /// <summary>Asks which file the game is to save to or to restore from, when it wants to know.</summary>
-        private void AskForSave()
+        private void AskForSave(InputManager inputManager)
         {
             if (askingName is { IsCompleted: true })
             {
@@ -156,16 +181,26 @@ namespace ZorkML.Android
                 Save(asked, name);
             }
 
-            if (saveQuestion != null || !runner!.TryTakeSaveQuestion(out SaveQuestion? question))
+            // Not while Enter is still down from the command: a dialog would take it for its own
+            if (saveQuestion != null || inputManager.IsKeyDown(InputKey.Enter) || !runner!.TryTakeSaveQuestion(out SaveQuestion? question))
             {
                 return;
             }
 
             if (question.Request.IsSaving)
             {
+                string suggested = Path.GetFileNameWithoutExtension(question.Request.SuggestedName);
+
+                if (Prompt != null)
+                {
+                    Layout.Current.ShowPopup(new TextDialog("Save as:", suggested, name => Save(question, name)));
+
+                    return;
+                }
+
                 saveQuestion = question;
 
-                askingName = Layout.Current.GetKeyboardInputAsync("Save as:", Path.GetFileNameWithoutExtension(question.Request.SuggestedName));
+                askingName = Layout.Current.GetKeyboardInputAsync("Save as:", suggested);
 
                 return;
             }

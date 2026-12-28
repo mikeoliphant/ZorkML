@@ -4,16 +4,27 @@ namespace ZorkML.UILayout
 {
     internal class Program
     {
+        // a usual phone, upright
+        private const int PhoneWidth = 411;
+        private const int PhoneHeight = 860;
+
         /// <summary>
-        /// Usage: ZorkML.UILayout [game] [--direct] [--cheat] [--model file] [--games folder]. The game is a story file, or
-        /// the name of one in the games folder, or the start of it; without one, the player chooses in the window.
+        /// Usage: ZorkML.UILayout [game] [--direct] [--cheat] [--model file] [--games folder] [--phone]. The game is a story file, or
+        /// the name of one in the games folder, or the start of it; without one, the player chooses in the window. With --phone, it's the app as on a phone, without the model.
         /// </summary>
         [STAThread]
         static void Main(string[] args)
         {
-            CommandLine commandLine = new(args, "--direct", "--cheat");
+            CommandLine commandLine = new(args, "--direct", "--cheat", "--phone");
             AppSettings settings = AppSettings.Load();
             GameLibrary library = new(commandLine.ValueOf("--games") ?? settings.GamesFolder);
+
+            if (commandLine.Has("--phone"))
+            {
+                RunPhone(commandLine, settings, library);
+
+                return;
+            }
 
             PlayOptions options = new(commandLine.Has("--direct"), commandLine.Has("--cheat"));
             ModelStore store = new(settings);
@@ -55,6 +66,47 @@ namespace ZorkML.UILayout
             window.Run();
 
             screen.Stop(TimeSpan.FromSeconds(5));
+        }
+
+        /// <summary>Runs the app as it is on a phone, in a window of that size.</summary>
+        private static void RunPhone(CommandLine commandLine, AppSettings settings, GameLibrary library)
+        {
+            PhoneLayout layout = new() { ImageAssembly = typeof(Program).Assembly };
+
+            using LayoutWindow window = new("ZorkML", PhoneWidth, PhoneHeight, layout);
+
+            string message = "";
+            string? storyPath = commandLine.Game is string name ? library.FindOne(name, out message) : null;
+
+            WindowPhone phone = new(layout);
+            PhoneApp app = new(phone, layout, settings, library, storyPath);
+
+            phone.App = app;
+            layout.Updating = phone.Update;
+
+            if (message.Length > 0 && storyPath == null)
+            {
+                layout.ShowContinuePopup(message);
+            }
+
+            app.Show();
+
+            window.Run();
+
+            app.Close();
+        }
+
+        /// <summary>A layout that says when it's updated.</summary>
+        private class PhoneLayout : GpuLayout
+        {
+            public Action? Updating { get; set; }
+
+            public override void Update(float secondsElapsed)
+            {
+                Updating?.Invoke();
+
+                base.Update(secondsElapsed);
+            }
         }
     }
 }

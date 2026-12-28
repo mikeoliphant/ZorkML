@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using ZorkML.Voice;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>
     /// The connection to the PC, which it keeps trying to get back when it's lost. Everything here is on threads of its own:
@@ -20,8 +20,8 @@ namespace ZorkML.Android
         private const int MaxWaitingAudio = 50;
 
         private readonly ClientParts parts;
-        private readonly Speaker? speaker;
-        private readonly StreamedSpeaker? pcSpeaker;
+        private readonly IPhoneVoice? speaker;
+        private readonly IStreamedVoice? pcSpeaker;
         private readonly ConcurrentQueue<(VoiceText Kind, ZText? Text)> texts = new();
         private readonly Channel<byte[]> audio =
             Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxWaitingAudio) { FullMode = BoundedChannelFullMode.DropOldest });
@@ -50,17 +50,27 @@ namespace ZorkML.Android
         }
 
         /// <summary>A client to play with.</summary>
-        /// <param name="speaker">The phone's own voice.</param>
-        /// <param name="pcSpeaker">Plays the PC's.</param>
-        public VoiceClient(Speaker speaker, StreamedSpeaker pcSpeaker)
+        /// <param name="speaker">The phone's own voice, or null to never hear it.</param>
+        /// <param name="pcSpeaker">Plays the PC's, or null to never hear that. Without either, <see cref="IsTyping"/> has to be
+        /// set: the PC would wait for something to be read.</param>
+        public VoiceClient(IPhoneVoice? speaker, IStreamedVoice? pcSpeaker)
         {
             parts = ClientParts.All;
 
             this.speaker = speaker;
             this.pcSpeaker = pcSpeaker;
 
-            speaker.Ended += number => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
-            pcSpeaker.Ended += number => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
+            if (speaker != null)
+            {
+                speaker.Ended += SendEnded;
+            }
+
+            if (pcSpeaker != null)
+            {
+                pcSpeaker.Ended += SendEnded;
+            }
+
+            void SendEnded(int number) => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.SpeechEnded, number));
         }
 
         /// <summary>Raised when there's a connection, with the address. On any thread.</summary>

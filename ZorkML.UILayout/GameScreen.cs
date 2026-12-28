@@ -17,11 +17,10 @@ namespace ZorkML.UILayout
     /// pauses at each screenful, and the next key only continues. What's said (<see cref="VoiceControl"/>) is shown as if it
     /// had been typed.
     /// <para>For other colors, everything is made again but the <see cref="ConsoleView"/> and the <see cref="MapView"/>,
-    /// which have what the player sees of the game (<see cref="SetLightMode"/>).</para>
+    /// which have what the player sees of the game (<see cref="UpdateColors"/>).</para>
     /// </remarks>
     public class GameScreen : VerticalStack
     {
-        private const string Prompt = "> ";
         private const string ThinkingText = "Thinking...";
         private const string KeyText = "Press a key";
         private const string HearingText = "...";
@@ -48,7 +47,7 @@ namespace ZorkML.UILayout
 
         private readonly ConsoleView console;
         private readonly MapView map;
-        private readonly CommandHistory history = new();
+        private readonly PromptLine prompt;
 
         // made again for other colors
         private GameList gameList;
@@ -58,6 +57,7 @@ namespace ZorkML.UILayout
         private HorizontalSplitPanel split;
 
         private GameColors colors;
+        private bool isLight;
 
         // the game text's fonts (Inter regular and italic, from our image sheets; see the project file)
         private readonly UIFont gameFont;
@@ -65,10 +65,6 @@ namespace ZorkML.UILayout
 
         // one for each game played: a new one is started when another game is chosen
         private GameRunner runner = new();
-
-        // the line being typed, and where in it the cursor is
-        private string input = "";
-        private int cursor;
 
         // whether this game's runner can take speech
         private bool isSpeechEnabled;
@@ -102,6 +98,21 @@ namespace ZorkML.UILayout
             {
                 Margin = new LayoutPadding(8, 4),
                 TextFont = gameFont,
+            };
+
+            prompt = new PromptLine(console)
+            {
+                CanType = () => !runner.IsFinished && !runner.IsBusy,
+                WantsKey = () => runner.WantsKey,
+                SendKey = key => runner.Submit(key),
+                SendLine = line =>
+                {
+                    voice.StopReading();
+
+                    ShowPlayerLine(line);
+
+                    runner.Submit(line);
+                },
             };
 
             map = new MapView
@@ -140,12 +151,14 @@ namespace ZorkML.UILayout
             string? shownGame = gameList?.Shown;
             float? share = split?.Share;
 
-            ThemeColors themeColors = settings.IsLightMode ? ThemeColors.Light : ThemeColors.Dark;
+            isLight = IsLightWanted;
+
+            ThemeColors themeColors = isLight ? ThemeColors.Light : ThemeColors.Dark;
 
             // first: what's made below takes them
             themeColors.ApplyTo(theme);
 
-            colors = GameColors.For(themeColors, settings.IsLightMode);
+            colors = GameColors.For(themeColors, isLight);
 
             BackgroundColor = theme.Background;
 
@@ -173,12 +186,6 @@ namespace ZorkML.UILayout
             gameList.ShowGame(shownGame);
             gameList.SelectAction = () => ChangeGame(gameList.Value);
             bar.Children.Add(gameList);
-
-            bar.Children.Add(new ImageButton(Icons.FileOpen)
-            {
-                ToolTip = "Open a game from another folder",
-                ClickAction = OpenGame,
-            });
 
             bar.Children.Add(new ImageButton(Icons.Folder)
             {
@@ -269,12 +276,25 @@ namespace ZorkML.UILayout
             console.SetScrollBar(scrollBar.ScrollBar);
         }
 
-        /// <summary>Changes to light or dark colors, with the settings still open.</summary>
-        private void SetLightMode(bool isLight)
+        private bool IsLightWanted => settings.Theme == AppTheme.System ? SystemTheme.IsLight : settings.Theme == AppTheme.Light;
+
+        /// <summary>Changes to other colors, with the settings still open.</summary>
+        private void SetTheme(AppTheme theme)
+        {
+            settings.Theme = theme;
+
+            UpdateColors();
+
+            SaveSettings();
+
+            // the old one has the old colors
+            ShowSettings();
+        }
+
+        /// <summary>Changes to the colors that are wanted now.</summary>
+        private void UpdateColors()
         {
             GameColors before = colors;
-
-            settings.IsLightMode = isLight;
 
             Build(gameList.Library);
 
@@ -293,15 +313,10 @@ namespace ZorkML.UILayout
             UpdateTail();
 
             Layout.Current.UpdateLayout();
-
-            SaveSettings();
-
-            // the old one has the old colors
-            ShowSettings();
         }
 
         private void ShowSettings() => Layout.Current.ShowPopup(
-            new SettingsDialog(settings, voice, store, downloads, gameList.Library.Folder, SetGamesFolder, SetLightMode, UseModel,
+            new SettingsDialog(settings, voice, store, downloads, gameList.Library.Folder, SetGamesFolder, SetTheme, UseModel,
                                SaveSettings));
 
         /// <summary>Uses a model that wasn't there before, or is another one now.</summary>
@@ -334,7 +349,7 @@ namespace ZorkML.UILayout
         private string WelcomeText => gameList.Library.GetGames().Count > 0
             ? "Choose a game at the top."
             : $"There are no games in {gameList.Library.Folder}. Press \"Find Games\" at the top to download one, " +
-              "put story files (such as .z3 or .z5) there, or use the button beside the list to open one from another folder.";
+              "or to open a story file (such as .z3 or .z5) that you have.";
 
         /// <summary>Leaves the game being played, if any, and starts another one.</summary>
         public void StartGame(string storyPath)
@@ -347,8 +362,7 @@ namespace ZorkML.UILayout
             voice.StopReading();
             isSpeechEnabled = false;
 
-            input = "";
-            cursor = 0;
+            prompt.Clear();
 
             console.Clear();
             gameList.ShowGame(storyPath);
@@ -450,7 +464,7 @@ namespace ZorkML.UILayout
         private void OpenGameFolder() =>
             Layout.Current.OpenExternal(gameList.Shown is string path ? Path.GetDirectoryName(path)! : gameList.Library.Folder);
 
-        private void FindGames() => Layout.Current.ShowPopup(new FindGamesDialog(ifdb, gameList.Library, ChangeGame));
+        private void FindGames() => Layout.Current.ShowPopup(new FindGamesDialog(ifdb, gameList.Library, ChangeGame, OpenGame));
 
         /// <summary>Starts a game that the player chose, after asking if that loses something.</summary>
         private void ChangeGame(string storyPath) => AskToLeave(() => StartGame(storyPath));
@@ -569,6 +583,12 @@ namespace ZorkML.UILayout
 
         public override void HandleInput(InputManager inputManager)
         {
+            // not under a dialog, which has the old ones
+            if (isLight != IsLightWanted && Layout.Current.ActiveUIElement == this)
+            {
+                UpdateColors();
+            }
+
             UpdateVoice();
 
             while (runner.TryTakeOutput(out OutputEntry entry))
@@ -601,7 +621,12 @@ namespace ZorkML.UILayout
                 gameList.ShowGame(null);
             }
 
-            HandleEditingKeys(inputManager);
+            if (inputManager.WasPressed("Cancel"))
+            {
+                voice.StopReading();
+            }
+
+            prompt.HandleKeys(inputManager);
 
             base.HandleInput(inputManager);
 
@@ -657,177 +682,21 @@ namespace ZorkML.UILayout
         {
             voice.NoteTyping();
 
-            // control characters (backspace, enter and so on) come as keys, in HandleEditingKeys
-            if (char.IsControl(c))
-            {
-                return true;
-            }
-
-            // first, whatever the game is doing: its last text can be long too
-            if (console.IsPaused)
-            {
-                console.Continue();
-
-                return true;
-            }
-
-            if (runner.IsFinished || runner.IsBusy)
-            {
-                return true;
-            }
-
-            // a single key goes at once
-            if (runner.WantsKey)
-            {
-                console.MarkRead();
-
-                runner.Submit(c.ToString());
-
-                return true;
-            }
-
-            if (!gameFont.HasGlyph(c))
-            {
-                return true;
-            }
-
-            input = input.Insert(cursor, c.ToString());
-            cursor++;
-
-            console.MarkRead();
-            console.ScrollToEnd();
+            prompt.HandleText(c);
 
             return true;
-        }
-
-        // Editing the line at the prompt: the cursor keys, Home and End, Backspace and Delete, Up and Down for the
-        // lines entered before, and Enter. Home and End come first: on a Mac they're also Cmd with Left and Right
-        private void HandleEditingKeys(InputManager inputManager)
-        {
-            if (inputManager.WasPressed("Cancel"))
-            {
-                voice.StopReading();
-            }
-
-            if (console.IsPaused)
-            {
-                // Enter (others come as text)
-                if (inputManager.WasPressed("TextEnter"))
-                {
-                    console.Continue();
-                }
-
-                return;
-            }
-
-            if (runner.IsFinished || runner.IsBusy)
-            {
-                return;
-            }
-
-            if (runner.WantsKey)
-            {
-                // Enter as the key (others come as text)
-                if (inputManager.WasPressed("TextEnter"))
-                {
-                    console.MarkRead();
-
-                    runner.Submit("");
-                }
-
-                return;
-            }
-
-            if (inputManager.WasPressed("TextEnter"))
-            {
-                SubmitInput();
-            }
-            else if (inputManager.WasPressed("TextHome"))
-            {
-                cursor = 0;
-            }
-            else if (inputManager.WasPressed("TextEnd"))
-            {
-                cursor = input.Length;
-            }
-            else if (inputManager.WasPressed("TextLeft"))
-            {
-                cursor = Math.Max(0, cursor - 1);
-            }
-            else if (inputManager.WasPressed("TextRight"))
-            {
-                cursor = Math.Min(input.Length, cursor + 1);
-            }
-            else if (inputManager.WasPressed("TextDelete"))
-            {
-                if (cursor > 0)
-                {
-                    input = input.Remove(cursor - 1, 1);
-                    cursor--;
-                }
-            }
-            else if (inputManager.WasPressed("TextDeleteForward"))
-            {
-                if (cursor < input.Length)
-                {
-                    input = input.Remove(cursor, 1);
-                }
-            }
-            else if (inputManager.WasPressed("NavUp"))
-            {
-                SetInput(history.Previous(input));
-            }
-            else if (inputManager.WasPressed("NavDown"))
-            {
-                SetInput(history.Next());
-            }
-        }
-
-        private void SetInput(string? text)
-        {
-            if (text == null)
-            {
-                return;
-            }
-
-            input = text;
-            cursor = text.Length;
-
-            console.MarkRead();
-            console.ScrollToEnd();
-        }
-
-        private void SubmitInput()
-        {
-            string line = input.Trim();
-
-            input = "";
-            cursor = 0;
-
-            console.ScrollToEnd();
-
-            if (line.Length == 0)
-            {
-                return;
-            }
-
-            voice.StopReading();
-
-            ShowPlayerLine(line);
-
-            runner.Submit(line);
         }
 
         /// <summary>Adds a line of the player's as it looked at the prompt.</summary>
         private void ShowPlayerLine(string line)
         {
-            history.Add(line);
+            prompt.Remember(line);
 
             console.AddText("", colors.Game);
 
             // a long answer pauses with the line at the top
             console.MarkRead();
-            console.AddText(Prompt + line, colors.Player);
+            console.AddText(PromptLine.Prompt + line, colors.Player);
         }
 
         /// <summary>
@@ -849,15 +718,15 @@ namespace ZorkML.UILayout
                 text = "\n" + (runner.IsBusy ? ThinkingText : KeyText);
                 color = colors.Info;
             }
-            else if (voice.IsHearing && input.Length == 0)
+            else if (voice.IsHearing && prompt.IsEmpty)
             {
-                text = "\n" + Prompt + HearingText;
+                text = "\n" + PromptLine.Prompt + HearingText;
                 color = colors.Info;
             }
             else
             {
-                text = "\n" + Prompt + input;
-                at = 1 + Prompt.Length + cursor;
+                text = "\n" + prompt.Text;
+                at = 1 + prompt.Cursor;
             }
 
             string shown = $"{text}|{at}";

@@ -19,7 +19,7 @@ ZorkML has cross-platform support for Windows, Linux, and macOS.
 - When the game doesn't understand a command, the LLM suggests one that it would
 - Automatic mapping
 - Can also be used as a plain interpreter, with no LLM
-- Runs in a window of its own, with light or dark colors, or in a console (without the map)
+- Runs in a window of its own, with dark or light colors, or in a console (without the map)
 - Play by voice, at the PC or from the couch with an Android phone (experimental), and the map on your Android TV
 
 # How the LLM is used
@@ -118,12 +118,13 @@ If you built it yourself, start it from the ZorkML folder:
 dotnet run -c Release --project ZorkML.UILayout
 ```
 
-Choose a game from the list at the top. The button next to it opens one from another folder, and asks if you want to add it to your games, unless it is there already. If you do, it is copied to your games folder, with any saves it has.
+Choose a game from the list at the top. To play one from another folder, press "Open a File..." in Find Games. It asks if you want to add it to your games, unless it is there already. If you do, it is copied to your games folder, with any saves it has.
 
 You can also start a game directly, by adding its name after `--` (or after the name of the downloaded program). The start of the name is enough (`-- enchanter`), and the path of a story file works too.
 
 Options, which also go after `--`:
 
+- `--phone`: the app [as it is on a phone](#on-a-phone), in a window of that size. You type at the prompt, and it doesn't listen or speak
 - `--direct`: play without the LLM
 - `--model <file>`: use another LLM this time
 - `--games <folder>`: use another games folder this time
@@ -172,7 +173,7 @@ It uses your system's default sound output and microphone. To change that, press
 
 ## On a phone
 
-The Android app plays games on the phone itself, by typing and without a language model. The bar at the top is like the window's: the list of your games, Find Games, a button to add a story file (or a zip with one) from the phone, the map, and the settings. The game continues where you left it, also after Android has closed the app. `undo` can't go back further than that.
+The Android app plays games on the phone itself, by typing and without a language model. The bar at the top is like the window's: the list of your games, Find Games, the map, and the settings. "Open a File..." in Find Games adds a story file, or a zip with one, from the phone. Tap the text to close the keyboard, and the text box to open it again. The game continues where you left it, also after Android has closed the app. `undo` can't go back further than that.
 
 The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
 
@@ -184,7 +185,7 @@ Uninstalling the app deletes its games and saves.
 
 ### Playing from your PC
 
-With "Play from PC..." in the list of games, the game runs on your PC, with the language model, and the phone or tablet is its microphone, speaker and screen. Pocket TTS and Kokoro are optional here: without them, the phone reads with its own.
+With "Play from PC...", at the top of the list of games, the game runs on your PC, with the language model, and the phone or tablet is its microphone, speaker and screen. Pocket TTS and Kokoro are optional here: without them, the phone reads with its own.
 
 Start the server, and allow it through the firewall when asked:
 

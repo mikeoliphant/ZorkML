@@ -35,11 +35,11 @@ namespace ZorkML.UILayout
 
         /// <param name="gamesFolder">The games folder now. It can be another one than in the settings, for one run.</param>
         /// <param name="setGamesFolder">Changes to another games folder, and remembers it; null for the default one.</param>
-        /// <param name="setLightMode">Changes to light or dark colors, remembers it, and shows the settings again in them.</param>
+        /// <param name="setTheme">Changes to other colors, remembers them, and shows the settings again in them.</param>
         /// <param name="useModel">Uses a model that the player chose the file of, and saves the settings.</param>
         /// <param name="save">Saves the settings.</param>
         public SettingsDialog(AppSettings settings, VoiceControl voice, ModelStore store, ModelDownloads downloads,
-                              string gamesFolder, Action<string?> setGamesFolder, Action<bool> setLightMode,
+                              string gamesFolder, Action<string?> setGamesFolder, Action<AppTheme> setTheme,
                               Action<ModelKind> useModel, Action save)
         {
             this.settings = settings;
@@ -65,11 +65,7 @@ namespace ZorkML.UILayout
             rows.Children.Add(folderRow);
             rows.Children.Add(note);
 
-            // neither is "on"
-            TextToggleButton mode = new("Light", "Dark", highlightOn: false);
-
-            mode.SetPressed(settings.IsLightMode);
-            mode.ClickAction = () =>
+            rows.Children.Add(CreateRow("Theme:", new ThemeList(settings.Theme, theme =>
             {
                 // a path typed but not entered would be gone
                 ApplyFolder();
@@ -77,9 +73,8 @@ namespace ZorkML.UILayout
 
                 Exit();
 
-                setLightMode(mode.IsPressed);
-            };
-            rows.Children.Add(CreateRow("Colors:", mode));
+                setTheme(theme);
+            })));
 
             narrators = new DropDown<string>
             {

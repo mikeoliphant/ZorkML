@@ -1,7 +1,7 @@
 using UILayout;
 using ZorkML.Voice;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>How the text is read. Every change counts at once, so that it can be tried out during a game.</summary>
     public class VoiceDialog : InputDialog

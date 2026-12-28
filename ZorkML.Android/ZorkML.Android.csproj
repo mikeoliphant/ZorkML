@@ -41,6 +41,10 @@
     <Compile Include="..\ZorkML.Voice\SpeechText.cs" Link="SpeechText.cs" />
     <Compile Include="..\ZorkML.Voice\SpokenLine.cs" Link="SpokenLine.cs" />
     <Compile Include="..\ZorkML.Voice\Vocabulary.cs" Link="Vocabulary.cs" />
+    <Compile Include="..\ZorkML.UILayout\Phone\*.cs" LinkBase="Phone" />
+    <Compile Include="..\ZorkML.UILayout\CommandHistory.cs" Link="CommandHistory.cs" />
+    <Compile Include="..\ZorkML.UILayout\PromptLine.cs" Link="PromptLine.cs" />
+    <Compile Include="..\ZorkML.UILayout\ThemeList.cs" Link="ThemeList.cs" />
     <Compile Include="..\ZorkML.UILayout\GameList.cs" Link="GameList.cs" />
     <Compile Include="..\ZorkML.UILayout\GameRunner.cs" Link="GameRunner.cs" />
     <Compile Include="..\ZorkML.UILayout\FindGamesDialog.cs" Link="FindGamesDialog.cs" />

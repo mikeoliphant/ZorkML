@@ -1,7 +1,6 @@
 using UILayout;
-using ZorkML.UILayout;
 
-namespace ZorkML.Android
+namespace ZorkML.UILayout
 {
     /// <summary>Asks which of the game's saves to go back to, the newest first.</summary>
     public class RestoreDialog : InputDialog
