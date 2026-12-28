@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 using AudioCpp;
-using ZorkML.Speech;
+using ZorkML.Narration;
 
 namespace ZorkML.Voice
 {

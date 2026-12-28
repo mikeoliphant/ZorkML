@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using System.Threading.Channels;
+
 using AudioIOSharp;
-using ZorkML.Speech;
+using ZorkML.Narration;
+using ZorkML.Recognition;
 using ZorkML.UI;
 using ZorkML.Voice;
+using ZorkML.Whisper;
 
 namespace ZorkML.Desktop
 {
@@ -23,33 +25,22 @@ namespace ZorkML.Desktop
         private readonly AudioSettings audioSettings;
         private readonly SoundDevice device = new();
         private readonly SwitchableVoice voice;
-        private readonly VoiceLink talk;
+        private readonly AloudReader reader;
+        private readonly Listener listener = new();
 
         private readonly ConcurrentQueue<string> messages = new();
-        private readonly ConcurrentQueue<HeardText> heardTexts = new();
-        private readonly Channel<(string Text, int Turn)> toRead = Channel.CreateUnbounded<(string, int)>();
-        private readonly Channel<(Utterance Utterance, string SpokenText)> toRecognize = Channel.CreateUnbounded<(Utterance, string)>();
 
         // held while the models and the device are changed to what's wanted
         private readonly SemaphoreSlim updating = new(1);
 
         private AudioEngine? engine;
         private EngineUse engineUse;
-        // held while recognizing, so that the recognizer isn't gone in the middle of it
-        private readonly SemaphoreSlim recognizing = new(1);
-
-        private volatile IRecognizer? recognizer;
         private string? recognizerPath;
 
+        private volatile VoiceSettings voiceSettings;
 
-        private volatile bool isReading;
-        private volatile bool isListening;
         private volatile bool isChoosingAudio;
-        private volatile bool isRecognizing;
         private volatile bool isClosed;
-
-        // counts up when what's waiting to be read isn't wanted any more
-        private volatile int turn;
 
         private long lastTyped;
 
@@ -63,11 +54,15 @@ namespace ZorkML.Desktop
 
             audioSettings = AudioSettings.Load(AudioSettingsPath, messages.Enqueue);
 
-            talk = new VoiceLink(device, VoiceSettings.Of(settings, VoiceModels.OnPC)) { Voice = voice };
-            talk.Heard += OnHeard;
+            voiceSettings = VoiceSettings.Of(settings, VoiceModels.OnPC);
 
-            _ = Task.Run(ReadAsync);
-            _ = Task.Run(RecognizeAsync);
+            reader = new AloudReader(device, voiceSettings.Reading) { Voice = voice, GetReadyAsync = WaitForUpdateAsync };
+            reader.Failed += messages.Enqueue;
+
+            listener.IsAppSpeaking = () => reader.IsSpeaking;
+            listener.SpokenTexts = () => reader.SpokenTexts;
+            listener.WhyIgnored = utterance => IsFromTyping(utterance) ? "typing" : null;
+            listener.Failed += messages.Enqueue;
         }
 
         // what the engine is running for
@@ -79,18 +74,23 @@ namespace ZorkML.Desktop
             Choosing,
         }
 
-        public bool IsReading => isReading;
+        public bool IsReading => reader.IsOn;
 
-        public bool IsListening => isListening;
+        public bool IsListening => listener.IsOn;
 
-        /// <summary>True while the player is saying something, and until it's known what.</summary>
-        public bool IsHearing => isListening && (talk.IsHearing || isRecognizing);
+        public bool IsHearing => listener.IsHearing;
 
-        // asks the one there is then: the player can change the model
-        public Func<string, bool>? IsUsualWord => recognizer == null ? null : word => recognizer?.IsUsualWord(word) != false;
+        public bool IsRecognizing => listener.IsRecognizing;
 
-        /// <summary>What the recognizer should know of the game.</summary>
-        public Func<RecognizerHints> Hints { get; set; } = () => RecognizerHints.None;
+        public Func<string, bool>? IsUsualWord => listener.IsUsualWord;
+
+        public bool UsesCurrentWords => listener.UsesCurrentWords;
+
+        public Func<RecognizerHints> Hints
+        {
+            get => listener.Hints;
+            set => listener.Hints = value;
+        }
 
         private static string AudioSettingsPath => Path.Combine(Path.GetDirectoryName(AppSettings.FilePath)!, "audio.json");
 
@@ -100,19 +100,14 @@ namespace ZorkML.Desktop
 
         public void SetReading(bool isOn)
         {
-            isReading = isOn;
-
-            if (!isOn)
-            {
-                StopReading();
-            }
+            reader.IsOn = isOn;
 
             _ = UpdateAsync();
         }
 
         public void SetListening(bool isOn)
         {
-            isListening = isOn;
+            listener.IsOn = isOn;
 
             _ = UpdateAsync();
         }
@@ -130,11 +125,11 @@ namespace ZorkML.Desktop
             // they went off when there was no model
             if (kind == ModelKind.Whisper)
             {
-                isListening |= settings.IsListening;
+                listener.IsOn |= settings.IsListening;
             }
             else if (kind == VoiceModels.KindOf(ModelOf(settings)))
             {
-                isReading |= settings.IsReadingAloud;
+                reader.IsOn |= settings.IsReadingAloud;
             }
 
             ApplySettings();
@@ -143,32 +138,23 @@ namespace ZorkML.Desktop
         /// <summary>Changes to how the settings say to read. Another speech model is loaded first.</summary>
         public void ApplySettings()
         {
-            talk.Settings = VoiceSettings.Of(settings, VoiceModels.OnPC);
+            voiceSettings = VoiceSettings.Of(settings, VoiceModels.OnPC);
 
             _ = UpdateAsync();
         }
 
         /// <summary>Reads something, after what's being read already.</summary>
-        public void Read(string text)
-        {
-            if (isReading)
-            {
-                toRead.Writer.TryWrite((text, turn));
-            }
-        }
+        public void Read(string text) => reader.Read(text);
 
         /// <summary>Stops reading, also what's still waiting.</summary>
-        public void StopReading()
-        {
-            Interlocked.Increment(ref turn);
-
-            talk.StopSpeaking();
-        }
+        public void StopReading() => reader.StopReading();
 
         /// <summary>Says that the player is typing: the microphone hears that, and it's not speech.</summary>
         public void NoteTyping() => Interlocked.Exchange(ref lastTyped, Environment.TickCount64);
 
-        public bool TryTakeHeard([NotNullWhen(true)] out HeardText? heard) => heardTexts.TryDequeue(out heard);
+        public bool TryTakeHeard([NotNullWhen(true)] out HeardText? heard) => listener.TryTakeHeard(out heard);
+
+        public bool TryTakeUnheard([NotNullWhen(true)] out UnheardSound? sound) => listener.TryTakeUnheard(out sound);
 
         /// <summary>Something to tell the player, such as what's missing.</summary>
         public bool TryTakeMessage([NotNullWhen(true)] out string? message) => messages.TryDequeue(out message);
@@ -201,6 +187,12 @@ namespace ZorkML.Desktop
             _ = UpdateAsync();
         }
 
+        /// <summary>While the voice is loading, there's a text to wait for it.</summary>
+        private async Task WaitForUpdateAsync()
+        {
+            await updating.WaitAsync();
+            updating.Release();
+        }
 
         /// <summary>Loads the models and opens the device, as needed for what's on now.</summary>
         private async Task UpdateAsync()
@@ -211,16 +203,15 @@ namespace ZorkML.Desktop
             {
                 await Task.Run(async () =>
                 {
-                    if (isReading && !voice.IsFor(talk.Settings))
+                    if (reader.IsOn)
                     {
-                        // if it fails, there may still be the one before
-                        isReading &= TryLoad("the voice", () => voice.Load(talk.Settings, talk.ChangeVoice)) || voice.IsLoaded;
+                        UpdateVoice(voiceSettings);
                     }
 
-                    if (isListening && (recognizer == null || models.Find(ModelKind.Whisper) != recognizerPath))
+                    if (listener.IsOn && (!listener.HasRecognizer || models.Find(ModelKind.Whisper) != recognizerPath))
                     {
                         // as with the voice
-                        isListening &= TryLoad("the speech recognizer", LoadRecognizer) || recognizer != null;
+                        listener.IsOn &= TryLoad("the speech recognizer", LoadRecognizer) || listener.HasRecognizer;
                     }
 
                     await UpdateEngineAsync();
@@ -234,6 +225,21 @@ namespace ZorkML.Desktop
             {
                 updating.Release();
             }
+        }
+
+        /// <summary>Reads as the settings say, with another model if it's to be one.</summary>
+        private void UpdateVoice(VoiceSettings wanted)
+        {
+            if (!voice.IsFor(wanted) &&
+                !TryLoad("the voice", () => voice.Load(wanted, () => reader.ChangeVoice(wanted.Reading))))
+            {
+                // there may still be the one before
+                reader.IsOn &= voice.IsLoaded;
+
+                return;
+            }
+
+            reader.Settings = wanted.Reading;
         }
 
         private bool TryLoad(string what, Action load)
@@ -261,30 +267,17 @@ namespace ZorkML.Desktop
                 throw new FileNotFoundException("There's no Whisper model to listen with yet. You can download it in the settings.");
             }
 
-            WhisperRecognizer next = new(path);
+            listener.SetRecognizer(new WhisperRecognizer(path));
 
-
-            recognizing.Wait();
-
-            try
-            {
-                recognizer?.Dispose();
-
-                recognizer = next;
-                recognizerPath = path;
-            }
-            finally
-            {
-                recognizing.Release();
-            }
+            recognizerPath = path;
         }
 
         private async Task UpdateEngineAsync()
         {
             EngineUse use = isClosed ? EngineUse.None
                           : isChoosingAudio ? EngineUse.Choosing
-                          : isListening ? EngineUse.Listening
-                          : isReading ? EngineUse.Reading
+                          : listener.IsOn ? EngineUse.Listening
+                          : reader.IsOn ? EngineUse.Reading
                           : EngineUse.None;
 
             if (use == engineUse)
@@ -340,91 +333,26 @@ namespace ZorkML.Desktop
 
             if (use == EngineUse.Listening)
             {
-                device.StartListening(samples => talk.Listen(samples));
+                device.StartListening(samples => listener.Listen(samples));
             }
         }
 
-        private void OnHeard(Utterance utterance)
+        /// <summary>Whether it's the keys that were heard.</summary>
+        private bool IsFromTyping(Utterance utterance)
         {
             TimeSpan length = TimeSpan.FromSeconds((double)utterance.Samples.Length / SpeechAudio.SampleRate);
             double sinceTyped = Environment.TickCount64 - Interlocked.Read(ref lastTyped);
-            bool wasTyping = sinceTyped < (length - BeforeSpeech).TotalMilliseconds;
 
-            // the keys
-            if (wasTyping)
-            {
-                return;
-            }
-
-            toRecognize.Writer.TryWrite((utterance, talk.SpokenText));
+            return sinceTyped < (length - BeforeSpeech).TotalMilliseconds;
         }
 
-        private async Task RecognizeAsync()
-        {
-            await foreach ((Utterance utterance, string spokenText) in toRecognize.Reader.ReadAllAsync())
-            {
-                if (!isListening || recognizer == null)
-                {
-                    continue;
-                }
-
-                await recognizing.WaitAsync();
-
-                isRecognizing = true;
-
-                try
-                {
-                    string text = await recognizer.RecognizeAsync(utterance.Samples, Hints());
-
-                    if (!utterance.WhileSpeaking || !OwnVoice.IsHeardIn(text, spokenText))
-                    {
-                        heardTexts.Enqueue(new HeardText(text, utterance.WhileSpeaking, () => talk.LearnVoice(utterance)));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    messages.Enqueue($"The speech recognizer failed: {ex.Message}");
-                }
-                finally
-                {
-                    isRecognizing = false;
-
-                    recognizing.Release();
-                }
-            }
-        }
-
-        private async Task ReadAsync()
-        {
-            await foreach ((string text, int textTurn) in toRead.Reader.ReadAllAsync())
-            {
-                // while the voice is loading, there's a text to wait for it
-                await updating.WaitAsync();
-                updating.Release();
-
-                bool isWanted() => isReading && textTurn == turn && !isClosed;
-
-                if (!isWanted())
-                {
-                    continue;
-                }
-
-                try
-                {
-                    await talk.SayAsync(text, isWanted);
-                }
-                catch (Exception ex)
-                {
-                    messages.Enqueue($"The voice failed: {ex.Message}");
-                }
-            }
-        }
 
         public void Dispose()
         {
             isClosed = true;
 
-            StopReading();
+            reader.StopReading();
+            reader.Close();
 
             // the models are left to the end of the process: they may be busy
             UpdateAsync().Wait(TimeSpan.FromSeconds(5));

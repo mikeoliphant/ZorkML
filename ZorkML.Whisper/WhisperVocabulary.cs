@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace ZorkML.Voice
+namespace ZorkML.Whisper
 {
     /// <summary>
     /// The words that Whisper writes in one piece, from its model. Those are the usual ones: it puts others together from

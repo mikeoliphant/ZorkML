@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace ZorkML.Speech
+namespace ZorkML.Narration
 {
     /// <summary>
     /// Reads texts with an <see cref="IVoice"/>, one at a time: a sentence is made while the ones before it are played. When the
@@ -8,7 +8,7 @@ namespace ZorkML.Speech
     /// </summary>
     public class SpeechMaker(ISpeaker speaker)
     {
-        // A heading, such as a room's name, stands out by these: the voice can't be told to emphasize something
+        // A heading stands out by these: the voice can't be told to emphasize something
         private const float HeadingGain = 1.4f;
         private const float PauseBeforeHeading = 0.4f;
         private const float PauseAfterHeading = 0.8f;
@@ -34,7 +34,7 @@ namespace ZorkML.Speech
         private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(20);
 
         // set from other threads; the rest belongs to the one that speaks
-        private volatile VoiceSettings settings = new();
+        private volatile ReadingSettings settings = new();
         private volatile bool isVoiceChanged;
 
         // how long the voice takes before the first sound, for each letter of a text; 0 until it's known
@@ -63,13 +63,12 @@ namespace ZorkML.Speech
         private record Place(int PartIndex, string Rest, double SoundEnd);
 
         /// <summary>How to read. Another narrator is heard from the next sentence on, the rest when it's made.</summary>
-        public VoiceSettings Settings
+        public ReadingSettings Settings
         {
             get => settings;
             set
             {
-                // with another model, it's ChangeVoice that says when that's there
-                bool isOtherNarrator = value.Model == settings.Model && value.Narrator != settings.Narrator;
+                bool isOtherNarrator = value.Narrator != settings.Narrator;
 
                 settings = value;
 
@@ -81,8 +80,11 @@ namespace ZorkML.Speech
         }
 
         /// <summary>Says that the voice speaks with another model now, to have it heard from the next sentence on.</summary>
-        public void ChangeVoice()
+        /// <param name="newSettings">How to read with that one.</param>
+        public void ChangeVoice(ReadingSettings newSettings)
         {
+            settings = newSettings;
+
             // it's as fast as it is
             secondsPerLetter = 0;
 

@@ -1,3 +1,5 @@
+using ZorkML.Narration;
+
 namespace ZorkML
 {
     /// <summary>The speech models there are to read with.</summary>
@@ -24,6 +26,9 @@ namespace ZorkML
 
         /// <summary>Whether the model runs on the phone, also when a PC plays the game.</summary>
         public bool IsPhonesOwn => Model == VoiceModel.Android;
+
+        /// <summary>The part of it that whatever reads the text has to know.</summary>
+        public ReadingSettings Reading => new(Narrator, IsJoined);
 
         /// <summary>What the app's settings say about a game that's played on this device.</summary>
         /// <param name="models">The models it has. The first is the default.</param>

@@ -1,11 +1,12 @@
 using AudioDsp;
 using AudioIOSharp;
-using ZorkML.Speech;
+using ZorkML.Narration;
+using ZorkML.Recognition;
 
 namespace ZorkML.Desktop
 {
     /// <summary>
-    /// This PC's speakers and microphone, for a <see cref="VoiceLink"/>: runs on an <see cref="AudioEngine"/>, and converts
+    /// This PC's speakers and microphone: runs on an <see cref="AudioEngine"/>, and converts
     /// between its sample rate and those of the speech models.
     /// </summary>
     public class SoundDevice : IAudioClient, ISpeaker

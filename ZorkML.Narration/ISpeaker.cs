@@ -1,4 +1,4 @@
-namespace ZorkML.Speech
+namespace ZorkML.Narration
 {
     /// <summary>What speech is played on: the phone, or this PC. Each text that's said has a number, counting up.</summary>
     public interface ISpeaker

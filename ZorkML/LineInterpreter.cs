@@ -1,3 +1,5 @@
+using ZorkML.Recognition;
+
 namespace ZorkML
 {
     /// <summary>
@@ -10,11 +12,14 @@ namespace ZorkML
         private readonly ShadowGame shadow;
         private readonly Shortcuts shortcuts;
         private readonly GameWords words;
+        private readonly bool usesCurrentWords;
 
         /// <param name="isUsualWord">Whether the recognizer knows a word well, and is likely to get it right.</param>
-        public LineInterpreter(ZGame game, string storyPath, Func<string, bool> isUsualWord)
+        /// <param name="usesCurrentWords">Whether the recognizer uses the words for what's in the room and carried.</param>
+        public LineInterpreter(ZGame game, string storyPath, Func<string, bool> isUsualWord, bool usesCurrentWords)
         {
             this.game = game;
+            this.usesCurrentWords = usesCurrentWords;
 
             GameDictionary dictionary = new(game);
 
@@ -24,10 +29,18 @@ namespace ZorkML
         }
 
         /// <summary>What the recognizer should know, as of now.</summary>
-        public RecognizerHints Hints => words.Hints;
+        public async Task<RecognizerHints> GetHintsAsync()
+        {
+            if (usesCurrentWords)
+            {
+                await LookAroundAsync();
+            }
 
-        /// <summary>Finds out what's in the room and carried now, for the hints. No time passes in the game.</summary>
-        public async Task LookAroundAsync()
+            return words.Hints;
+        }
+
+        /// <summary>Finds out what's in the room and carried now. No time passes in the game.</summary>
+        private async Task LookAroundAsync()
         {
             string text = "";
 

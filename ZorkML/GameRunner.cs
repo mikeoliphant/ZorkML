@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
+using ZorkML.Narration;
+using ZorkML.Recognition;
 
 namespace ZorkML
 {
@@ -99,8 +101,9 @@ namespace ZorkML
         /// <param name="Rejected">For something that was said: called if nothing comes of it.</param>
         /// <param name="Details">For something that was said: how it was recognized, to show to a developer.</param>
         /// <param name="IsUsualWord">Not a line: from now on, there can be speech.</param>
+        /// <param name="UsesCurrentWords">With <paramref name="IsUsualWord"/>, as in <see cref="EnableSpeech"/>.</param>
         private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false, Action? Rejected = null,
-            string Details = "", Func<string, bool>? IsUsualWord = null);
+            string Details = "", Func<string, bool>? IsUsualWord = null, bool UsesCurrentWords = false);
 
         /// <summary>Whether the output says what's made of the player's lines: what was heard, corrected, and sent in other words. Can be
         /// changed at any time.</summary>
@@ -216,8 +219,9 @@ namespace ZorkML
 
         /// <summary>Gets ready for <see cref="SubmitSpeech"/>, which needs it.</summary>
         /// <param name="isUsualWord">Whether the recognizer knows a word well, and is likely to get it right.</param>
-        public void EnableSpeech(Func<string, bool> isUsualWord) =>
-            input.Writer.TryWrite(new PlayerInput("", IsUsualWord: isUsualWord));
+        /// <param name="usesCurrentWords">Whether the recognizer uses the words for what's in the room and carried.</param>
+        public void EnableSpeech(Func<string, bool> isUsualWord, bool usesCurrentWords) =>
+            input.Writer.TryWrite(new PlayerInput("", IsUsualWord: isUsualWord, UsesCurrentWords: usesCurrentWords));
 
         /// <summary>
         /// Queues something the player said. It may turn out to be no line for the game: only then is the game busy.
@@ -553,9 +557,7 @@ namespace ZorkML
 
                 if (interpreter != null)
                 {
-                    await interpreter.LookAroundAsync();
-
-                    hints = interpreter.Hints;
+                    hints = await interpreter.GetHintsAsync();
                 }
 
                 if (!await input.Reader.WaitToReadAsync())
@@ -570,7 +572,7 @@ namespace ZorkML
 
                 if (next.IsUsualWord != null)
                 {
-                    interpreter ??= new LineInterpreter(game, storyPath, next.IsUsualWord);
+                    interpreter ??= new LineInterpreter(game, storyPath, next.IsUsualWord, next.UsesCurrentWords);
 
                     continue;
                 }
@@ -719,7 +721,7 @@ namespace ZorkML
         {
             if (game.Location is ZLocation room)
             {
-                speechText.AddRoom(room.Name);
+                speechText.AddHeading(room.Name);
             }
 
             printed.Add(text.Text);

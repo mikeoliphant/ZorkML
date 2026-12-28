@@ -1,8 +1,8 @@
 using System.Text.RegularExpressions;
 
-namespace ZorkML.Speech
+namespace ZorkML.Narration
 {
-    /// <param name="IsHeading">Whether it's a line with an empty one after it, such as a room's name.</param>
+    /// <param name="IsHeading">Whether it's a line with an empty one after it, such as a title.</param>
     /// <param name="EndsParagraph">Whether it's the last of a paragraph.</param>
     public record SpokenPart(string Text, bool IsHeading, bool EndsParagraph = false);
 

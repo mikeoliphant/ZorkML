@@ -1,6 +1,6 @@
 using ZorkML.Remote;
-using ZorkML.Speech;
-using ZorkML.Voice;
+using ZorkML.Narration;
+using ZorkML.Recognition;
 
 namespace ZorkML.Server
 {
@@ -29,7 +29,7 @@ namespace ZorkML.Server
             this.session = session;
             this.recognizer = recognizer;
 
-            interpreter = new LineInterpreter(session.Game, storyPath, recognizer.IsUsualWord);
+            interpreter = new LineInterpreter(session.Game, storyPath, recognizer.IsUsualWord, recognizer.UsesCurrentWords);
             interpreter.Add(session.IntroText.Text);
 
             lastSaid = session.IntroText;
@@ -107,7 +107,7 @@ namespace ZorkML.Server
         /// <summary>Finds out what was said, and what to make of it. Not while a line is being handled.</summary>
         public async Task<(string Heard, SpokenLine Line)> RecognizeAsync(Utterance utterance)
         {
-            string heard = await recognizer.RecognizeAsync(utterance.Samples, interpreter.Hints);
+            string heard = await recognizer.RecognizeAsync(utterance.Samples, await interpreter.GetHintsAsync());
 
             return (heard, await interpreter.InterpretAsync(heard, session.Agent.IsOfferOpen));
         }
@@ -253,7 +253,7 @@ namespace ZorkML.Server
         }
 
         private static bool IsSame(string heard, string line) =>
-            GameWords.SplitWords(heard).SequenceEqual(GameWords.SplitWords(line));
+            WordSplitter.Split(heard).SequenceEqual(WordSplitter.Split(line));
 
         /// <summary>Something for the player that isn't an answer.</summary>
         private async Task TellAsync(string message)
@@ -291,7 +291,7 @@ namespace ZorkML.Server
         {
             if (session.Game.Location is ZLocation room)
             {
-                speechText.AddRoom(room.Name);
+                speechText.AddHeading(room.Name);
             }
         }
 

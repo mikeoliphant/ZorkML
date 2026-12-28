@@ -2,20 +2,22 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using ZorkML.Remote;
-using ZorkML.Speech;
+using ZorkML.Narration;
+using ZorkML.Recognition;
 using ZorkML.Voice;
 
 namespace ZorkML.Server
 {
     /// <summary>
-    /// A connected phone: the microphone and speaker for a <see cref="VoiceLink"/>, and a screen. When the connection is gone,
+    /// A connected phone, which is the microphone, the speaker and a screen for the game. When the connection is gone,
     /// everything here is over at once, without errors.
     /// </summary>
     public class PhoneLink : IRemoteSpeaker, IDisposable
     {
         private readonly VoiceConnection connection;
         private readonly SwitchableVoice voice;
-        private readonly VoiceLink talk;
+        private readonly AloudReader reader;
+        private readonly Segmenter segmenter = new();
         private readonly Channel<PlayerInput> inputs = Channel.CreateUnbounded<PlayerInput>();
         private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -23,6 +25,7 @@ namespace ZorkML.Server
         private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(5);
 
         private volatile TaskCompletionSource<int>? dropping;
+        private volatile VoiceSettings settings;
         private volatile bool isThinking;
         private volatile bool isTyping;
         private VoiceState? shownState;
@@ -34,8 +37,8 @@ namespace ZorkML.Server
         /// <summary>Something from the player.</summary>
         private abstract record PlayerInput;
 
-        /// <param name="SpokenText">What was being said meanwhile, if it was.</param>
-        private record HeardSpeech(Utterance Utterance, string SpokenText) : PlayerInput;
+        /// <param name="SpokenTexts">What was being said meanwhile, if it was.</param>
+        private record HeardSpeech(Utterance Utterance, IReadOnlyList<string> SpokenTexts) : PlayerInput;
 
         /// <param name="IsKey">Whether it's a key, pressed when the game wanted one.</param>
         private record TypedText(string Text, bool IsKey) : PlayerInput;
@@ -46,14 +49,17 @@ namespace ZorkML.Server
         {
             this.connection = connection;
             this.voice = voice;
+            this.settings = settings;
 
-            talk = new VoiceLink(this, settings);
-            talk.Heard += utterance =>
+            reader = new AloudReader(this, settings.Reading);
+
+            segmenter.IsAppSpeaking = () => reader.IsSpeaking;
+            segmenter.Heard += utterance =>
             {
                 // the end of something that was being said when the player started typing
                 if (!isTyping)
                 {
-                    inputs.Writer.TryWrite(new HeardSpeech(utterance, talk.SpokenText));
+                    inputs.Writer.TryWrite(new HeardSpeech(utterance, reader.SpokenTexts));
                 }
             };
         }
@@ -142,7 +148,7 @@ namespace ZorkML.Server
             (string heardText, SpokenLine line) = await game.RecognizeAsync(utterance);
 
             string? whyIgnored = line.Kind == SpokenKind.Rejected && (utterance.WhileSpeaking || !reading.IsCompleted) ? "nothing for the game"
-                               : utterance.WhileSpeaking && OwnVoice.IsHeardIn(heardText, speech.SpokenText) ? "it's what was being read"
+                               : utterance.WhileSpeaking && OwnVoice.IsHeardIn(heardText, speech.SpokenTexts) ? "it's what was being read"
                                : null;
 
             game.NoteHeard(heardText, line, utterance, whyIgnored);
@@ -158,7 +164,7 @@ namespace ZorkML.Server
 
                 if (line.Kind != SpokenKind.Rejected)
                 {
-                    talk.LearnVoice(utterance);
+                    segmenter.LearnVoice(utterance);
                 }
             }
 
@@ -190,7 +196,7 @@ namespace ZorkML.Server
 
             try
             {
-                await talk.SayAsync(text, () => startTurn == turn && !isTyping);
+                await reader.SayAsync(text, () => startTurn == turn && !isTyping);
             }
             catch (Exception ex)
             {
@@ -211,7 +217,7 @@ namespace ZorkML.Server
 
             turn++;
 
-            talk.StopSpeaking();
+            reader.StopSpeaking();
         }
 
         public Task ShowAsync(VoiceText kind, ZText text) =>
@@ -229,9 +235,9 @@ namespace ZorkML.Server
         /// phone's own, that's used from now on.</summary>
         private async Task LoadVoiceAsync()
         {
-            if (talk.Settings.IsPhonesOwn)
+            if (settings.IsPhonesOwn)
             {
-                talk.Voice = null;
+                reader.Voice = null;
 
                 return;
             }
@@ -240,7 +246,18 @@ namespace ZorkML.Server
 
             try
             {
-                await Task.Run(() => voice.Load(talk.Settings, talk.ChangeVoice));
+                await Task.Run(() =>
+                {
+                    VoiceSettings wanted = settings;
+
+                    voice.Load(wanted, () => reader.ChangeVoice(wanted.Reading));
+
+                    // for another narrator of the same model, unless it has changed again
+                    if (wanted == settings)
+                    {
+                        reader.Settings = wanted.Reading;
+                    }
+                });
             }
             catch (Exception ex)
             {
@@ -248,7 +265,7 @@ namespace ZorkML.Server
             }
 
             // they may have changed their mind meanwhile
-            talk.Voice = voice.IsLoaded && !talk.Settings.IsPhonesOwn ? voice : null;
+            reader.Voice = voice.IsLoaded && !settings.IsPhonesOwn ? voice : null;
 
             if (problem != null)
             {
@@ -301,13 +318,13 @@ namespace ZorkML.Server
                 switch (type)
                 {
                     case VoiceMessage.Audio:
-                        talk.Listen(SpeechAudio.ToFloats(content));
+                        segmenter.Write(SpeechAudio.ToFloats(content));
 
                         await ShowStateAsync(game);
                         break;
 
                     case VoiceMessage.Voice when VoiceSettings.Parse(VoiceConnection.TextOf(content)) is VoiceSettings changed:
-                        talk.Settings = changed;
+                        settings = changed;
 
                         // not waited for: the microphone's sound keeps coming
                         _ = LoadVoiceAsync();
@@ -322,7 +339,7 @@ namespace ZorkML.Server
 
                         if (isTyping)
                         {
-                            talk.StopSpeaking();
+                            reader.StopSpeaking();
                         }
 
                         break;
@@ -339,7 +356,7 @@ namespace ZorkML.Server
 
             inputs.Writer.TryComplete();
 
-            talk.Close();
+            reader.Close();
         }
 
 
@@ -347,7 +364,7 @@ namespace ZorkML.Server
         private async Task ShowStateAsync(VoiceGame game)
         {
             VoiceState state = isThinking ? VoiceState.Thinking
-                             : talk.IsHearing ? VoiceState.Hearing
+                             : segmenter.IsHearing ? VoiceState.Hearing
                              : VoiceState.Listening;
 
             if (state == shownState)

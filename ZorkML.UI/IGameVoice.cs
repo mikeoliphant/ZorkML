@@ -1,17 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
+using ZorkML.Recognition;
 
 namespace ZorkML.UI
 {
-    /// <summary>Something the player said, as recognized.</summary>
-    /// <param name="WhileSpeaking">Whether it was said while the text was read aloud.</param>
-    /// <param name="Learn">To be called when it turns out to be the player's, and not a noise. Can be called on any thread.</param>
-    /// <param name="Details">How it was recognized, to show to a developer.</param>
-    public record HeardText(string Text, bool WhileSpeaking, Action Learn, string Details = "");
-
-    /// <summary>A sound that didn't become a <see cref="HeardText"/>.</summary>
-    /// <param name="Description">What happened, to show to a developer.</param>
-    /// <param name="IsMissed">Whether the player should know, as they may have said something.</param>
-    public record UnheardSound(string Description, bool IsMissed);
 
     /// <summary>
     /// Reads the text of a game that's played here aloud, and turns what the player says into text. Each can be on without the other,
@@ -34,6 +25,9 @@ namespace ZorkML.UI
 
         /// <summary>Whether the recognizer knows a word well, and is likely to get it right. Null until listening has started.</summary>
         Func<string, bool>? IsUsualWord { get; }
+
+        /// <summary>Whether the recognizer uses the words for what's in the room and carried.</summary>
+        bool UsesCurrentWords => false;
 
         /// <summary>What the recognizer should know of the game. Called on any thread.</summary>
         Func<RecognizerHints> Hints { get; set; }

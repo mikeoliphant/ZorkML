@@ -1,32 +1,35 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 
-namespace ZorkML.Speech
+namespace ZorkML.Narration
 {
     /// <summary>
-    /// Talks with the player: says one text at a time, and cuts what a microphone hears into utterances, knowing which of it
-    /// was heard while the app itself was speaking.
+    /// Reads texts aloud on a speaker, one at a time, and knows what's being read, for whoever has to tell that from other speech.
+    /// Texts can be left to it (<see cref="Read"/>), or waited for (<see cref="SayAsync"/>).
     /// </summary>
-    public class VoiceLink
+    public class AloudReader
     {
-        // what the microphone still gives of the voice after it has ended
-        private static readonly TimeSpan EchoTail = TimeSpan.FromMilliseconds(300);
-
         private readonly ISpeaker speaker;
         private readonly SpeechMaker maker;
-        private readonly Segmenter segmenter = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource> beingSaid = new();
 
         // one thing is said at a time
         private readonly SemaphoreSlim speaking = new(1);
 
+        private readonly Channel<(string Text, int Turn)> toRead = Channel.CreateUnbounded<(string, int)>();
+
+        private volatile bool isOn;
+
+        // counts up when what's waiting to be read isn't wanted any more
+        private volatile int turn;
+
         private volatile CancellationTokenSource? stopping;
         private volatile bool isClosed;
-        private volatile string spokenText = "";
-        private long spokeUntil;
+        private volatile IReadOnlyList<string> spokenTexts = [];
         private int lastNumber;
 
-        /// <param name="settings">How the player wants the text to be read.</param>
-        public VoiceLink(ISpeaker speaker, VoiceSettings settings)
+        /// <param name="settings">How the text is to be read.</param>
+        public AloudReader(ISpeaker speaker, ReadingSettings settings)
         {
             this.speaker = speaker;
 
@@ -40,43 +43,67 @@ namespace ZorkML.Speech
                 }
             };
 
-            segmenter.IsAppSpeaking = () => IsSpeaking || Environment.TickCount64 < Interlocked.Read(ref spokeUntil);
-            segmenter.Heard += utterance => Heard?.Invoke(utterance);
-            segmenter.TooShort += seconds => TooShort?.Invoke(seconds);
+            _ = Task.Run(ReadAsync);
         }
 
-        /// <summary>Raised for each utterance, when it has ended, on the thread that calls <see cref="Listen"/>.</summary>
-        public event Action<Utterance>? Heard;
+        /// <summary>Raised when a text that was left to <see cref="Read"/> couldn't be read, with what's wrong. On any thread.</summary>
+        public event Action<string>? Failed;
 
-        /// <summary>Raised for each sound that was too short to be speech, with its length in seconds, on the same thread.</summary>
-        public event Action<float>? TooShort;
+        /// <summary>While it's off, <see cref="Read"/> does nothing. Going off ends what's being read.</summary>
+        public bool IsOn
+        {
+            get => isOn;
+            set
+            {
+                bool wasOn = isOn;
+
+                isOn = value;
+
+                if (wasOn && !value)
+                {
+                    StopReading();
+                }
+            }
+        }
+
+        /// <summary>Waited for before each text that was left to <see cref="Read"/>, such as until the voice has been loaded.</summary>
+        public Func<Task> GetReadyAsync { get; set; } = () => Task.CompletedTask;
 
         /// <summary>What to read with. Without one, an <see cref="IRemoteSpeaker"/> reads with its own, and others say nothing.</summary>
         public IVoice? Voice { get; set; }
 
         /// <summary>How to read. Another narrator is heard from the next sentence on.</summary>
-        public VoiceSettings Settings
+        public ReadingSettings Settings
         {
             get => maker.Settings;
             set => maker.Settings = value;
         }
 
         /// <summary>Says that <see cref="Voice"/> speaks with another model now, to have it heard from the next sentence on.</summary>
-        public void ChangeVoice() => maker.ChangeVoice();
+        /// <param name="settings">How to read with that one.</param>
+        public void ChangeVoice(ReadingSettings settings) => maker.ChangeVoice(settings);
 
         public bool IsSpeaking => !beingSaid.IsEmpty;
 
-        /// <summary>The text that's being said, or was last, and the one before it.</summary>
-        public string SpokenText => spokenText;
+        /// <summary>The text that's being said, or was last, and before it the one before.</summary>
+        public IReadOnlyList<string> SpokenTexts => spokenTexts;
 
-        /// <summary>True while the player is saying something.</summary>
-        public bool IsHearing => segmenter.IsHearing;
+        /// <summary>Reads something, after what's being read already.</summary>
+        public void Read(string text)
+        {
+            if (isOn)
+            {
+                toRead.Writer.TryWrite((text, turn));
+            }
+        }
 
-        /// <summary>Takes in what the microphone hears: mono, at <see cref="SpeechAudio.SampleRate"/>.</summary>
-        public void Listen(ReadOnlySpan<float> samples) => segmenter.Write(samples);
+        /// <summary>Ends what's being read, and drops what's waiting to be.</summary>
+        public void StopReading()
+        {
+            Interlocked.Increment(ref turn);
 
-        /// <summary>Says that an utterance was the player's (see <see cref="Segmenter.LearnVoice"/>).</summary>
-        public void LearnVoice(Utterance utterance) => segmenter.LearnVoice(utterance);
+            StopSpeaking();
+        }
 
         /// <summary>Says something, after what's being said already. Returns when it has been said, or was stopped.</summary>
         /// <param name="isWanted">Asked when it's this one's turn, for a text that may be out of date by then.</param>
@@ -95,8 +122,8 @@ namespace ZorkML.Speech
                 TaskCompletionSource said = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 CancellationTokenSource stop = new();
 
-                // the one before may still be in what the microphone is hearing
-                spokenText = $"{spokenText.Split('\0')[^1]}\0{text}";
+                // the one before may still be in what a microphone is hearing
+                spokenTexts = [.. spokenTexts.TakeLast(1), text];
 
                 beingSaid[number] = said;
                 stopping = stop;
@@ -136,10 +163,10 @@ namespace ZorkML.Speech
                 await said.Task;
 
                 stopping = null;
-                Interlocked.Exchange(ref spokeUntil, Environment.TickCount64 + (long)EchoTail.TotalMilliseconds);
+
                 beingSaid.TryRemove(number, out _);
 
-                // When stopped, it still finishes some of the sentence. The player can already talk meanwhile.
+                // When stopped, it still finishes some of the sentence. It already counts as over meanwhile.
                 await speech;
             }
             finally
@@ -164,6 +191,28 @@ namespace ZorkML.Speech
             foreach (TaskCompletionSource said in beingSaid.Values)
             {
                 said.TrySetResult();
+            }
+        }
+
+        private async Task ReadAsync()
+        {
+            await foreach ((string text, int textTurn) in toRead.Reader.ReadAllAsync())
+            {
+                bool isWanted() => isOn && textTurn == turn;
+
+                try
+                {
+                    await GetReadyAsync();
+
+                    if (isWanted())
+                    {
+                        await SayAsync(text, isWanted);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Failed?.Invoke($"The voice failed: {ex.Message}");
+                }
             }
         }
     }

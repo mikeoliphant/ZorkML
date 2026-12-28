@@ -1,4 +1,4 @@
-namespace ZorkML
+namespace ZorkML.Narration
 {
     /// <summary>Makes text for reading aloud out of text to look at.</summary>
     public class SpeechText
@@ -6,14 +6,14 @@ namespace ZorkML
         /// <summary>At the end of a paragraph's last line: Unicode's paragraph separator, as an empty line means a heading.</summary>
         public const char ParagraphEnd = '\u2029';
 
-        // the rooms seen, whose names are read as headings
-        private readonly HashSet<string> roomNames = [];
+        // lines to be read as headings
+        private readonly HashSet<string> headings = [];
 
-        public void AddRoom(string name) => roomNames.Add(name);
+        public void AddHeading(string line) => headings.Add(line);
 
         /// <summary>
-        /// A text as it should be read: each line ends a sentence, a room's name has an empty line after it, which makes it a
-        /// heading, and a paragraph ends with <see cref="ParagraphEnd"/>.
+        /// A text as it should be read: each line ends a sentence, a heading has an empty line after it, which makes it one,
+        /// and a paragraph ends with <see cref="ParagraphEnd"/>.
         /// </summary>
         public string Format(string text)
         {
@@ -33,7 +33,7 @@ namespace ZorkML
                     continue;
                 }
 
-                isAfterHeading = roomNames.Contains(line);
+                isAfterHeading = headings.Contains(line);
 
                 lines.Add(isAfterHeading ? line + ".\n"
                         : char.IsLetterOrDigit(line[^1]) ? line + "."

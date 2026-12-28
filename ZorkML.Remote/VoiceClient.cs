@@ -3,7 +3,8 @@ using System.Collections.Concurrent;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
-using ZorkML.Speech;
+using ZorkML.Narration;
+using ZorkML.Recognition;
 
 namespace ZorkML.Remote
 {
@@ -112,9 +113,10 @@ namespace ZorkML.Remote
             {
                 settings = value;
 
-                if (maker != null)
+                // the PC's voices are its own business
+                if (maker != null && value.IsPhonesOwn)
                 {
-                    maker.Settings = value;
+                    maker.Settings = value.Reading;
                 }
 
                 _ = SendAsync(SendSettingsAsync);

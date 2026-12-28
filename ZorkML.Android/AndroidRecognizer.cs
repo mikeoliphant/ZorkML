@@ -3,7 +3,7 @@ using System.Runtime.Versioning;
 using Android.Content;
 using Android.OS;
 using Android.Speech;
-using ZorkML.Speech;
+using ZorkML.Recognition;
 using Encoding = Android.Media.Encoding;
 
 namespace ZorkML.Android
@@ -34,6 +34,8 @@ namespace ZorkML.Android
         /// <summary>Whether it's told which words are likely, to prefer them. Off, as it hardly helped when it was tried: "enter shack" was
         /// still often missed, and "frotz" always.</summary>
         public bool UsesWords { get; init; }
+
+        public bool UsesCurrentWords => UsesWords;
 
         /// <summary>Whether this phone has it.</summary>
         public static bool IsAvailable(Context context) => SpeechRecognizer.IsOnDeviceRecognitionAvailable(context);

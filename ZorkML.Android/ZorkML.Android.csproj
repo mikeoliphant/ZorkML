@@ -28,7 +28,8 @@
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
     <ProjectReference Include="..\ZorkML.Remote\ZorkML.Remote.csproj" />
-    <ProjectReference Include="..\ZorkML.Speech\ZorkML.Speech.csproj" />
+    <ProjectReference Include="..\ZorkML.Narration\ZorkML.Narration.csproj" />
+    <ProjectReference Include="..\ZorkML.Recognition\ZorkML.Recognition.csproj" />
     <ProjectReference Include="..\ZorkML.UI\ZorkML.UI.csproj" />
     <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
   </ItemGroup>

@@ -1,16 +1,17 @@
-namespace ZorkML.Speech
+namespace ZorkML.Recognition
 {
-    /// <summary>Tells the app's own voice, as the microphone hears it, from the player's.</summary>
+    /// <summary>Tells the app's own voice, as the microphone hears it, from whoever is talking to it.</summary>
     public static class OwnVoice
     {
         // Fewer words than this in a row may well be in a text by chance: "north"
         private const int MinWordsRead = 3;
 
         /// <summary>Whether something that was heard is mostly what was being read.</summary>
-        public static bool IsHeardIn(string heard, string spoken)
+        /// <param name="spoken">The texts that were read, one after the other.</param>
+        public static bool IsHeardIn(string heard, IEnumerable<string> spoken)
         {
-            string[] words = [.. GameWords.SplitWords(heard)];
-            string[] spokenWords = [.. GameWords.SplitWords(spoken)];
+            string[] words = [.. WordSplitter.Split(heard)];
+            string[] spokenWords = [.. spoken.SelectMany(WordSplitter.Split)];
 
             bool[] isRead = new bool[words.Length];
 

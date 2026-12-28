@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The speech models that run on a PC: Whisper to listen, and the voices of audio.cpp to read -->
+  <!-- The voices that read on a PC: speech models that run in audio.cpp -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,13 +10,11 @@
   <ItemGroup>
     <PackageReference Include="AudioDecode" Version="0.1.0" />
     <PackageReference Include="AudioDsp" Version="0.1.0" />
-    <PackageReference Include="Whisper.net" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
-    <ProjectReference Include="..\ZorkML.Speech\ZorkML.Speech.csproj" />
+    <ProjectReference Include="..\ZorkML.Narration\ZorkML.Narration.csproj" />
     <ProjectReference Include="..\Dependencies\AudioCpp\AudioCpp.csproj" />
   </ItemGroup>
 

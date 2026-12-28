@@ -1,4 +1,4 @@
-using ZorkML.Speech;
+using ZorkML.Narration;
 
 namespace ZorkML.Remote
 {

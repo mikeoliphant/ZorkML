@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Reading text aloud, with any speech model (IVoice) on anything it's played on (ISpeaker). It knows nothing of games or of
+       listening, and depends on nothing: any app could use it. The models are elsewhere. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

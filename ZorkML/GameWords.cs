@@ -1,4 +1,5 @@
 using System.Globalization;
+using ZorkML.Recognition;
 
 namespace ZorkML
 {
@@ -62,7 +63,7 @@ namespace ZorkML
         /// <summary>Takes in the words of some text that the game printed.</summary>
         public void Add(string text)
         {
-            foreach (string word in SplitWords(text))
+            foreach (string word in WordSplitter.Split(text))
             {
                 if (word.Length < MinLength || !dictionary.Knows(word))
                 {
@@ -76,7 +77,7 @@ namespace ZorkML
 
         /// <summary>Takes in the text about what's in the room and carried now, instead of what was there before.</summary>
         public void SetHere(string text) =>
-            here = [.. SplitWords(text).Where(word => word.Length >= MinLength && dictionary.Knows(word)).Distinct()];
+            here = [.. WordSplitter.Split(text).Where(word => word.Length >= MinLength && dictionary.Knows(word)).Distinct()];
 
         /// <summary>What the recognizer should know, as of now. Like the corrections, it gives away nothing but verbs.</summary>
         public RecognizerHints Hints => new(here, commands, [.. seen], verbs);
@@ -98,7 +99,7 @@ namespace ZorkML
             string[] names = [.. seen.Where(word => !isUsual(word))];
             string[] usual = [.. seen.Where(isUsual).Reverse()];
 
-            List<string> words = [.. SplitWords(line).SelectMany(SplitCompound)];
+            List<string> words = [.. WordSplitter.Split(line).SelectMany(SplitCompound)];
 
             while (words.FindIndex(word => !dictionary.Knows(word)) is int unknown and >= 0)
             {
@@ -171,29 +172,6 @@ namespace ZorkML
             }
 
             return [word];
-        }
-
-        /// <summary>The words in a text, in lower case, without numbers and the like.</summary>
-        public static IEnumerable<string> SplitWords(string text)
-        {
-            int start = 0;
-
-            for (int i = 0; i <= text.Length; i++)
-            {
-                if (i < text.Length && (char.IsLetter(text[i]) || text[i] == '\''))
-                {
-                    continue;
-                }
-
-                string word = text[start..i].Trim('\'').ToLowerInvariant();
-
-                start = i + 1;
-
-                if (word.Length > 0)
-                {
-                    yield return word;
-                }
-            }
         }
     }
 }

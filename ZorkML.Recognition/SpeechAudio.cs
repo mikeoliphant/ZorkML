@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace ZorkML
+namespace ZorkML.Recognition
 {
     /// <summary>What speech is understood from, wherever it's heard, and the two forms of its samples.</summary>
     public static class SpeechAudio

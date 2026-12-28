@@ -1,4 +1,5 @@
 using UILayout;
+using ZorkML.Recognition;
 
 namespace ZorkML.UI
 {
@@ -169,7 +170,7 @@ namespace ZorkML.UI
             {
                 isSpeechEnabled = true;
 
-                runner.EnableSpeech(isUsualWord);
+                runner.EnableSpeech(isUsualWord, voice.UsesCurrentWords);
             }
 
             while (voice.TryTakeHeard(out HeardText? heard))

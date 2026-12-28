@@ -3,6 +3,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using ZorkML.Remote;
 using ZorkML.Voice;
+using ZorkML.Whisper;
 
 namespace ZorkML.Server
 {

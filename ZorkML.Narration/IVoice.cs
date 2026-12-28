@@ -1,4 +1,4 @@
-namespace ZorkML.Speech
+namespace ZorkML.Narration
 {
     /// <summary>Turns text into speech.</summary>
     public interface IVoice : IDisposable

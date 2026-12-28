@@ -1,4 +1,4 @@
-namespace ZorkML.Speech
+namespace ZorkML.Recognition
 {
     /// <summary>Something that was said: mono, at <see cref="SpeechAudio.SampleRate"/>, with a little silence around it.</summary>
     /// <param name="WhileSpeaking">It began while the app itself was speaking.</param>
@@ -23,10 +23,14 @@ namespace ZorkML.Speech
         private const float MinSpeech = 0.12f;
         private const float MaxLength = 15;
 
+        // Seconds that the microphone may still hear the app after it has spoken
+        private const float EchoTail = 0.3f;
+        private const int EchoFrames = (int)(EchoTail * FramesPerSecond);
+
         // frames in a row that make it speech, rather than a click
         private const int StartFrames = 3;
 
-        // how far above the background speech has to be, and how far below the player's own voice it can be
+        // how far above the background speech has to be, and how far below the user's own voice it can be
         private const float AboveNoise = 5;
         private const float BelowVoice = 10;
 
@@ -50,13 +54,16 @@ namespace ZorkML.Speech
         private int loudFrames;
         private int quietFrames;
 
+        // since the app has spoken, as far as that matters
+        private int framesAfterApp = EchoFrames + 1;
+
         /// <summary>Raised for each utterance, when it has ended.</summary>
         public event Action<Utterance>? Heard;
 
         /// <summary>Raised for each sound that was too short to be speech, with its length in seconds.</summary>
         public event Action<float>? TooShort;
 
-        /// <summary>Tells whether the app is speaking.</summary>
+        /// <summary>Tells whether the app is speaking. Asked all the time.</summary>
         public Func<bool> IsAppSpeaking { get; set; } = () => false;
 
         /// <summary>True while someone is saying something, up to the end of the pause after it.</summary>
@@ -81,14 +88,14 @@ namespace ZorkML.Speech
         }
 
         /// <summary>
-        /// Says that an utterance was the player's, and not a noise: from then on, what's much softer than their voice isn't
+        /// Says that an utterance was the user's, and not a noise: from then on, what's much softer than their voice isn't
         /// taken for speech.
         /// </summary>
         public void LearnVoice(Utterance utterance)
         {
             float level = Math.Min(utterance.Level, MaxVoiceLevel);
 
-            // softer at once, or a player who leans back isn't heard; louder slowly
+            // softer at once, or a user who leans back isn't heard; louder slowly
             voiceLevel = (voiceLevel == 0 || level < voiceLevel) ? level : voiceLevel + (level - voiceLevel) * 0.2f;
         }
 
@@ -96,6 +103,8 @@ namespace ZorkML.Speech
         {
             float level = MathF.Sqrt(samples.Sum(sample => sample * sample) / samples.Length);
             bool isLoud = level > Threshold;
+
+            framesAfterApp = IsAppSpeaking() ? 0 : Math.Min(framesAfterApp + 1, EchoFrames + 1);
 
             if (!IsHearing)
             {
@@ -136,7 +145,7 @@ namespace ZorkML.Speech
 
             if (isTooLong)
             {
-                // nobody talks that long to a game: something has started to hum
+                // nobody talks that long to an app: something has started to hum
                 noise = Math.Max(noise, levels[levels.Count / 4]);
             }
 
@@ -146,7 +155,7 @@ namespace ZorkML.Speech
         private void Begin()
         {
             IsHearing = true;
-            whileSpeaking = IsAppSpeaking();
+            whileSpeaking = framesAfterApp <= EchoFrames;
             quietFrames = 0;
 
             current.Clear();

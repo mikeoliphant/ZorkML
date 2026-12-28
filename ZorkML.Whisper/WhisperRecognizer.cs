@@ -1,7 +1,7 @@
 using Whisper.net;
-using ZorkML.Speech;
+using ZorkML.Recognition;
 
-namespace ZorkML.Voice
+namespace ZorkML.Whisper
 {
     /// <summary>Turns speech into text, on the CPU: the graphics card is busy with the model.</summary>
     public class WhisperRecognizer : IRecognizer
@@ -37,18 +37,18 @@ namespace ZorkML.Voice
 
         public bool IsUsualWord(string word) => vocabulary.Contains(word);
 
-        /// <summary>The text that it goes on from: examples, and the words printed last, with the names among them at the end.</summary>
+        /// <summary>The text that it goes on from: examples, and the words that came up last, with the names among them at the end.</summary>
         public string PromptFor(RecognizerHints hints)
         {
-            if (hints.Printed.Count == 0)
+            if (hints.Recent.Count == 0)
             {
                 return "";
             }
 
-            string[] names = [.. hints.Printed.Where(word => !IsUsualWord(word)).TakeLast(MaxNames)];
+            string[] names = [.. hints.Recent.Where(word => !IsUsualWord(word)).TakeLast(MaxNames)];
 
             // if it's too long after all, Whisper drops the start
-            IEnumerable<string> words = hints.Printed.Where(IsUsualWord).TakeLast(MaxWords - names.Length).Concat(names);
+            IEnumerable<string> words = hints.Recent.Where(IsUsualWord).TakeLast(MaxWords - names.Length).Concat(names);
 
             return $"{Examples} Words in the game: {string.Join(", ", words)}.";
         }

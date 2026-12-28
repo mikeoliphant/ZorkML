@@ -1,5 +1,6 @@
 using Android.Media;
 using ZorkML.Remote;
+using ZorkML.Recognition;
 
 namespace ZorkML.Android
 {
