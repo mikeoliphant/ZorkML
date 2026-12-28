@@ -221,6 +221,8 @@ namespace ZorkML.Android
 
         public void CloseKeyboard() => content.CloseKeyboard();
 
+        public void ShowListening(ListeningState state) => lineBox.ShowListening(state);
+
         public IPhoneSpeaker? CreateSpeaker() => new StreamedSpeaker();
 
         public void AskForMicrophone()

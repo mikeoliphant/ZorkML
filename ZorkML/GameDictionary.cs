@@ -12,7 +12,14 @@ namespace ZorkML
         private const int Shift = 5;
         private const int WrittenOut = 6;
 
+        // What kinds of word an entry can be, in the byte after its text. Infocom's compiler and Inform have their own bits.
+        private const int InfocomVerb = 0x40;
+        private const int InfocomNoun = 0x80;
+        private const int InformVerb = 0x01;
+        private const int InformNoun = 0x80;
+
         private readonly HashSet<string> entries = [];
+        private readonly List<string> verbs = [];
         private readonly int wordLength;
 
         private readonly string letters = "abcdefghijklmnopqrstuvwxyz";
@@ -48,10 +55,36 @@ namespace ZorkML
 
             address += 3;
 
+            (int verb, int noun) = KindsOf(game);
+
             for (int i = 0; i < count; i++, address += entryLength)
             {
-                entries.Add(ReadEntry(game, address, wordBytes));
+                string entry = ReadEntry(game, address, wordBytes);
+
+                entries.Add(entry);
+
+                int kinds = entryLength > wordBytes ? game.ReadByte(address + wordBytes) : 0;
+
+                if ((kinds & verb) != 0 && (kinds & noun) == 0)
+                {
+                    verbs.Add(entry);
+                }
             }
+        }
+
+        /// <summary>The bits for a verb and for a noun. None if there's no telling who made the game.</summary>
+        private static (int Verb, int Noun) KindsOf(ZGame game)
+        {
+            // Inform puts its version there, such as "6.30"
+            if (char.IsAsciiDigit((char)game.ReadByte(0x3C)) && game.ReadByte(0x3D) == '.')
+            {
+                return (InformVerb, InformNoun);
+            }
+
+            // Infocom's games have a date of the eighties there. The parser of its last ones, version 6, was another.
+            bool isInfocom = game.ReadByte(0x12) == '8' && game.Version < 6;
+
+            return isInfocom ? (InfocomVerb, InfocomNoun) : (0, 0);
         }
 
         /// <summary>
@@ -60,13 +93,14 @@ namespace ZorkML
         public bool Knows(string word) => word.Length > 0 && entries.Contains(Encode(word));
 
         /// <summary>
-        /// The words that are only letters, in lower case. Those with as many letters as fit (6, or 9 in later games) may be
-        /// only the start of a word.
+        /// The words that are verbs and not nouns, in lower case: they give away little of the story. Infocom's spells are among
+        /// them. Without those that have as many letters as fit (6, or 9 in later games), which may be only the start of a word.
+        /// None if there's no telling.
         /// </summary>
-        public IEnumerable<string> Words =>
-            entries.Select(entry => entry.TrimEnd((char)Shift))
-                   .Where(entry => entry.Length > 0 && entry.All(c => c >= FirstLetter))
-                   .Select(entry => string.Concat(entry.Select(c => letters[c - FirstLetter])));
+        public IEnumerable<string> Verbs =>
+            verbs.Select(entry => entry.TrimEnd((char)Shift))
+                 .Where(entry => entry.Length < wordLength && entry.Length > 0 && entry.All(c => c >= FirstLetter))
+                 .Select(entry => string.Concat(entry.Select(c => letters[c - FirstLetter])));
 
         /// <summary>How many letters of a word the game looks at.</summary>
         public int WordLength => wordLength;

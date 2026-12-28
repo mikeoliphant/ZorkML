@@ -44,11 +44,16 @@ namespace ZorkML
     /// <param name="Text">The line, as it should be sent.</param>
     public record SpokenLine(SpokenKind Kind, string Text)
     {
+        /// <summary>What was changed in it, or what's wrong with it, to show to a developer. Mostly empty.</summary>
+        public string Note { get; init; } = "";
+
         // Whisper describes what isn't speech: "[BLANK_AUDIO]", "(wind blowing)", "*sigh*"
         private static readonly Regex Sounds = new(@"\[.*?\]|\(.*?\)|\*.*?\*");
 
         private static readonly string[] RepeatWords = ["repeat", "repeat that", "say that again", "what did you say"];
         private static readonly string[] StopWords = ["stop", "be quiet", "quiet"];
+        private static readonly string[] WhatIsHere = ["inventory", "look"];
+
         private static readonly string[] Yes = ["yes", "yeah", "yep", "sure", "yes please"];
         private static readonly string[] No = ["no", "nope", "no thanks", "no thank you"];
 
@@ -64,7 +69,7 @@ namespace ZorkML
 
             if (!line.Any(char.IsLetterOrDigit))
             {
-                return new SpokenLine(SpokenKind.Rejected, "");
+                return new SpokenLine(SpokenKind.Rejected, "") { Note = "there's no word in it" };
             }
 
             if (RepeatWords.Contains(line))
@@ -86,7 +91,7 @@ namespace ZorkML
             {
                 return isOfferOpen
                     ? new SpokenLine(SpokenKind.OfferAnswer, Yes.Contains(line) ? "yes" : "no")
-                    : new SpokenLine(SpokenKind.Rejected, line);
+                    : new SpokenLine(SpokenKind.Rejected, line) { Note = "nothing was asked" };
             }
 
             if (GameAgent.IsSummaryRequest(line))
@@ -126,20 +131,32 @@ namespace ZorkML
                 }
             }
 
-            if (words.Correct(line) is string corrected)
+            // What's here is what the player most likely talks about. It may have been printed long ago, or before the game was
+            // left and continued.
+            foreach (string command in WhatIsHere)
+            {
+                words.Add(await shadow.AskAsync(game, command) ?? "");
+            }
+
+            const string NotUnderstood = "the game doesn't understand it";
+            string note = NotUnderstood;
+
+            if (words.Correct(line, out string changes) is string corrected)
             {
                 ParserCheck? correctedCheck = await shadow.CheckAsync(game, shortcuts.UseKnownWords(corrected));
 
                 if (correctedCheck is { Understood: true })
                 {
-                    return new SpokenLine(SpokenKind.Command, corrected);
+                    return new SpokenLine(SpokenKind.Command, corrected) { Note = changes };
                 }
+
+                note = $"{NotUnderstood}, nor \"{corrected}\"";
             }
 
             // "What do you want to open?"
             if (check.Complaint.Trim().EndsWith('?'))
             {
-                return new SpokenLine(SpokenKind.Incomplete, line);
+                return new SpokenLine(SpokenKind.Incomplete, line) { Note = note };
             }
 
             // Whisper goes by the voice: "take the lamp?" can still be a command, so this comes last
@@ -148,7 +165,7 @@ namespace ZorkML
                 return new SpokenLine(SpokenKind.Question, line + "?");
             }
 
-            return new SpokenLine(line.Contains(' ') ? SpokenKind.Unclear : SpokenKind.Rejected, line);
+            return new SpokenLine(line.Contains(' ') ? SpokenKind.Unclear : SpokenKind.Rejected, line) { Note = note };
         }
 
         /// <summary>The same thing twice is more likely a mistake of the recognizer's than two moves.</summary>

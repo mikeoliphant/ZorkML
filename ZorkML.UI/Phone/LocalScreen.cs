@@ -12,11 +12,20 @@ namespace ZorkML.UI
         // a line takes less than this, mostly: nothing is said about it then
         private static readonly TimeSpan ShortWait = TimeSpan.FromMilliseconds(500);
 
+        // how long it says that nothing was understood
+        private const int MissedTime = 2500;
+
         private readonly LocalGame game;
         private readonly GameRunner? runner;
         private readonly Action gameEnded;
         private readonly IGameVoice? voice;
         private readonly Func<SaveQuestion, bool> askForSave;
+        private readonly Func<bool> isDevMode;
+        private readonly Action<ListeningState> showListening;
+
+        // what was last told, and until when (Environment.TickCount64) it's that something was missed, which the game's thread may set
+        private ListeningState? shownListening;
+        private long missedUntil;
 
         // whether the runner can take speech
         private bool isSpeechEnabled;
@@ -32,14 +41,18 @@ namespace ZorkML.UI
         /// <param name="voice">Reads and listens. Null if nothing does.</param>
         /// <param name="askForSave">Asks which file to save to or to restore from, in the system's way. False if it has none: then
         /// this asks.</param>
+        /// <param name="isDevMode">Whether to say what's made of the player's lines. It can change at any time.</param>
+        /// <param name="showListening">Called when what there's to tell about listening changes.</param>
         public LocalScreen(GameBar bar, LocalGame game, Action gameEnded, GameColors colors, StoryOptions options, IGameVoice? voice,
-            Func<SaveQuestion, bool> askForSave)
+            Func<SaveQuestion, bool> askForSave, Func<bool> isDevMode, Action<ListeningState> showListening)
             : base(bar, colors, options)
         {
             this.game = game;
             this.gameEnded = gameEnded;
             this.voice = voice;
             this.askForSave = askForSave;
+            this.isDevMode = isDevMode;
+            this.showListening = showListening;
 
             runner = game.Runner;
 
@@ -87,7 +100,13 @@ namespace ZorkML.UI
         {
             base.HandleInput(inputManager);
 
+            if (runner != null)
+            {
+                runner.IsDevMode = isDevMode();
+            }
+
             UpdateVoice(inputManager);
+            ShowListening();
 
             if (runner == null)
             {
@@ -162,7 +181,38 @@ namespace ZorkML.UI
                     voice.StopReading();
 
                     heard.Learn();
-                });
+                }, NoteMissed, heard.Seconds);
+            }
+
+            while (voice.TryTakeUnheard(out UnheardSound? sound))
+            {
+                if (sound.IsMissed)
+                {
+                    NoteMissed();
+                }
+
+                if (isDevMode())
+                {
+                    AddNote($"[{sound.Description}]");
+                }
+            }
+        }
+
+        private void NoteMissed() => Interlocked.Exchange(ref missedUntil, Environment.TickCount64 + MissedTime);
+
+        private void ShowListening()
+        {
+            ListeningState state = voice is not { IsListening: true } ? ListeningState.Off
+                                 : voice.IsRecognizing ? ListeningState.Recognizing
+                                 : voice.IsHearing ? ListeningState.Hearing
+                                 : Environment.TickCount64 < Interlocked.Read(ref missedUntil) ? ListeningState.Missed
+                                 : ListeningState.Waiting;
+
+            if (state != shownListening)
+            {
+                shownListening = state;
+
+                showListening(state);
             }
         }
 
@@ -191,8 +241,9 @@ namespace ZorkML.UI
             {
                 Story.ShowThinking();
             }
-            else if (voice is { IsHearing: true } && Prompt?.IsEmpty != false)
+            else if (voice is { IsHearing: true } && Prompt is { IsEmpty: true })
             {
+                // without a prompt, it would be a line more, and move the text each time
                 Story.ShowHearing();
             }
             else if (Prompt != null)

@@ -42,10 +42,14 @@ namespace ZorkML.Speech
 
             segmenter.IsAppSpeaking = () => IsSpeaking || Environment.TickCount64 < Interlocked.Read(ref spokeUntil);
             segmenter.Heard += utterance => Heard?.Invoke(utterance);
+            segmenter.TooShort += seconds => TooShort?.Invoke(seconds);
         }
 
         /// <summary>Raised for each utterance, when it has ended, on the thread that calls <see cref="Listen"/>.</summary>
         public event Action<Utterance>? Heard;
+
+        /// <summary>Raised for each sound that was too short to be speech, with its length in seconds, on the same thread.</summary>
+        public event Action<float>? TooShort;
 
         /// <summary>What to read with. Without one, an <see cref="IRemoteSpeaker"/> reads with its own, and others say nothing.</summary>
         public IVoice? Voice { get; set; }

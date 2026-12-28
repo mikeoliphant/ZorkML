@@ -30,6 +30,9 @@ namespace ZorkML
         /// <summary>Whether the window listens for what the player says.</summary>
         public bool IsListening { get; set; }
 
+        /// <summary>Whether the text says what the app makes of the player's lines, for finding out what goes wrong.</summary>
+        public bool IsDevMode { get; set; }
+
         /// <summary>The speech model to read with; null for the default one.</summary>
         public string? VoiceModel { get; set; }
 

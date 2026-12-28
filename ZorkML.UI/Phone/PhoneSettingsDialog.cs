@@ -11,7 +11,9 @@ namespace ZorkML.UI
 
         /// <param name="setTheme">Changes to other colors, remembers them, and shows the settings again in them.</param>
         /// <param name="voiceOptions">How the text is read. Null if nothing reads it.</param>
-        public PhoneSettingsDialog(AppTheme theme, Action<AppTheme> setTheme, VoiceOptions? voiceOptions)
+        /// <param name="setDevMode">Turns the mode for developers on or off, and remembers it.</param>
+        public PhoneSettingsDialog(AppTheme theme, Action<AppTheme> setTheme, VoiceOptions? voiceOptions, bool isDevMode,
+            Action<bool> setDevMode)
             : base(null, new DialogInput { Text = "Close", CloseOnInput = true, IsPrimary = true, IsCancel = true })
         {
             this.voiceOptions = voiceOptions;
@@ -49,6 +51,8 @@ namespace ZorkML.UI
             {
                 rows.Children.Add(voiceOptions);
             }
+
+            rows.Children.Add(SettingsRow.Create("Dev mode:", SettingsRow.CreateToggle("On", "Off", isDevMode, setDevMode)));
 
             SetContents(rows);
         }

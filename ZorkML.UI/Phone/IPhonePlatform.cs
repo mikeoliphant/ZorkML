@@ -41,6 +41,12 @@ namespace ZorkML.UI
 
         void CloseKeyboard();
 
+        /// <summary>Shows in the text box, while it's empty, how listening goes for a game that's played here. Called when that
+        /// changes.</summary>
+        void ShowListening(ListeningState state)
+        {
+        }
+
         /// <summary>The device's own speech model, to read a PC's game with. Null if it has none.</summary>
         IVoice? OwnVoice => null;
 

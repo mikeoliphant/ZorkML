@@ -313,6 +313,9 @@ namespace ZorkML.UI
             // first: what's made below takes the colors
             ApplyTheme();
 
+            // a screen for a game that's played here says more
+            platform.ShowListening(ListeningState.Off);
+
             UpdateGameVoice();
 
             Client = CreateClient();
@@ -401,7 +404,8 @@ namespace ZorkML.UI
                 SetVoice, platform.CanTalk);
 
         private LocalScreen CreateLocalScreen() =>
-            new(CreateBar(Game.StoryPath), Game, ShowTextBox, Colors, Options, platform.GameVoice, platform.AskForSave);
+            new(CreateBar(Game.StoryPath), Game, ShowTextBox, Colors, Options, platform.GameVoice, platform.AskForSave,
+                () => settings.IsDevMode, platform.ShowListening);
 
         private StoryOptions Options => new(platform.IsForTouch, !platform.HasTextBox, GetMapShare, SetMapShare);
 
@@ -513,7 +517,15 @@ namespace ZorkML.UI
         {
             platform.CloseKeyboard();
 
-            layout.ShowPopup(platform.CreateSettings() ?? new PhoneSettingsDialog(settings.Theme, SetTheme, CreateVoiceOptions()));
+            layout.ShowPopup(platform.CreateSettings() ?? new PhoneSettingsDialog(settings.Theme, SetTheme, CreateVoiceOptions(),
+                settings.IsDevMode, SetDevMode));
+        }
+
+        private void SetDevMode(bool isOn)
+        {
+            settings.IsDevMode = isOn;
+
+            Game.SaveSettings();
         }
 
         /// <summary>Makes the options for reading a game that's played here. A PC's game has its own.</summary>

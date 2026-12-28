@@ -53,6 +53,9 @@ namespace ZorkML.Speech
         /// <summary>Raised for each utterance, when it has ended.</summary>
         public event Action<Utterance>? Heard;
 
+        /// <summary>Raised for each sound that was too short to be speech, with its length in seconds.</summary>
+        public event Action<float>? TooShort;
+
         /// <summary>Tells whether the app is speaking.</summary>
         public Func<bool> IsAppSpeaking { get; set; } = () => false;
 
@@ -163,6 +166,10 @@ namespace ZorkML.Speech
                 float level = levels[(int)(levels.Count * 0.9f)];
 
                 Heard?.Invoke(new Utterance(AtFullLevel(current), whileSpeaking, level));
+            }
+            else
+            {
+                TooShort?.Invoke((float)loudFrames / FramesPerSecond);
             }
 
             loudFrames = 0;

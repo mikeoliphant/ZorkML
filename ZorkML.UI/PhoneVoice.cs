@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
@@ -19,6 +20,7 @@ namespace ZorkML.UI
 
         private readonly ConcurrentQueue<string> messages = new();
         private readonly ConcurrentQueue<HeardText> heardTexts = new();
+        private readonly ConcurrentQueue<UnheardSound> unheardSounds = new();
         private readonly Channel<(string Text, int Turn)> toRead = Channel.CreateUnbounded<(string, int)>();
         private readonly Channel<(Utterance Utterance, string SpokenText)> toRecognize = Channel.CreateUnbounded<(Utterance, string)>();
 
@@ -49,6 +51,8 @@ namespace ZorkML.UI
 
             talk.Heard += utterance => toRecognize.Writer.TryWrite((utterance, talk.SpokenText));
 
+            talk.TooShort += seconds => AddUnheard($"a sound of {seconds:0.00} s → dropped (too short)", isMissed: false);
+
             speaker.Failed += messages.Enqueue;
 
             _ = Task.Run(ReadAsync);
@@ -74,6 +78,8 @@ namespace ZorkML.UI
         public bool CanListen => recognizer != null;
 
         public bool IsHearing => isListening && (talk.IsHearing || isRecognizing);
+
+        public bool IsRecognizing => isListening && isRecognizing;
 
         /// <summary>Knows every word as a usual one: what the recognizer has trouble with isn't known.</summary>
         public Vocabulary? Vocabulary => vocabulary;
@@ -139,6 +145,11 @@ namespace ZorkML.UI
 
         public bool TryTakeHeard([NotNullWhen(true)] out HeardText? heard) => heardTexts.TryDequeue(out heard);
 
+        public bool TryTakeUnheard([NotNullWhen(true)] out UnheardSound? sound) => unheardSounds.TryDequeue(out sound);
+
+        private void AddUnheard(FormattableString description, bool isMissed) =>
+            unheardSounds.Enqueue(new UnheardSound(FormattableString.Invariant(description), isMissed));
+
         public bool TryTakeMessage([NotNullWhen(true)] out string? message) => messages.TryDequeue(out message);
 
         /// <summary>Has the voice start, as its first sentence takes much longer than the others. What it makes isn't played. If it
@@ -172,14 +183,31 @@ namespace ZorkML.UI
 
                 try
                 {
+                    Stopwatch clock = Stopwatch.StartNew();
+
                     string text = await recognizer!.RecognizeAsync(utterance.Samples, Prompt());
 
-                    bool isOwn = utterance.WhileSpeaking && OwnVoice.IsHeardIn(text, spokenText);
+                    float seconds = (float)clock.Elapsed.TotalSeconds;
 
                     // it may have been turned off meanwhile
-                    if (isListening && text.Length > 0 && !isOwn)
+                    if (!isListening)
                     {
-                        heardTexts.Enqueue(new HeardText(text, utterance.WhileSpeaking, () => talk.LearnVoice(utterance)));
+                        continue;
+                    }
+
+                    if (text.Length == 0)
+                    {
+                        float length = (float)utterance.Samples.Length / SpeechAudio.SampleRate;
+
+                        AddUnheard($"heard nothing in {length:0.0} s of sound, in {seconds:0.0} s → dropped", isMissed: true);
+                    }
+                    else if (utterance.WhileSpeaking && OwnVoice.IsHeardIn(text, spokenText))
+                    {
+                        AddUnheard($"heard \"{text}\" in {seconds:0.0} s → dropped (the app's own voice)", isMissed: true);
+                    }
+                    else
+                    {
+                        heardTexts.Enqueue(new HeardText(text, utterance.WhileSpeaking, () => talk.LearnVoice(utterance), seconds));
                     }
                 }
                 catch (Exception ex)

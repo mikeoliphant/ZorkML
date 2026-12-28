@@ -6,6 +6,7 @@ using Android.Views;
 using Android.Views.InputMethods;
 using Android.Widget;
 using UILayout;
+using ZorkML.UI;
 using Button = Android.Widget.Button;
 using Color = Android.Graphics.Color;
 
@@ -41,7 +42,7 @@ namespace ZorkML.Android
 
             edit = new EditText(context)
             {
-                Hint = "Type a command",
+                Hint = HintFor(ListeningState.Off),
 
                 // Without the flag for correcting, so that the keyboard only suggests: games are full of made-up words. Sideways, it
                 // would cover the whole screen with a text box of its own.
@@ -95,6 +96,18 @@ namespace ZorkML.Android
             talkButton.Background = CreateBox(theme);
             talkButton.SetTextColor(ToColor(theme.Text));
         }
+
+        /// <summary>Shows how listening goes, while nothing is typed.</summary>
+        public void ShowListening(ListeningState state) => edit.Hint = HintFor(state);
+
+        private static string HintFor(ListeningState state) => state switch
+        {
+            ListeningState.Waiting => "Type a command, or talk",
+            ListeningState.Hearing => "Hearing you...",
+            ListeningState.Recognizing => "Working it out...",
+            ListeningState.Missed => "Didn't catch that",
+            _ => "Type a command",
+        };
 
         /// <summary>Drops what was typed, as for another game.</summary>
         public void Clear() => edit.Text = "";

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Threading.Channels;
 
 namespace ZorkML
@@ -20,6 +21,10 @@ namespace ZorkML
 
         /// <summary>A note from the app itself, such as where the transcript is.</summary>
         Info,
+
+        /// <summary>What the app makes of the player's lines, in dev mode. Only ever shown: it's no part of the game's text, and
+        /// isn't kept with it.</summary>
+        Developer,
 
         Error,
     }
@@ -85,12 +90,22 @@ namespace ZorkML
         private volatile string speechPrompt = "";
         private string lastSaid = "";
 
+        // What a developer is told about a spoken line, until it's known what's sent for it, and the line itself. Null if it wasn't
+        // spoken.
+        private (string Note, string Line)? spoken;
+
         /// <summary>Something for the game's task to handle.</summary>
         /// <param name="Understood">For something that was said: called if it was a line for the game.</param>
         /// <param name="IsOverVoice">For something that was said: whether that was while the app was reading.</param>
+        /// <param name="Rejected">For something that was said: called if nothing comes of it.</param>
+        /// <param name="Seconds">For something that was said: how long it took to recognize.</param>
         /// <param name="Vocabulary">Not a line: from now on, there can be speech.</param>
-        private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false,
-            Vocabulary? Vocabulary = null);
+        private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false, Action? Rejected = null,
+            float Seconds = 0, Vocabulary? Vocabulary = null);
+
+        /// <summary>Whether the output says what's made of the player's lines: what was heard, corrected, and sent in other words. Can be
+        /// changed at any time.</summary>
+        public bool IsDevMode { get; set; }
 
         /// <summary>Text for the speech recognizer to go on from, with the game's words.</summary>
         public string SpeechPrompt => speechPrompt;
@@ -208,8 +223,10 @@ namespace ZorkML
         /// </summary>
         /// <param name="isOverVoice">Whether it was said while the app was reading. Then nothing is said about a noise.</param>
         /// <param name="understood">Called on another thread, if it's a line.</param>
-        public void SubmitSpeech(string heard, bool isOverVoice, Action understood) =>
-            input.Writer.TryWrite(new PlayerInput(heard, understood, isOverVoice));
+        /// <param name="rejected">Called on another thread, if nothing comes of it.</param>
+        /// <param name="seconds">How long it took to recognize, to show to a developer.</param>
+        public void SubmitSpeech(string heard, bool isOverVoice, Action understood, Action? rejected = null, float seconds = 0) =>
+            input.Writer.TryWrite(new PlayerInput(heard, understood, isOverVoice, rejected, seconds));
 
         public bool TryTakeOutput(out OutputEntry entry) => output.TryDequeue(out entry);
 
@@ -287,6 +304,8 @@ namespace ZorkML
 
                     Shortcuts.Result fitted = await lines.FitAsync(line);
 
+                    PostWhatIsSent(line, fitted, isKey);
+
                     if (fitted.Command is not string command)
                     {
                         Post(OutputKind.Info, $"({fitted.Message})", fitted.Message);
@@ -320,6 +339,25 @@ namespace ZorkML
             finally
             {
                 await FinishAsync();
+            }
+        }
+
+        /// <summary>Tells a developer about a line that was spoken, or that's sent in other words.</summary>
+        private void PostWhatIsSent(string line, Shortcuts.Result fitted, bool isKey)
+        {
+            (string Note, string Line)? said = spoken;
+
+            spoken = null;
+
+            bool isOther = !isKey && fitted.Command != null && fitted.Command != (said?.Line ?? line);
+
+            if (said != null)
+            {
+                PostForDeveloper(isOther ? $"{said.Value.Note}, sent as \"{fitted.Command}\"" : said.Value.Note);
+            }
+            else if (isOther)
+            {
+                PostForDeveloper($"\"{line}\" → sent as \"{fitted.Command}\"");
             }
         }
 
@@ -596,8 +634,16 @@ namespace ZorkML
             // also what was rejected: it's the only way to find out later what goes wrong
             session?.Agent.Log($"HEARD: {said.Text} ({line.Kind}{(said.IsOverVoice ? ", over the voice" : "")})");
 
+            string time = said.Seconds > 0 ? string.Create(CultureInfo.InvariantCulture, $" in {said.Seconds:0.0} s") : "";
+            string note = $"heard \"{said.Text}\"{time}{(said.IsOverVoice ? ", over the voice" : "")} → ";
+            string reason = line.Note.Length > 0 ? $" ({line.Note})" : "";
+
             if (line.Kind == SpokenKind.Rejected)
             {
+                PostForDeveloper($"{note}dropped{reason}");
+
+                said.Rejected?.Invoke();
+
                 if (line.Text.Length > 0 && !said.IsOverVoice)
                 {
                     Post(OutputKind.Info, $"(I didn't catch that: \"{line.Text}\")", "I didn't catch that.");
@@ -611,6 +657,8 @@ namespace ZorkML
             switch (line.Kind)
             {
                 case SpokenKind.Stop:
+                    PostForDeveloper($"{note}stops the voice");
+
                     return null;
 
                 case SpokenKind.Repeat:
@@ -622,10 +670,23 @@ namespace ZorkML
             // whatever was said: most games want Space
             if (game.InputMode == ZInputMode.Key)
             {
+                PostForDeveloper($"{note}a key");
+
                 return " ";
             }
 
             Post(OutputKind.Player, line.Text);
+
+            note += $"{line.Kind.ToString().ToLowerInvariant()} \"{line.Text}\"{reason}";
+
+            if (session != null)
+            {
+                PostForDeveloper(note);
+            }
+            else
+            {
+                spoken = (note, line.Text);
+            }
 
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
             return line.Kind == SpokenKind.Incomplete && session != null ? "!" + line.Text : GameSaves.WithoutAsking(line.Text);
@@ -675,6 +736,15 @@ namespace ZorkML
             lastSaid = $"{lastSaid}\n{speech}".Trim();
 
             Post(kind, text.Append(hint), speech);
+        }
+
+        /// <summary>Posts something for whoever wants to know how it works. It's not read aloud.</summary>
+        private void PostForDeveloper(string text)
+        {
+            if (IsDevMode)
+            {
+                output.Enqueue(new OutputEntry(OutputKind.Developer, ZText.Plain($"[{text}]")));
+            }
         }
 
         private void Post(OutputKind kind, ZText text, string speech = "")

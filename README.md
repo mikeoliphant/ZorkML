@@ -184,6 +184,8 @@ The speaker button reads the game's text aloud, with Android's own text-to-speec
 
 The microphone button has the phone listen for what you say, with Android's own speech recognition. It runs on the phone, and nothing you say leaves it. The button is only there if the phone has it, which takes Android 13 or later. It knows ordinary words, but not the names that a game made up: type those. As on the PC, you can talk while it's reading, and "stop" ends that.
 
+While it listens, the text box shows whether it hears you, and when it didn't catch what you said. If it keeps getting something wrong, turn on "Dev mode" in the settings: the text then says what was heard, what was corrected, and what was sent to the game.
+
 The app needs .NET's Android workload to build (`dotnet workload install android`). With the phone connected by USB, and USB debugging turned on:
 
 ```bash
