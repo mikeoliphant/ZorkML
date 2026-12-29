@@ -5,8 +5,7 @@ namespace ZorkML
 {
     /// <summary>A Glulx game. Wraps GLR, which runs it.</summary>
     /// <remarks>
-    /// Where the player is can be told for games that are made with Inform, as nearly all are. So far, there's no telling what words the game
-    /// knows.
+    /// Where the player is and what words the game knows can be told for games that are made with Inform, as nearly all are.
     /// </remarks>
     public class GlrGame : GameBase
     {
@@ -38,8 +37,12 @@ namespace ZorkML
             machine = new GlulxMachine(story);
             machine.Glk.Files = files;
 
-            objects = InformObjects.Find(machine);
+            byte[] ram = ReadRam();
+
+            objects = InformObjects.Find(ram, story.RamStart);
             rooms = new RoomTracker(new GlrObjectTree(machine, objects));
+
+            Dictionary = InformDictionary.Find(ram) ?? (IGameDictionary)new UnknownDictionary();
         }
 
         /// <summary>A copy to try things out in, which never writes a file or asks the player for one.</summary>
@@ -55,10 +58,12 @@ namespace ZorkML
             objects = original.objects;
             rooms = new RoomTracker(new GlrObjectTree(machine, objects));
 
+            Dictionary = original.Dictionary;
+
             AskForFile = _ => Task.FromResult<string?>(null);
         }
 
-        public override IGameDictionary Dictionary { get; } = new UnknownDictionary();
+        public override IGameDictionary Dictionary { get; }
 
         /// <summary>The checksum, after the release and serial number if the game was made with Inform.</summary>
         public override string StoryId
@@ -319,6 +324,20 @@ namespace ZorkML
             restorePath = path;
 
             return path;
+        }
+
+        /// <summary>The memory that can change, as it is in the file: before the game has started.</summary>
+        private byte[] ReadRam()
+        {
+            uint start = machine.Game.RamStart;
+            byte[] ram = new byte[machine.Game.FileEnd - start];
+
+            for (int i = 0; i < ram.Length; i++)
+            {
+                ram[i] = machine.ReadByte(start + (uint)i);
+            }
+
+            return ram;
         }
 
         private string ReadText(uint address, int length) =>

@@ -49,17 +49,10 @@ namespace ZorkML
         public int Count { get; }
 
         /// <summary>Finds the objects of a game. Null if it doesn't seem to be made with Inform.</summary>
-        /// <param name="machine">Any machine of the game that hasn't run yet.</param>
-        public static InformObjects? Find(GlulxMachine machine)
+        /// <param name="ram">The game's RAM, as it is in the file.</param>
+        /// <param name="ramStart">Its address.</param>
+        public static InformObjects? Find(ReadOnlySpan<byte> ram, uint ramStart)
         {
-            uint ramStart = machine.Game.RamStart;
-            byte[] ram = new byte[machine.Game.FileEnd - ramStart];
-
-            for (int i = 0; i < ram.Length; i++)
-            {
-                ram[i] = machine.ReadByte(ramStart + (uint)i);
-            }
-
             InformObjects? best = null;
 
             for (int attributeBytes = MinAttributeBytes; attributeBytes <= MaxAttributeBytes; attributeBytes += 4)
