@@ -1,0 +1,330 @@
+namespace ZorkML
+{
+    /// <summary>Whether a game's parser understands a command, and if not, what it says about it.</summary>
+    public record ParserCheck(bool Understood, string Complaint);
+
+    /// <summary>
+    /// Finds out what a command would do right now, without sending it to the player's game: it runs in a copy instead. No time
+    /// passes in the player's game, and nothing happens in it.
+    /// </summary>
+    /// <remarks>
+    /// The game that's passed in is the player's, waiting for input, and of the same story as the one that made this
+    /// (<see cref="IGame.CreateShadow"/>).
+    /// </remarks>
+    public interface IShadowGame : IAsyncDisposable
+    {
+        /// <summary>
+        /// The text the game would show for a command if the player typed it now. Null if there's no telling, as when the game isn't
+        /// waiting for an ordinary command.
+        /// </summary>
+        Task<string?> AskAsync(IGame game, string command);
+
+        /// <summary>Whether the game's parser would understand a command. Null if there's no telling.</summary>
+        Task<ParserCheck?> CheckAsync(IGame game, string command);
+
+        /// <summary>
+        /// Whether the game is waiting for an ordinary command, rather than for a key or an answer to a question of its own, such as
+        /// whether to quit.
+        /// </summary>
+        Task<bool> IsAtCommandPromptAsync(IGame game);
+
+        /// <summary>
+        /// Keeps the player's place in a file, without the game knowing, for <see cref="IGame.ContinueAsync"/>. False if it couldn't
+        /// be done.
+        /// </summary>
+        Task<bool> SaveAsync(IGame game, string path);
+
+        /// <summary>Has the game know which room the player is in, if it doesn't and that can be found out.</summary>
+        Task LocateAsync(IGame game);
+
+        /// <summary>Finds the way back of a way that the player has just found, for the map.</summary>
+        Task LinkBackAsync(IGame game, GameMap map);
+
+        /// <summary>
+        /// Finds the ways out of the player's room, for the map: those that the game's own description mentions, if they lead somewhere
+        /// now. So a secret way stays one, and there are none in the dark.
+        /// </summary>
+        Task FindExitsAsync(IGame game, GameMap map);
+    }
+
+    /// <summary>What's the same for all kinds of games: telling prompts apart, and finding rooms and ways with moves in the copy.</summary>
+    public abstract class ShadowGameBase : IShadowGame
+    {
+        /// <summary>What to try in the copy to see the player move.</summary>
+        private static readonly string[] Ways = ["n", "s", "e", "w", "ne", "nw", "se", "sw", "u", "d", "in", "out"];
+
+        /// <summary>How often to try them all: the player can be locked up.</summary>
+        private const int MaxSearches = 3;
+
+        /// <summary>No game knows it. A question answers it as it does "look", but a parser doesn't.</summary>
+        private const string Nonsense = "qwzxv";
+
+        // Where the game waits for an ordinary command, as far as is known. At any other prompt (a yes/no question, or what to do
+        // after dying), "look" would be taken as the answer.
+        private readonly HashSet<string> commandPrompts = [];
+
+        // how often the player's room was looked for in vain
+        private int searches;
+
+        /// <summary>What a command printed itself, without what happens next.</summary>
+        /// <param name="Depth">How many of the routines that waited for the command were still running when it printed.</param>
+        /// <param name="LeastDepth">The fewest of them that were still running when anything was printed, also after it.</param>
+        protected record Reply(string Text, int Depth, int LeastDepth);
+
+        public async Task<string?> AskAsync(IGame game, string command)
+        {
+            string? shown = (await InCopyAsync(game, () => RunAsync(game, command)))?.Text;
+
+            return string.IsNullOrEmpty(shown) ? null : shown;
+        }
+
+        /// <remarks>
+        /// The parser is the part of the main loop that was waiting for the command, and it prints its complaints itself, while a
+        /// command it understands is carried out after it's done. "look" shows which is which: it's always understood. The parser can
+        /// also print a note about a command it does understand, such as which object it takes it to mean, so text from after the
+        /// parser is what counts.
+        /// </remarks>
+        public async Task<ParserCheck?> CheckAsync(IGame game, string command)
+        {
+            if (await InCopyAsync(game, () => RunAsync(game, "look")) is not { Text.Length: > 0 } look ||
+                await InCopyAsync(game, () => RunAsync(game, command)) is not Reply reply)
+            {
+                return null;
+            }
+
+            bool understood = reply.Text.Length == 0 || reply.LeastDepth <= look.Depth;
+
+            return new ParserCheck(understood, understood ? "" : reply.Text);
+        }
+
+        public async Task<bool> IsAtCommandPromptAsync(IGame game)
+        {
+            if (game.InputMode != ZInputMode.Line)
+            {
+                return false;
+            }
+
+            string prompt = PromptOf(game);
+
+            if (commandPrompts.Contains(prompt))
+            {
+                return true;
+            }
+
+            try
+            {
+                if (!await IsCommandPromptAsync(game))
+                {
+                    return false;
+                }
+            }
+            catch (Exception)
+            {
+                // no telling without the copy: take it for the usual case
+                await DiscardCopyAsync();
+
+                return true;
+            }
+
+            commandPrompts.Add(prompt);
+
+            return true;
+        }
+
+        public abstract Task<bool> SaveAsync(IGame game, string path);
+
+        /// <remarks>It can take a move, so one is made in the copy. Only the room itself is noted, not where the move led to.</remarks>
+        public async Task LocateAsync(IGame game)
+        {
+            if (game.Location != null || !CanFindRoom(game) || searches == MaxSearches || !await IsAtCommandPromptAsync(game))
+            {
+                return;
+            }
+
+            try
+            {
+                await FindRoomAsync(game);
+            }
+            catch (Exception)
+            {
+                // then the player's own first move shows it
+                await DiscardCopyAsync();
+            }
+        }
+
+        private async Task FindRoomAsync(IGame game)
+        {
+            KeptRooms known = game.KeepRooms();
+
+            string? heading = known.Heading ?? (await TryMoveAsync(game, "look", known))?.KeepRooms().Heading;
+
+            // the game hasn't said where the player is either
+            if (heading == null)
+            {
+                return;
+            }
+
+            known = known with { Heading = heading };
+
+            foreach (string way in Ways)
+            {
+                if (await TryMoveAsync(game, way, known) is not { LocationBefore: ZLocation room } moved)
+                {
+                    continue;
+                }
+
+                Dictionary<ushort, string> names = new(known.Names ?? []) { [room.Id] = heading };
+
+                game.RestoreRooms(moved.KeepRooms() with { Heading = heading, Names = names });
+
+                return;
+            }
+
+            searches++;
+        }
+
+        /// <remarks>
+        /// It isn't always the opposite direction. All directions are tried in the copy, until one leads back. The others aren't
+        /// noted: they're for the player to find.
+        /// </remarks>
+        public async Task LinkBackAsync(IGame game, GameMap map)
+        {
+            if (map.NewWay is not GameMap.OpenWay way || game.Location?.Id != way.Room || !await IsAtCommandPromptAsync(game))
+            {
+                return;
+            }
+
+            try
+            {
+                await LinkBackAsync(game, map, way);
+            }
+            catch (Exception)
+            {
+                // the map still has its guess
+                await DiscardCopyAsync();
+            }
+        }
+
+        private async Task LinkBackAsync(IGame game, GameMap map, GameMap.OpenWay way)
+        {
+            KeptRooms known = game.KeepRooms();
+
+            IEnumerable<string> commands = way.Guess == null ? Ways : Ways.Prepend(way.Guess).Distinct();
+
+            foreach (string command in commands)
+            {
+                if (await TryMoveAsync(game, command, known) is not IGame moved)
+                {
+                    return;
+                }
+
+                if (moved.InputMode == ZInputMode.Line && moved.Location?.Id == way.Back)
+                {
+                    map.LinkBack(way, command);
+
+                    return;
+                }
+            }
+
+            map.LinkBack(way, null);
+        }
+
+        public async Task FindExitsAsync(IGame game, GameMap map)
+        {
+            if (game.Location is not ZLocation room || !map.NeedsExits(room) || await AskAsync(game, "look") is not string description)
+            {
+                return;
+            }
+
+            try
+            {
+                await FindExitsAsync(game, map, room, description);
+            }
+            catch (Exception)
+            {
+                // then the map doesn't show any
+                await DiscardCopyAsync();
+            }
+        }
+
+        private async Task FindExitsAsync(IGame game, GameMap map, ZLocation room, string description)
+        {
+            KeptRooms known = game.KeepRooms();
+            HashSet<string> mentioned = ExitWords.FindIn(description);
+            List<string> working = [];
+
+            foreach (string direction in mentioned)
+            {
+                if (await TryMoveAsync(game, GameMap.Abbreviate(direction), known) is not IGame moved)
+                {
+                    return;
+                }
+
+                // not one that ends the game
+                if (moved.InputMode == ZInputMode.Line && moved.Location is ZLocation other && other.Id != room.Id)
+                {
+                    working.Add(direction);
+                }
+            }
+
+            map.NoteExits(room, mentioned, working);
+        }
+
+        /// <summary>Does something with the copy. Null if the game isn't waiting for an ordinary command, or if it failed.</summary>
+        protected async Task<Reply?> InCopyAsync(IGame game, Func<Task<Reply?>> runAsync)
+        {
+            if (!await IsAtCommandPromptAsync(game))
+            {
+                return null;
+            }
+
+            try
+            {
+                return await runAsync();
+            }
+            catch (Exception)
+            {
+                // the copy is only a helper: whatever went wrong in it, the player's game goes on without it
+                await DiscardCopyAsync();
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Finds out whether the game waits for a command, by trying two lines in the copy: the answer to a question of the game's
+        /// own is wrong in the same way whether it's "look" or nonsense.
+        /// </summary>
+        protected virtual async Task<bool> IsCommandPromptAsync(IGame game)
+        {
+            string? description = await TryLineAsync(game, "look");
+
+            return !string.IsNullOrEmpty(description) && description != await TryLineAsync(game, Nonsense);
+        }
+
+        /// <summary>Whether moves in the copy can show which room the player is in.</summary>
+        protected virtual bool CanFindRoom(IGame game) => true;
+
+        /// <summary>Which of its prompts the game is at: where in its code it waits for the line.</summary>
+        protected abstract string PromptOf(IGame game);
+
+        /// <summary>Runs a command in the copy, from where the game is now. Null if there's no copy.</summary>
+        protected abstract Task<Reply?> RunAsync(IGame game, string command);
+
+        /// <summary>What the copy prints for a line. Null if the game doesn't wait at the same prompt again after it.</summary>
+        protected abstract Task<string?> TryLineAsync(IGame game, string line);
+
+        /// <summary>The copy, after a line for which it knows this much about the rooms. Null if there's no copy.</summary>
+        protected abstract Task<IGame?> TryMoveAsync(IGame game, string line, KeptRooms known);
+
+        /// <summary>Has the next line make a new copy.</summary>
+        protected abstract ValueTask DiscardCopyAsync();
+
+        public async ValueTask DisposeAsync()
+        {
+            await DiscardCopyAsync();
+
+            GC.SuppressFinalize(this);
+        }
+    }
+}

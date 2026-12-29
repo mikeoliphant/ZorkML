@@ -44,7 +44,7 @@ namespace ZorkML
     /// A Z-machine game played as a simple text exchange: send a command, get back the text it printed.
     /// Wraps ZLR, hiding its screen model and I/O interface.
     /// </summary>
-    public class ZGame : IGame
+    public class ZGame : GameBase
     {
         // ZLR has no public memory API, so the VM's memory array and object-name decoder are reached by
         // reflection. The array is allocated once; undo and restore copy into it, so the reference stays valid.
@@ -76,13 +76,11 @@ namespace ZorkML
         private GameDictionary? dictionary;
         private Task? runTask;
 
-        // for the command being handled: whether it saves or restores without asking for a file
-        private bool isQuick;
-
         /// <param name="storyPath">The story file (.z1-.z8, or a Blorb containing one).</param>
         /// <param name="canSave">Whether the game's SAVE and RESTORE commands work. Without that, they fail.</param>
         /// <exception cref="NotSupportedException">It's a version 6 game.</exception>
         public ZGame(string storyPath, bool canSave = true)
+            : base(new GameSaves(storyPath))
         {
             this.storyPath = storyPath;
 
@@ -94,7 +92,6 @@ namespace ZorkML
                 throw new NotSupportedException(StoryFile.NeedsGraphics);
             }
 
-            Saves = new GameSaves(storyPath);
             io = new ZGameIO();
 
             if (canSave)
@@ -127,7 +124,7 @@ namespace ZorkML
         /// The status line values, read from memory, for V1-3 games (which include all of the Zork trilogy).
         /// Null for later versions, where the Z-machine doesn't define them.
         /// </summary>
-        public ZStatusLine? Status
+        public override ZStatusLine? Status
         {
             get
             {
@@ -151,73 +148,28 @@ namespace ZorkML
         /// later ones (see <see cref="RoomTracker"/>), where it can be null until the game has named a room the
         /// player is in, typically until the first move. The name is empty if it isn't known.
         /// </summary>
-        public ZLocation? Location
-        {
-            get
-            {
-                ushort room = Version <= 3 ? ReadGlobal(0) : rooms.Room;
+        public override ZLocation? Location => Version <= 3 ? LocationInStatus : base.Location;
 
-                return room == 0 ? null : LocationOf(room);
-            }
-        }
+        private ZLocation? LocationInStatus => ReadGlobal(0) is ushort room and not 0 ? new ZLocation(room, GetObjectName(room)) : null;
 
         /// <summary>
         /// Whether the last line sent is what moved the player to another room, rather than something that happened to
         /// them (see <see cref="MoveTracker"/>). Null for V4+ games, where there's no telling.
         /// </summary>
-        public bool? MovedByCommand => moves?.MovedByCommand;
+        public override bool? MovedByCommand => moves?.MovedByCommand;
 
         /// <summary>
         /// The room that the player was in before the last line sent. In V4+ games, that can be known now when it wasn't then, as
         /// a move is what shows where the game keeps the player. Null if it isn't known, always in V1-3 games.
         /// </summary>
-        public ZLocation? LocationBefore => Version <= 3 || rooms.RoomBefore == 0 ? null : LocationOf(rooms.RoomBefore);
+        public override ZLocation? LocationBefore => Version <= 3 ? null : base.LocationBefore;
 
-        private ZLocation LocationOf(ushort room) => new(room, Version <= 3 ? GetObjectName(room) : rooms.NameOf(room));
-
-        /// <summary>
-        /// What the game is waiting for, after the most recent output.
-        /// </summary>
-        public ZInputMode InputMode { get; private set; } = ZInputMode.Line;
-
-        public bool IsFinished => InputMode == ZInputMode.Finished;
-
-        /// <summary>
-        /// The top of the screen as of the most recent output: in V1-3 games the status line (as interpreters draw
-        /// it), then the upper window (window 1), the lines of a fixed-width grid, trailing spaces trimmed, which the
-        /// game draws in by position, such as its own status line in V4+ games or a boxed quotation. Empty when
-        /// there's nothing to show. Not part of the text that
-        /// <see cref="StartAsync"/> and <see cref="SendAsync"/> return.
-        /// </summary>
-        public string[] UpperWindow { get; private set; } = [];
-
-        public IGameDictionary Dictionary => dictionary ??= new GameDictionary(this);
-
-        public GameSaves Saves { get; }
-
-        /// <summary>
-        /// Asks the player for a file when the game saves or restores. The answer is its path, or null to leave it. The game waits
-        /// for it, on a thread of its own. Without this, the default, SAVE makes a quicksave and RESTORE takes the latest save,
-        /// as "quicksave" and "quickrestore" always do.
-        /// </summary>
-        public Func<SaveRequest, Task<string?>>? AskForFile { get; set; }
-
-        /// <summary>The file that the game was last saved to or restored from. Null if it hasn't been.</summary>
-        public string? SavePath { get; private set; }
-
-        /// <summary>Whether the last line sent made the game save itself.</summary>
-        public bool WasSaved { get; private set; }
-
-        /// <summary>Whether the last line sent made the game go back to a save.</summary>
-        public bool WasRestored { get; private set; }
-
-        /// <summary>Whether the last line sent made the game start over from its beginning.</summary>
-        public bool WasRestarted { get; private set; }
+        public override IGameDictionary Dictionary => dictionary ??= new GameDictionary(this);
 
         /// <summary>
         /// Which story this is: its release number, serial number and checksum, from the header.
         /// </summary>
-        public string StoryId
+        public override string StoryId
         {
             get
             {
@@ -227,9 +179,9 @@ namespace ZorkML
             }
         }
 
-        public IShadowGame CreateShadow(bool canSave = false) => new ShadowGame(storyPath, canSave);
+        public override IShadowGame CreateShadow(bool canSave = false) => new ZShadowGame(storyPath, canSave);
 
-        /// <summary>The VM itself, for <see cref="ShadowGame"/> to copy its state.</summary>
+        /// <summary>The VM itself, for <see cref="ZShadowGame"/> to copy its state.</summary>
         internal ZMachine Machine => machine;
 
         /// <summary>
@@ -242,16 +194,18 @@ namespace ZorkML
             set => io.KeepText = value;
         }
 
-        /// <summary>
-        /// Starts the game, and returns the text it prints before first asking for input.
-        /// </summary>
-        public async Task<ZText> StartAsync()
-        {
-            if (runTask != null)
-            {
-                throw new InvalidOperationException("The game has already been started.");
-            }
+        private protected override RoomTracker Rooms => rooms;
 
+        protected override bool HasStarted => runTask != null;
+
+        protected override string? FileProblem
+        {
+            get => io.FileProblem;
+            set => io.FileProblem = value;
+        }
+
+        protected override async Task<ZText> RunFromStartAsync()
+        {
             runTask = Task.Run(RunMachineAsync);
 
             return await ReceiveAsync();
@@ -262,7 +216,7 @@ namespace ZorkML
         /// says about that is dropped.
         /// </summary>
         /// <returns>False if the file isn't a save of this game. Then this can't be used any more.</returns>
-        public async Task<bool> ContinueAsync(string savePath)
+        public override async Task<bool> ContinueAsync(string savePath)
         {
             Func<SaveRequest, Task<string?>>? askForFile = AskForFile;
 
@@ -300,75 +254,26 @@ namespace ZorkML
         }
 
         /// <summary>The upper window, which a save doesn't have, for <see cref="RestoreUpperWindow"/>.</summary>
-        public string[] KeepUpperWindow() => io.KeepUpper();
+        public override string[] KeepUpperWindow() => io.KeepUpper();
 
         /// <summary>Puts the upper window back: the game goes on as if it was still there.</summary>
-        public void RestoreUpperWindow(IReadOnlyList<string> lines)
+        public override void RestoreUpperWindow(IReadOnlyList<string> lines)
         {
             io.RestoreUpper(lines);
 
             UpperWindow = io.UpperLines();
         }
 
-        /// <summary>What was learned about where the game keeps the player, for <see cref="RestoreRooms"/>.</summary>
-        public KeptRooms KeepRooms() => rooms.Keep();
-
-        public void RestoreRooms(KeptRooms kept) => rooms.Restore(kept);
-
-        /// <summary>
-        /// Sends a command (or, when <see cref="InputMode"/> is <see cref="ZInputMode.Key"/>, a key press),
-        /// and returns the text the game prints in response.
-        /// </summary>
-        public async Task<ZText> SendAsync(string command)
+        protected override async Task<ZText> RunLineAsync(string line)
         {
-            if (runTask == null)
-            {
-                throw new InvalidOperationException("The game has not been started.");
-            }
-
-            if (IsFinished)
-            {
-                throw new InvalidOperationException("The game has ended.");
-            }
-
-            string? gameCommand = InputMode == ZInputMode.Line ? GameSaves.GameCommandFor(command) : null;
-
-            isQuick = gameCommand != null;
-            WasSaved = false;
-            WasRestored = false;
-            WasRestarted = false;
-
             object? stack = StackField.GetValue(machine);
             ushort[] before = rooms.Snapshot();
 
             moves?.StartTurn();
 
-            io.SupplyInput(gameCommand ?? command);
+            io.SupplyInput(line);
 
             return await ReceiveAsync(before, stack);
-        }
-
-        /// <summary>The file to save to or to restore from. Called by the VM, in the middle of a command.</summary>
-        private async Task<string?> ChooseFileAsync(bool isSaving)
-        {
-            if (AskForFile != null && !isQuick)
-            {
-                return await AskForFile(isSaving ? Saves.AskToSave(GameSaves.Describe(Status, Location)) : Saves.AskToRestore());
-            }
-
-            if (isSaving)
-            {
-                return Saves.NewQuicksavePath();
-            }
-
-            string? latest = Saves.FindLatest();
-
-            if (latest == null)
-            {
-                io.FileProblem = "There's no saved game yet.";
-            }
-
-            return latest;
         }
 
         #region Memory
@@ -402,7 +307,10 @@ namespace ZorkML
         {
             ZGameOutput output = await io.NextOutputAsync();
 
-            NoteFiles(stack);
+            // the file it was given can be damaged, or another game's
+            bool isRestored = stack != null && !ReferenceEquals(stack, StackField.GetValue(machine));
+
+            NoteFiles(io.SavedPath, isRestored ? io.RestorePath : null);
 
             InputMode = output.InputMode;
             UpperWindow = output.UpperWindow;
@@ -411,15 +319,14 @@ namespace ZorkML
 
             ZText text = output.Text.WithoutPrompt();
 
-            // after going to another time, what changed in the tree says nothing about a move
-            rooms.Update(WasRestored || WasRestarted ? null : before, text, UpperWindow);
+            NoteRooms(text, before);
 
             if (Version <= 3)
             {
                 text = MarkRoomHeading(text);
             }
 
-            return io.FileProblem == null ? text : text.Append($"\n({io.FileProblem})");
+            return WithFileProblem(text);
         }
 
         /// <summary>
@@ -427,29 +334,6 @@ namespace ZorkML
         /// game does that from its routines only.
         /// </summary>
         private void NoteRestart() => WasRestarted |= ((ICollection)CallStackField.GetValue(machine)!).Count == 0;
-
-        /// <summary>Finds out whether the command saved or restored the game.</summary>
-        /// <param name="stack">The VM's stack from before the command.</param>
-        private void NoteFiles(object? stack)
-        {
-            if (io.SavedPath != null)
-            {
-                WasSaved = true;
-                SavePath = io.SavedPath;
-
-                if (GameSaves.IsQuicksave(SavePath))
-                {
-                    Saves.RemoveOldQuicksaves(SavePath);
-                }
-            }
-
-            // being given a file isn't enough: it can be damaged, or another game's
-            if (io.RestorePath != null && stack != null && !ReferenceEquals(stack, StackField.GetValue(machine)))
-            {
-                WasRestored = true;
-                SavePath = io.RestorePath;
-            }
-        }
 
         /// <summary>
         /// Shows the room heading in bold, as later games print it. V1-3 games can't style text, so the heading is
@@ -507,7 +391,7 @@ namespace ZorkML
             io.Finish(null);
         }
 
-        public async ValueTask DisposeAsync()
+        public override async ValueTask DisposeAsync()
         {
             if (runTask == null)
             {

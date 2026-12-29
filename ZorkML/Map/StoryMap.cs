@@ -76,7 +76,7 @@ namespace ZorkML
 
             // a game of its own, as the player's may still be in an opening that waits for keys
             await using ZGame game = new(storyPath);
-            await using ShadowGame shadow = new(storyPath);
+            await using ZShadowGame shadow = new(storyPath);
 
             await game.StartAsync();
 

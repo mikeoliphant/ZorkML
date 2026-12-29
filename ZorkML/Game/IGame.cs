@@ -111,47 +111,167 @@ namespace ZorkML
         IEnumerable<string> Verbs { get; }
     }
 
-    /// <summary>
-    /// Finds out what a command would do right now, without sending it to the player's game: it runs in a copy instead. No time
-    /// passes in the player's game, and nothing happens in it.
-    /// </summary>
-    /// <remarks>
-    /// The game that's passed in is the player's, waiting for input, and of the same story as the one that made this
-    /// (<see cref="IGame.CreateShadow"/>).
-    /// </remarks>
-    public interface IShadowGame : IAsyncDisposable
+    /// <summary>What's the same for all kinds of games: the player's room, choosing files for saves, and noting what happened.</summary>
+    public abstract class GameBase : IGame
     {
+        // for the command being handled: whether it saves or restores without asking for a file
+        private bool isQuick;
+
+        protected GameBase(GameSaves saves)
+        {
+            Saves = saves;
+        }
+
+        public virtual ZStatusLine? Status => null;
+
+        public virtual ZLocation? Location => LocationOf(Rooms.Room);
+
+        public virtual ZLocation? LocationBefore => LocationOf(Rooms.RoomBefore);
+
+        public virtual bool? MovedByCommand => null;
+
+        public ZInputMode InputMode { get; protected set; } = ZInputMode.Line;
+
+        public bool IsFinished => InputMode == ZInputMode.Finished;
+
+        public string[] UpperWindow { get; protected set; } = [];
+
+        public abstract IGameDictionary Dictionary { get; }
+
+        public abstract string StoryId { get; }
+
+        public GameSaves Saves { get; }
+
+        public Func<SaveRequest, Task<string?>>? AskForFile { get; set; }
+
+        public string? SavePath { get; private set; }
+
+        public bool WasSaved { get; private set; }
+
+        public bool WasRestored { get; private set; }
+
+        public bool WasRestarted { get; protected set; }
+
+        private protected abstract RoomTracker Rooms { get; }
+
+        protected abstract bool HasStarted { get; }
+
+        /// <summary>What went wrong with a file since the last input, for the player. Null if nothing did.</summary>
+        protected abstract string? FileProblem { get; set; }
+
+        public async Task<ZText> StartAsync()
+        {
+            if (HasStarted)
+            {
+                throw new InvalidOperationException("The game has already been started.");
+            }
+
+            return await RunFromStartAsync();
+        }
+
+        public abstract Task<bool> ContinueAsync(string savePath);
+
+        public async Task<ZText> SendAsync(string command)
+        {
+            if (!HasStarted)
+            {
+                throw new InvalidOperationException("The game has not been started.");
+            }
+
+            if (IsFinished)
+            {
+                throw new InvalidOperationException("The game has ended.");
+            }
+
+            string? gameCommand = InputMode == ZInputMode.Line ? GameSaves.GameCommandFor(command) : null;
+
+            isQuick = gameCommand != null;
+            WasSaved = false;
+            WasRestored = false;
+            WasRestarted = false;
+
+            return await RunLineAsync(gameCommand ?? command);
+        }
+
+        public abstract IShadowGame CreateShadow(bool canSave = false);
+
+        public KeptRooms KeepRooms() => Rooms.Keep();
+
+        public void RestoreRooms(KeptRooms kept) => Rooms.Restore(kept);
+
+        public abstract string[] KeepUpperWindow();
+
+        public abstract void RestoreUpperWindow(IReadOnlyList<string> lines);
+
+        public abstract ValueTask DisposeAsync();
+
+        /// <summary>Runs the game from its beginning until it wants input, and returns what it printed.</summary>
+        protected abstract Task<ZText> RunFromStartAsync();
+
+        /// <summary>Gives the game the line or the key that it waits for, runs it until it wants the next one, and returns what it
+        /// printed.</summary>
+        protected abstract Task<ZText> RunLineAsync(string line);
+
+        /// <summary>The file to save to or to restore from. Null for none.</summary>
+        protected async Task<string?> ChooseFileAsync(bool isSaving)
+        {
+            if (AskForFile != null && !isQuick)
+            {
+                return await AskForFile(isSaving ? Saves.AskToSave(GameSaves.Describe(Status, Location)) : Saves.AskToRestore());
+            }
+
+            if (isSaving)
+            {
+                return Saves.NewQuicksavePath();
+            }
+
+            string? latest = Saves.FindLatest();
+
+            if (latest == null)
+            {
+                FileProblem = "There's no saved game yet.";
+            }
+
+            return latest;
+        }
+
+        /// <summary>Notes that the game was saved or restored, once it's certain: being given a file isn't enough.</summary>
+        /// <param name="savedPath">The file it was saved to. Null if it wasn't.</param>
+        /// <param name="restoredPath">The file it was restored from. Null if it wasn't.</param>
+        protected void NoteFiles(string? savedPath, string? restoredPath)
+        {
+            if (savedPath != null)
+            {
+                WasSaved = true;
+                SavePath = savedPath;
+
+                if (GameSaves.IsQuicksave(savedPath))
+                {
+                    Saves.RemoveOldQuicksaves(savedPath);
+                }
+            }
+
+            if (restoredPath != null)
+            {
+                WasRestored = true;
+                SavePath = restoredPath;
+            }
+        }
+
         /// <summary>
-        /// The text the game would show for a command if the player typed it now. Null if there's no telling, as when the game isn't
-        /// waiting for an ordinary command.
+        /// Learns about the rooms from what the game printed. After <see cref="NoteFiles"/>, and with <see cref="UpperWindow"/> as it
+        /// is now.
         /// </summary>
-        Task<string?> AskAsync(IGame game, string command);
+        /// <param name="before">The object tree's parents from before the command. Null for the opening text.</param>
+        protected void NoteRooms(ZText text, ushort[]? before)
+        {
+            // after going to another time, what changed in the tree says nothing about a move
+            Rooms.Update(WasRestored || WasRestarted ? null : before, text, UpperWindow);
+        }
 
-        /// <summary>Whether the game's parser would understand a command. Null if there's no telling.</summary>
-        Task<ParserCheck?> CheckAsync(IGame game, string command);
+        /// <summary>The text, with what went wrong with a file, if anything did.</summary>
+        protected ZText WithFileProblem(ZText text) => FileProblem == null ? text : text.Append($"\n({FileProblem})");
 
-        /// <summary>
-        /// Whether the game is waiting for an ordinary command, rather than for a key or an answer to a question of its own, such as
-        /// whether to quit.
-        /// </summary>
-        Task<bool> IsAtCommandPromptAsync(IGame game);
-
-        /// <summary>
-        /// Keeps the player's place in a file, without the game knowing, for <see cref="IGame.ContinueAsync"/>. False if it couldn't
-        /// be done.
-        /// </summary>
-        Task<bool> SaveAsync(IGame game, string path);
-
-        /// <summary>Has the game know which room the player is in, if it doesn't and that can be found out.</summary>
-        Task LocateAsync(IGame game);
-
-        /// <summary>Finds the way back of a way that the player has just found, for the map.</summary>
-        Task LinkBackAsync(IGame game, GameMap map);
-
-        /// <summary>
-        /// Finds the ways out of the player's room, for the map: those that the game's own description mentions, if they lead somewhere
-        /// now. So a secret way stays one, and there are none in the dark.
-        /// </summary>
-        Task FindExitsAsync(IGame game, GameMap map);
+        private ZLocation? LocationOf(ushort room) => room == 0 ? null : new ZLocation(room, Rooms.NameOf(room));
     }
 }

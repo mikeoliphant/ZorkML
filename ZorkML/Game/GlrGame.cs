@@ -8,7 +8,7 @@ namespace ZorkML
     /// Where the player is can be told for games that are made with Inform, as nearly all are. So far, there's no telling what words the game
     /// knows.
     /// </remarks>
-    public class GlrGame : IGame
+    public class GlrGame : GameBase
     {
         // undo still works after going on in a kept game, for a few commands
         private const int MaxKeptUndo = 5;
@@ -23,17 +23,14 @@ namespace ZorkML
 
         private bool hasStarted;
 
-        // for the command being handled: whether it saves or restores without asking for a file
-        private bool isQuick;
-
-        // the file that the player chose for that command, if it's to restore from
+        // the file that was chosen for the command being handled, if it's to restore from
         private string? restorePath;
 
         /// <param name="storyPath">The story file (.ulx, or a Blorb containing one).</param>
         /// <exception cref="GlulxException">It can't be played.</exception>
         public GlrGame(string storyPath)
+            : base(new GameSaves(storyPath))
         {
-            Saves = new GameSaves(storyPath);
             files = new GlrFiles(Saves.Folder);
 
             GlulxGame story = GlulxGame.Load(storyPath);
@@ -47,8 +44,8 @@ namespace ZorkML
 
         /// <summary>A copy to try things out in, which never writes a file or asks the player for one.</summary>
         private GlrGame(GlrGame original)
+            : base(original.Saves)
         {
-            Saves = original.Saves;
             files = new GlrFiles(Saves.Folder, canWrite: false);
 
             // this one has all of the compiled code already
@@ -61,26 +58,10 @@ namespace ZorkML
             AskForFile = _ => Task.FromResult<string?>(null);
         }
 
-        /// <summary>Not known: games print it, but don't tell.</summary>
-        public ZStatusLine? Status => null;
-
-        public ZLocation? Location => LocationOf(rooms.Room);
-
-        public ZLocation? LocationBefore => LocationOf(rooms.RoomBefore);
-
-        public bool? MovedByCommand => null;
-
-        public ZInputMode InputMode { get; private set; } = ZInputMode.Line;
-
-        public bool IsFinished => InputMode == ZInputMode.Finished;
-
-        /// <summary>The lines of the game's text grids, where most have their status line.</summary>
-        public string[] UpperWindow { get; private set; } = [];
-
-        public IGameDictionary Dictionary { get; } = new UnknownDictionary();
+        public override IGameDictionary Dictionary { get; } = new UnknownDictionary();
 
         /// <summary>The checksum, after the release and serial number if the game was made with Inform.</summary>
-        public string StoryId
+        public override string StoryId
         {
             get
             {
@@ -95,33 +76,9 @@ namespace ZorkML
             }
         }
 
-        public GameSaves Saves { get; }
+        public override IShadowGame CreateShadow(bool canSave = false) => new GlrShadowGame();
 
-        public Func<SaveRequest, Task<string?>>? AskForFile { get; set; }
-
-        public string? SavePath { get; private set; }
-
-        public bool WasSaved { get; private set; }
-
-        public bool WasRestored { get; private set; }
-
-        public bool WasRestarted { get; private set; }
-
-        public IShadowGame CreateShadow(bool canSave = false) => new GlrShadowGame();
-
-        public async Task<ZText> StartAsync()
-        {
-            if (hasStarted)
-            {
-                throw new InvalidOperationException("The game has already been started.");
-            }
-
-            hasStarted = true;
-
-            return await RunAsync();
-        }
-
-        public async Task<bool> ContinueAsync(string savePath)
+        public override async Task<bool> ContinueAsync(string savePath)
         {
             if (SaveFile.ReadSection(savePath, SaveFile.StateSection) is not byte[] kept)
             {
@@ -167,57 +124,52 @@ namespace ZorkML
         /// <summary>The place in the game, for <see cref="ContinueAsync"/>. The game must be waiting for input.</summary>
         internal byte[] KeepState() => machine.Capture().ToBytes(MaxKeptUndo);
 
-        public async Task<ZText> SendAsync(string command)
+        private protected override RoomTracker Rooms => rooms;
+
+        protected override bool HasStarted => hasStarted;
+
+        protected override string? FileProblem
         {
-            if (!hasStarted)
-            {
-                throw new InvalidOperationException("The game has not been started.");
-            }
+            get => files.Problem;
+            set => files.Problem = value;
+        }
 
-            if (IsFinished)
-            {
-                throw new InvalidOperationException("The game has ended.");
-            }
+        protected override Task<ZText> RunFromStartAsync()
+        {
+            hasStarted = true;
 
-            WasSaved = false;
-            WasRestored = false;
-            WasRestarted = false;
+            return RunAsync();
+        }
+
+        protected override Task<ZText> RunLineAsync(string line)
+        {
             files.StartTurn();
             restorePath = null;
 
-            if (InputMode == ZInputMode.Key)
+            if (InputMode == ZInputMode.Line)
             {
-                if (command.Length > 0)
-                {
-                    machine.Glk.SendKey(command.EnumerateRunes().First());
-                }
-                else
-                {
-                    machine.Glk.SendKey(GlkKey.Return);
-                }
+                machine.Glk.SendLine(line);
 
-                return await RunAsync();
+                return RunAsync(line);
             }
 
-            string? gameCommand = GameSaves.GameCommandFor(command);
+            if (line.Length > 0)
+            {
+                machine.Glk.SendKey(line.EnumerateRunes().First());
+            }
+            else
+            {
+                machine.Glk.SendKey(GlkKey.Return);
+            }
 
-            isQuick = gameCommand != null;
-            command = gameCommand ?? command;
-
-            machine.Glk.SendLine(command);
-
-            return await RunAsync(command);
+            return RunAsync();
         }
-
-        public KeptRooms KeepRooms() => rooms.Keep();
-
-        public void RestoreRooms(KeptRooms kept) => rooms.Restore(kept);
 
         // a kept state has the windows already
 
-        public string[] KeepUpperWindow() => [];
+        public override string[] KeepUpperWindow() => [];
 
-        public void RestoreUpperWindow(IReadOnlyList<string> lines)
+        public override void RestoreUpperWindow(IReadOnlyList<string> lines)
         {
         }
 
@@ -239,7 +191,7 @@ namespace ZorkML
 
                 if (reason == StopReason.File)
                 {
-                    machine.Glk.SendFile(await ChooseFileAsync(machine.Glk.FileRequest!));
+                    machine.Glk.SendFile(await AnswerAsync(machine.Glk.FileRequest!));
                 }
                 else if (reason == StopReason.Finished || machine.Glk.InputWindow != null)
                 {
@@ -260,17 +212,15 @@ namespace ZorkML
 
             WasRestarted = machine.RestartCount != restarts;
 
-            NoteFiles(machine.RestoreCount != restores);
+            // the file it was given can be damaged, or another game's
+            NoteFiles(files.SavedPath, machine.RestoreCount != restores ? restorePath : null);
 
             text = text.WithoutPrompt();
 
-            // after going to another time, what changed in the tree says nothing about a move
-            rooms.Update(WasRestored || WasRestarted ? null : before, text, UpperWindow);
+            NoteRooms(text, before);
 
-            return files.Problem == null ? text : text.Append($"\n({files.Problem})");
+            return WithFileProblem(text);
         }
-
-        private ZLocation? LocationOf(ushort room) => room == 0 ? null : new ZLocation(room, rooms.NameOf(room));
 
         private void ShowState(bool isFinished)
         {
@@ -351,65 +301,30 @@ namespace ZorkML
         };
 
         /// <summary>The file for the game to save to or to restore from. Null if there's none, also for transcripts and the like.</summary>
-        private async Task<string?> ChooseFileAsync(GlkFileRequest request)
+        private async Task<string?> AnswerAsync(GlkFileRequest request)
         {
             if (request.Usage != GlkFileUsage.SavedGame)
             {
                 return null;
             }
 
-            if (request.Mode != GlkFileMode.Read)
-            {
-                string? path = AskForFile != null && !isQuick
-                    ? await AskForFile(Saves.AskToSave(GameSaves.Describe(Status, Location)))
-                    : Saves.NewQuicksavePath();
+            bool isSaving = request.Mode != GlkFileMode.Read;
+            string? path = await ChooseFileAsync(isSaving);
 
+            if (isSaving)
+            {
                 return path != null && files.PrepareSave(path) ? path : null;
             }
 
-            if (AskForFile != null && !isQuick)
-            {
-                restorePath = await AskForFile(Saves.AskToRestore());
-            }
-            else
-            {
-                restorePath = Saves.FindLatest();
+            restorePath = path;
 
-                if (restorePath == null)
-                {
-                    files.Problem = "There's no saved game yet.";
-                }
-            }
-
-            return restorePath;
-        }
-
-        /// <summary>Finds out whether the command saved or restored the game.</summary>
-        private void NoteFiles(bool isRestored)
-        {
-            if (files.SavedPath != null)
-            {
-                WasSaved = true;
-                SavePath = files.SavedPath;
-
-                if (GameSaves.IsQuicksave(SavePath))
-                {
-                    Saves.RemoveOldQuicksaves(SavePath);
-                }
-            }
-
-            // being given a file isn't enough: it can be damaged, or another game's
-            if (isRestored && restorePath != null)
-            {
-                WasRestored = true;
-                SavePath = restorePath;
-            }
+            return path;
         }
 
         private string ReadText(uint address, int length) =>
             string.Concat(Enumerable.Range(0, length).Select(i => (char)machine.ReadByte(address + (uint)i)));
 
-        public ValueTask DisposeAsync()
+        public override ValueTask DisposeAsync()
         {
             GC.SuppressFinalize(this);
 
