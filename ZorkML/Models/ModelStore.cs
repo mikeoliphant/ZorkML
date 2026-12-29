@@ -3,6 +3,22 @@ using ZorkML.Narration;
 
 namespace ZorkML
 {
+    /// <summary>The models that the player can download, or have somewhere already.</summary>
+    public enum ModelKind
+    {
+        /// <summary>Answers questions, and suggests commands.</summary>
+        LanguageModel,
+
+        /// <summary>Reads aloud.</summary>
+        PocketTts,
+
+        /// <summary>Reads aloud.</summary>
+        Kokoro,
+
+        /// <summary>Turns what the player says into text.</summary>
+        Whisper,
+    }
+
     /// <summary>
     /// Finds the models: where the player said they are, or else in the folder that downloads go to.
     /// </summary>
@@ -224,5 +240,22 @@ namespace ZorkML
             // the one that's downloaded comes first
             return files.OrderByDescending(file => ModelDownload.IsDefault(kind, Path.GetFileName(file))).FirstOrDefault();
         }
+    }
+
+    /// <summary>The models behind the voices, as the player sees them. Each system has its own.</summary>
+    public static class VoiceModels
+    {
+        public static IReadOnlyList<(string Name, VoiceModel Model)> OnPC { get; } =
+            [("Pocket TTS", VoiceModel.PocketTts), ("Kokoro", VoiceModel.Kokoro)];
+
+        public static IReadOnlyList<(string Name, VoiceModel Model)> OnAndroid { get; } = [("Android", VoiceModel.Android)];
+
+        /// <summary>The files that a model of the PC's needs.</summary>
+        public static ModelKind KindOf(VoiceModel model) => model switch
+        {
+            VoiceModel.PocketTts => ModelKind.PocketTts,
+            VoiceModel.Kokoro => ModelKind.Kokoro,
+            _ => throw new ArgumentOutOfRangeException(nameof(model), model, "This model has no files."),
+        };
     }
 }

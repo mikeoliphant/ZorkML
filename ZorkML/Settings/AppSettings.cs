@@ -3,6 +3,17 @@ using System.Text.Json.Serialization;
 
 namespace ZorkML
 {
+    /// <summary>The colors that the player wants.</summary>
+    public enum AppTheme
+    {
+        /// <summary>Light or dark, as the system's own.</summary>
+        System,
+
+        Dark,
+
+        Light,
+    }
+
     /// <summary>
     /// The player's settings, shared by the programs on this PC: a small file in the user's settings folder. What isn't
     /// set has a default.

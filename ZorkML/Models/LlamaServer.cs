@@ -8,6 +8,9 @@ using System.Text.RegularExpressions;
 
 namespace ZorkML
 {
+    /// <summary>The language model can't be used, for the reason in the message, which is for the player.</summary>
+    public class LanguageModelException(string message, Exception? innerException = null) : Exception(message, innerException);
+
     /// <summary>
     /// Runs the language model, with llama.cpp's server as a process of its own. It's started when it's needed, and again if
     /// it's gone, or if the model is another one by then. Disposing this stops it, which frees the graphics card's memory.
