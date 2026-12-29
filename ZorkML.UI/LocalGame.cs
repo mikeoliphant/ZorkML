@@ -74,6 +74,20 @@ namespace ZorkML.UI
             return true;
         }
 
+        /// <summary>Walks to a room on the map. Not while the game waits for a key.</summary>
+        /// <returns>Whether the game took it.</returns>
+        public bool GoTo(MapRoom room)
+        {
+            if (!TakesInput || WantsKey)
+            {
+                return false;
+            }
+
+            Runner!.GoTo(room);
+
+            return true;
+        }
+
         /// <summary>Leaves the game, if there is one, and waits for it to wind down (see <see cref="GameRunner.Stop"/>).</summary>
         public void Leave(TimeSpan timeout)
         {

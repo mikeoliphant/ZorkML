@@ -6,8 +6,8 @@ namespace ZorkML.UI
     /// <summary>
     /// Draws the map learned from play (<see cref="MapSnapshot"/>): a box for each room the player has been in, and a line
     /// for each way they've taken. It keeps the current room, which is highlighted, in the middle. Dragging the background
-    /// looks around, until the player moves or double-clicks it. Dragging a room moves it, and pins it there; a pinned room
-    /// has a pin in its corner, and a click on that, or a double click on the room, un-pins it.
+    /// looks around, until the player moves or double-clicks it. A double click on a room goes there. Dragging one moves it, and pins it
+    /// there; a pinned room has a pin in its corner, and a click on that un-pins it. A right click has a menu for the same.
     /// </summary>
     /// <remarks>
     /// A line leaves a room on the side the player left by, so it shows the direction even where the rooms' places on the
@@ -60,6 +60,13 @@ namespace ZorkML.UI
         private Vector2 pressPosition;
         private long pressTime;
         private bool isPinPressed;
+
+        // a second click on a pin is still about the pin
+        private ushort? unpinnedRoom;
+
+        private bool wasRightDown;
+        private ushort? rightPressedRoom;
+
         private HashSet<ushort> dragged = [];
         private Vector2 dragOffset;
 
@@ -80,8 +87,11 @@ namespace ZorkML.UI
         public Action<ushort, int, int>? RoomMoved { get; set; }
 
         /// <summary>For a finger: a room is only moved when it was held for a moment first. Otherwise dragging looks around, also from a
-        /// room: a small map is full of them. And it takes a double tap to un-pin one, as the pin is too small to aim at.</summary>
+        /// room: a small map is full of them. Holding it and letting go opens the menu that a right click does.</summary>
         public bool HoldsToMove { get; set; }
+
+        /// <summary>The player double-clicked a room, to go there. Not the one they're in.</summary>
+        public Action<MapRoom>? RoomChosen { get; set; }
 
         /// <summary>The player un-pinned a room.</summary>
         public Action<ushort>? RoomUnpinned { get; set; }
@@ -156,8 +166,8 @@ namespace ZorkML.UI
             string name = room.HasLookalikes ? $"{room.Name}: there may be more than one like this" : room.Name;
 
             return room.IsPinned
-                ? $"{name} (pinned: double-click to un-pin)"
-                : $"{name} (drag to move and pin)";
+                ? $"{name} (double-click to go there, click the pin to un-pin)"
+                : $"{name} (double-click to go there, drag to move and pin)";
         }
 
         public override bool HandleTouch(in Touch touch)
@@ -274,9 +284,73 @@ namespace ZorkML.UI
                 return;
             }
 
-            if (boxes[room].Room.IsPinned && (isPinPressed || isDoubleTap))
+            ushort? justUnpinned = unpinnedRoom;
+
+            unpinnedRoom = null;
+
+            MapRoom pressed = boxes[room].Room;
+
+            if (HoldsToMove && Environment.TickCount64 - pressTime >= HoldTime)
             {
+                ShowMenu(pressed, pressPosition);
+            }
+            else if (pressed.IsPinned && isPinPressed)
+            {
+                unpinnedRoom = room;
+
                 RoomUnpinned?.Invoke(room);
+            }
+            else if (isDoubleTap && justUnpinned != room && room != map.Current)
+            {
+                RoomChosen?.Invoke(pressed);
+            }
+        }
+
+        public override void HandleInput(InputManager inputManager)
+        {
+            base.HandleInput(inputManager);
+
+            bool isDown = inputManager.IsMouseButtonDown(EMouseButton.Right);
+
+            if (isDown == wasRightDown)
+            {
+                return;
+            }
+
+            wasRightDown = isDown;
+
+            // not a room that something else is in front of
+            MapRoom? room = IsMouseOver ? RoomAt(inputManager.MousePosition) : null;
+
+            if (isDown)
+            {
+                rightPressedRoom = room?.Id;
+            }
+            else if (room != null && room.Id == rightPressedRoom && pressedRoom == null)
+            {
+                ShowMenu(room, inputManager.MousePosition);
+            }
+        }
+
+        /// <summary>Shows what can be done with a room, if it's anything.</summary>
+        private void ShowMenu(MapRoom room, Vector2 position)
+        {
+            List<MenuItem> items = [];
+
+            // places that look alike can't be told apart
+            if (RoomChosen != null && room.Id != map.Current && !room.HasLookalikes)
+            {
+                items.Add(new ContextMenuItem { Text = "Go To", AfterCloseAction = () => RoomChosen(room) });
+            }
+
+            if (RoomUnpinned != null && room.IsPinned)
+            {
+                items.Add(new ContextMenuItem { Text = "Un-Pin", AfterCloseAction = () => RoomUnpinned(room.Id) });
+            }
+
+            if (items.Count > 0)
+            {
+                Layout.Current.ShowPopup(new Menu(items), position);
             }
         }
 

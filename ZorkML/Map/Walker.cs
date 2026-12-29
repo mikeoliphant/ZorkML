@@ -14,6 +14,9 @@ namespace ZorkML
         // when it could be any of several
         private const int MaxChoices = 4;
 
+        private const string UnknownStart = "The map doesn't know where you are.";
+        private const string AlreadyThere = "You're already there.";
+
         /// <summary>
         /// The place that a line says to go to, or null if the line is for the game. "goto" never is, but "go to" can mean something to
         /// a game, so that's only taken for a place that's on the map.
@@ -48,7 +51,7 @@ namespace ZorkML
 
             if (game.Location is not ZLocation start)
             {
-                return "The map doesn't know where you are.";
+                return UnknownStart;
             }
 
             if (FindDestination(place, start, out string problem) is not ZLocation destination)
@@ -56,6 +59,27 @@ namespace ZorkML
                 return problem;
             }
 
+            return await WalkAsync(start, destination, sendAsync);
+        }
+
+        /// <summary>Goes to a room that was chosen on the map, which may have the same name as another.</summary>
+        public async Task<string> WalkAsync(ZLocation destination, Func<string, Task> sendAsync)
+        {
+            if (game.Location is not ZLocation start)
+            {
+                return UnknownStart;
+            }
+
+            if (map.IsLookalike(destination.Id))
+            {
+                return LooksLikeOthers(destination);
+            }
+
+            return start.Id == destination.Id ? AlreadyThere : await WalkAsync(start, destination, sendAsync);
+        }
+
+        private async Task<string> WalkAsync(ZLocation start, ZLocation destination, Func<string, Task> sendAsync)
+        {
             if (map.FindRoute(start.Id, destination.Id) is not List<GameMap.RouteStep> route)
             {
                 return map.IsLookalike(start.Id) ? "The map isn't sure where you are." : $"There's no known way to {destination.Name}.";
@@ -94,6 +118,8 @@ namespace ZorkML
             return "";
         }
 
+        private static string LooksLikeOthers(ZLocation room) => $"Several places look like {room.Name}.";
+
         private ZLocation? FindDestination(string place, ZLocation start, out string problem)
         {
             IReadOnlyList<ZLocation> rooms = map.FindRooms(place);
@@ -110,7 +136,7 @@ namespace ZorkML
             // saying which would give away what the player has to find out
             if (rooms.FirstOrDefault(room => map.IsLookalike(room.Id)) is ZLocation lookalike)
             {
-                problem = $"Several places look like {lookalike.Name}.";
+                problem = LooksLikeOthers(lookalike);
 
                 return null;
             }
@@ -120,7 +146,7 @@ namespace ZorkML
 
             if (others.Count == 0)
             {
-                problem = "You're already there.";
+                problem = AlreadyThere;
 
                 return null;
             }

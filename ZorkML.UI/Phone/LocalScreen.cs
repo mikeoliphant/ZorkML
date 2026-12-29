@@ -74,6 +74,15 @@ namespace ZorkML.UI
                 ShowMap();
             };
 
+            Map.RoomChosen = room =>
+            {
+                // as entering a line does
+                if (game.GoTo(room))
+                {
+                    voice?.StopReading();
+                }
+            };
+
             if (runner == null)
             {
                 Story.AddNote(game.Library.GetGames().Count > 0

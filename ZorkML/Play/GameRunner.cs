@@ -95,6 +95,9 @@ namespace ZorkML
         // spoken.
         private (string Note, string Line)? spoken;
 
+        // the room to walk to, if that's what the line being handled is about
+        private ZLocation? destination;
+
         /// <summary>Something for the game's task to handle.</summary>
         /// <param name="Understood">For something that was said: called if it was a line for the game.</param>
         /// <param name="IsOverVoice">For something that was said: whether that was while the app was reading.</param>
@@ -102,8 +105,9 @@ namespace ZorkML
         /// <param name="Details">For something that was said: how it was recognized, to show to a developer.</param>
         /// <param name="IsUsualWord">Not a line: from now on, there can be speech.</param>
         /// <param name="UsesCurrentWords">With <paramref name="IsUsualWord"/>, as in <see cref="EnableSpeech"/>.</param>
+        /// <param name="Destination">A room to walk to, instead of a line.</param>
         private record PlayerInput(string Text, Action? Understood = null, bool IsOverVoice = false, Action? Rejected = null,
-            string Details = "", Func<string, bool>? IsUsualWord = null, bool UsesCurrentWords = false);
+            string Details = "", Func<string, bool>? IsUsualWord = null, bool UsesCurrentWords = false, ZLocation? Destination = null);
 
         /// <summary>Whether the output says what's made of the player's lines: what was heard, corrected, and sent in other words. Can be
         /// changed at any time.</summary>
@@ -216,6 +220,15 @@ namespace ZorkML
             wantsKey = false;
 
             input.Writer.TryWrite(new PlayerInput(line));
+        }
+
+        /// <summary>Queues a walk to a room on the map, as "goto" does.</summary>
+        public void GoTo(MapRoom room)
+        {
+            isBusy = true;
+            wantsKey = false;
+
+            input.Writer.TryWrite(new PlayerInput($"goto {room.Name}", Destination: new ZLocation(room.Id, room.Name)));
         }
 
         /// <summary>Gets ready for <see cref="SubmitSpeech"/>, which needs it.</summary>
@@ -352,6 +365,13 @@ namespace ZorkML
                         {
                             PostGame(session.Game, keyReply);
                         }
+
+                        continue;
+                    }
+
+                    if (destination != null)
+                    {
+                        await session.GoToAsync(destination);
 
                         continue;
                     }
@@ -528,6 +548,8 @@ namespace ZorkML
                 {
                     Post(OutputKind.Player, line);
                 }
+
+                destination = next.Destination;
 
                 yield return line;
 

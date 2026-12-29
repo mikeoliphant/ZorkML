@@ -161,6 +161,23 @@ namespace ZorkML
             return reply.Length > 0 ? reply : Assistant?.OfferRecap() ?? "";
         }
 
+        /// <summary>Walks to a room that the player chose on the map (<see cref="Walker"/>).</summary>
+        public async Task GoToAsync(ZLocation room)
+        {
+            Log($"PLAYER: goto {room.Name} (chosen on the map)");
+
+            Assistant?.DropOffer();
+
+            if (!await Shadow.IsAtCommandPromptAsync(Game))
+            {
+                Tell("The game wants an answer first.");
+
+                return;
+            }
+
+            Tell(await new Walker(Game, Map, Shadow).WalkAsync(room, step => SendAsync(step, isTyped: false)));
+        }
+
         /// <summary>
         /// Finds out who a line is for, and has them handle it. The order matters: the first that it fits gets it.
         /// </summary>
