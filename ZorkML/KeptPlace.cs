@@ -82,6 +82,14 @@ namespace ZorkML
                         map.Restore(saved);
                     }
 
+                    // it may not have been known yet
+                    if (game.Location == null)
+                    {
+                        await shadow.LocateAsync(game);
+
+                        map.Record(null, "", game.Location, "");
+                    }
+
                     return new KeptGame(game, details.Texts, history, DateTime.UtcNow - File.GetLastWriteTimeUtc(FilePath));
                 }
             }

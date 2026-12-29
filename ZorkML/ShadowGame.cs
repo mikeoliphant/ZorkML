@@ -24,6 +24,18 @@ namespace ZorkML
     {
         private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
+        /// <summary>The first version of the Z-machine that has undo.</summary>
+        private const int UndoVersion = 5;
+
+        /// <summary>What to try in the copy to see the player move.</summary>
+        private static readonly string[] Ways = ["n", "s", "e", "w", "ne", "nw", "se", "sw", "u", "d", "in", "out"];
+
+        /// <summary>How often to try them all: the player can be locked up.</summary>
+        private const int MaxSearches = 3;
+
+        /// <summary>No game knows it. A question answers it as it does "look", but a parser doesn't.</summary>
+        private const string Nonsense = "qwzxv";
+
         /// <summary>How many key presses to give the copy to get past an opening that waits for them.</summary>
         private const int MaxOpeningKeys = 20;
 
@@ -33,6 +45,8 @@ namespace ZorkML
         private static readonly FieldInfo StackField = Field("stack");
         private static readonly FieldInfo CallStackField = Field("callStack");
         private static readonly FieldInfo ProgramCounterField = Field("pc");
+
+        private static readonly FieldInfo UndoStatesField = Field("undoStates");
 
         private static readonly PropertyInfo RomStartProperty =
             typeof(ZMachine).GetProperty("RomStart", Members)
@@ -52,6 +66,9 @@ namespace ZorkML
             UndoStateType.GetMethod("Restore", Members)
             ?? throw new MissingMethodException("UndoState", "Restore");
 
+        /// <summary>The instruction that a game waits for a line in, with the values of its operands.</summary>
+        private record InputInstruction(int Address, ushort[] Operands);
+
         private readonly string storyPath;
         private readonly bool canSave;
 
@@ -60,9 +77,12 @@ namespace ZorkML
         // for the copy's SAVE; otherwise null, so that it can't
         private string? savePath;
 
-        // where the copy's code waits for an ordinary command. At any other prompt (a yes/no question, or what to do
-        // after dying), "look" would be taken as the answer.
-        private int commandPrompt;
+        // Where the game's code waits for an ordinary command, as far as is known. At any other prompt (a yes/no question, or what
+        // to do after dying), "look" would be taken as the answer.
+        private readonly HashSet<int> commandPrompts = [];
+
+        // how often the player's room was looked for in vain
+        private int searches;
 
         // the call stack when the command was sent, and the main loop's call that printed the text being kept
         private object[] waitingFrames = [];
@@ -158,19 +178,144 @@ namespace ZorkML
         /// </summary>
         public async Task<bool> IsAtCommandPromptAsync(ZGame game)
         {
+            if (game.InputMode != ZInputMode.Line)
+            {
+                return false;
+            }
+
+            int prompt = ProgramCounter(game);
+
+            if (commandPrompts.Contains(prompt))
+            {
+                return true;
+            }
+
             try
             {
-                await GetCopyAsync();
+                if (!await IsCommandPromptAsync(game))
+                {
+                    return false;
+                }
             }
             catch (Exception)
             {
                 // no telling without the copy: take it for the usual case
                 await DiscardCopyAsync();
 
-                return game.InputMode == ZInputMode.Line;
+                return true;
             }
 
-            return game.InputMode == ZInputMode.Line && ProgramCounter(game) == commandPrompt;
+            commandPrompts.Add(prompt);
+
+            return true;
+        }
+
+        /// <summary>
+        /// Finds out whether the game waits for a command, by trying two lines in the copy: the answer to a question of the game's
+        /// own is wrong in the same way whether it's "look" or nonsense.
+        /// </summary>
+        private async Task<bool> IsCommandPromptAsync(ZGame game)
+        {
+            // a copy of these can't be put at another prompt than the first one, which is hardly ever a question
+            if (game.Version < UndoVersion)
+            {
+                return await GetCopyAsync(game) != null;
+            }
+
+            string? description = await TryLineAsync(game, "look");
+
+            return !string.IsNullOrEmpty(description) && description != await TryLineAsync(game, Nonsense);
+        }
+
+        /// <summary>
+        /// Has the game know which room the player is in, if it doesn't. That can take a move (<see cref="ZGame.Location"/>), so one
+        /// is made in the copy. Only the room itself is noted, not where the move led to.
+        /// </summary>
+        public async Task LocateAsync(ZGame game)
+        {
+            if (game.Location != null || game.Version < UndoVersion || searches == MaxSearches || !await IsAtCommandPromptAsync(game))
+            {
+                return;
+            }
+
+            try
+            {
+                await FindRoomAsync(game);
+            }
+            catch (Exception)
+            {
+                // then the player's own first move shows it
+                await DiscardCopyAsync();
+            }
+        }
+
+        private async Task FindRoomAsync(ZGame game)
+        {
+            KeptRooms known = game.KeepRooms();
+
+            string? heading = known.Heading ?? (await TryMoveAsync(game, "look", known))?.KeepRooms().Heading;
+
+            // the game hasn't said where the player is either
+            if (heading == null)
+            {
+                return;
+            }
+
+            known = known with { Heading = heading };
+
+            foreach (string way in Ways)
+            {
+                if (await TryMoveAsync(game, way, known) is not { LocationBefore: ZLocation room } moved)
+                {
+                    continue;
+                }
+
+                Dictionary<ushort, string> names = new(known.Names ?? []) { [room.Id] = heading };
+
+                game.RestoreRooms(moved.KeepRooms() with { Heading = heading, Names = names });
+
+                return;
+            }
+
+            searches++;
+        }
+
+        /// <summary>The copy, after a line for which it knows as much about the rooms as the game. Null if there's no copy.</summary>
+        private async Task<ZGame?> TryMoveAsync(ZGame game, string line, KeptRooms rooms)
+        {
+            if (await GetCopyAsync(game) is not ZGame shadow)
+            {
+                return null;
+            }
+
+            CopyState(game, shadow);
+
+            shadow.KeepText = null;
+            shadow.RestoreRooms(rooms);
+            shadow.RestoreUpperWindow(game.KeepUpperWindow());
+
+            await shadow.SendAsync(line);
+
+            return shadow;
+        }
+
+        /// <summary>
+        /// All that the copy prints for a line. Null if the game doesn't wait at the same place again after it.
+        /// </summary>
+        private async Task<string?> TryLineAsync(ZGame game, string line)
+        {
+            if (await GetCopyAsync(game) is not ZGame shadow)
+            {
+                return null;
+            }
+
+            CopyState(game, shadow);
+
+            shadow.KeepText = null;
+
+            ZText text = await shadow.SendAsync(line);
+
+            return IsAtSamePrompt(shadow, game) ? text.Text.Trim() : null;
         }
 
         /// <summary>
@@ -181,9 +326,7 @@ namespace ZorkML
         {
             try
             {
-                ZGame shadow = await GetCopyAsync();
-
-                if (game.InputMode != ZInputMode.Line || ProgramCounter(game) != commandPrompt)
+                if (!await IsAtCommandPromptAsync(game) || await GetCopyAsync(game) is not ZGame shadow)
                 {
                     return null;
                 }
@@ -201,6 +344,7 @@ namespace ZorkML
                 }
 
                 waitingFrames = Frames(shadow);
+                shadow.KeepText = IsCommandsOwnText;
                 keptCall = null;
                 hasText = false;
                 textDepth = int.MaxValue;
@@ -219,12 +363,12 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// A copy waiting for an ordinary command: the current one, unless its last command left it elsewhere, as
-        /// when the player died in it.
+        /// A copy waiting for input at the same place as the game: the current one, unless its last command left it elsewhere, as
+        /// when the player died in it. Null if there's no getting one there.
         /// </summary>
-        private async Task<ZGame> GetCopyAsync()
+        private async Task<ZGame?> GetCopyAsync(ZGame game)
         {
-            if (copy != null && copy.InputMode == ZInputMode.Line && ProgramCounter(copy) == commandPrompt)
+            if (copy != null && IsAtSamePrompt(copy, game))
             {
                 return copy;
             }
@@ -234,6 +378,11 @@ namespace ZorkML
             // it only tries things out: that mustn't save anything (but in SaveAsync), or ask the player for a file
             copy = new ZGame(storyPath, canSave) { AskForFile = request => Task.FromResult(request.IsSaving ? savePath : null) };
 
+            if (FindInputInstruction(game) is InputInstruction instruction)
+            {
+                StartAtInput(copy, game, instruction.Address);
+            }
+
             await copy.StartAsync();
 
             for (int i = 0; i < MaxOpeningKeys && copy.InputMode == ZInputMode.Key; i++)
@@ -241,10 +390,134 @@ namespace ZorkML
                 await copy.SendAsync(" ");
             }
 
-            commandPrompt = ProgramCounter(copy);
-            copy.KeepText = IsCommandsOwnText;
+            return IsAtSamePrompt(copy, game) ? copy : null;
+        }
 
-            return copy;
+        private static bool IsAtSamePrompt(ZGame copy, ZGame game)
+        {
+            if (copy.InputMode != ZInputMode.Line || game.InputMode != ZInputMode.Line || ProgramCounter(copy) != ProgramCounter(game))
+            {
+                return false;
+            }
+
+            // The copy has read its operands already. A game can use the same instruction with another place for the line.
+            ushort[]? operands = FindInputInstruction(copy)?.Operands;
+            ushort[]? gameOperands = FindInputInstruction(game)?.Operands;
+
+            return operands == null || gameOperands == null || operands.SequenceEqual(gameOperands);
+        }
+
+        /// <summary>
+        /// Makes the copy start where the game waits for a line, instead of at its beginning: with an "undo" that goes back to the
+        /// game's state, and on to the instruction that reads the line.
+        /// </summary>
+        private static void StartAtInput(ZGame copy, ZGame game, int instruction)
+        {
+            const int address = 0x40;
+
+            // "restore_undo", with its result on the stack, and "quit". They're written over other data just after the header, all of
+            // which comes back with the state.
+            byte[] instructions = [0xBE, 0x0A, 0xFF, 0x00, 0xBA];
+            byte[] memory = (byte[])MemoryField.GetValue(copy.Machine)!;
+
+            instructions.CopyTo(memory, address);
+
+            memory[0x06] = address >> 8;
+            memory[0x07] = address & 0xFF;
+
+            ((IList)UndoStatesField.GetValue(copy.Machine)!).Add(TakeState(game, instruction));
+        }
+
+        /// <summary>
+        /// The instruction that the game waits for a line in. The program counter is after it already, so it's the one that ends
+        /// there. Null if there's none that could be run again, always before version 5, which has no undo.
+        /// </summary>
+        private static InputInstruction? FindInputInstruction(ZGame game)
+        {
+            const int read = 0xE4;
+            const int maxOperandBytes = 8;
+
+            if (game.Version < UndoVersion || game.InputMode != ZInputMode.Line)
+            {
+                return null;
+            }
+
+            int end = ProgramCounter(game);
+
+            // the instruction, a byte with the types of its operands, those, and where the result goes
+            for (int length = 1; length <= maxOperandBytes; length++)
+            {
+                int start = end - length - 3;
+
+                if (game.ReadByte(start) == read && ReadOperands(game, start + 1, length) is ushort[] operands)
+                {
+                    return new InputInstruction(start, operands);
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// The values of an instruction's operands. Null if they don't take that many bytes, or if one of them comes from the
+        /// stack: it's gone from there.
+        /// </summary>
+        /// <param name="types">The address of the byte with their types, two bits each.</param>
+        private static ushort[]? ReadOperands(ZGame game, int types, int length)
+        {
+            const int none = 3;
+
+            List<ushort> operands = [];
+            int address = types + 1;
+
+            for (int shift = 6; shift >= 0; shift -= 2)
+            {
+                int type = (game.ReadByte(types) >> shift) & 3;
+
+                if (type == none)
+                {
+                    break;
+                }
+
+                if (type == 0)
+                {
+                    operands.Add(game.ReadWord(address));
+                    address += 2;
+
+                    continue;
+                }
+
+                byte value = game.ReadByte(address);
+                address++;
+
+                if (type == 1)
+                {
+                    operands.Add(value);
+                }
+                else if (ReadVariable(game, value) is ushort variable)
+                {
+                    operands.Add(variable);
+                }
+                else
+                {
+                    return null;
+                }
+            }
+
+            return address - types - 1 == length ? [.. operands] : null;
+        }
+
+        /// <summary>A variable by its number in the code: a local one up to 15, then the globals. Null for 0, the stack.</summary>
+        private static ushort? ReadVariable(ZGame game, byte number)
+        {
+            if (number >= 0x10)
+            {
+                return game.ReadGlobal(number - 0x10);
+            }
+
+            short[] locals = Frames(game) is [.., ICallFrame frame] ? frame.Locals : [];
+
+            return number >= 1 && number <= locals.Length ? (ushort)locals[number - 1] : null;
         }
 
         private async Task DiscardCopyAsync()
@@ -258,16 +531,23 @@ namespace ZorkML
             }
         }
 
+        /// <param name="address">Where the game goes on when the state is restored.</param>
+        private static object TakeState(ZGame game, int address)
+        {
+            ZMachine machine = game.Machine;
+
+            return SaveStateConstructor.Invoke(
+            [
+                MemoryField.GetValue(machine), RomStartProperty.GetValue(machine), StackField.GetValue(machine),
+                CallStackField.GetValue(machine), address, (byte)0,
+            ]);
+        }
+
         private static void CopyState(ZGame from, ZGame to)
         {
-            ZMachine source = from.Machine;
             ZMachine target = to.Machine;
 
-            object state = SaveStateConstructor.Invoke(
-            [
-                MemoryField.GetValue(source), RomStartProperty.GetValue(source), StackField.GetValue(source),
-                CallStackField.GetValue(source), ProgramCounterField.GetValue(source), (byte)0,
-            ]);
+            object state = TakeState(from, ProgramCounter(from));
 
             // the last two are out parameters, the program counter and an undo result. The copy doesn't need them: it's
             // waiting at the same instruction already.

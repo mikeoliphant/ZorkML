@@ -145,7 +145,7 @@ namespace ZorkML
         /// <summary>
         /// The player's room, for games of any version: from global 0 in V1-3 games, and from the object tree in
         /// later ones (see <see cref="RoomTracker"/>), where it can be null until the game has named a room the
-        /// player is in, typically until the first move.
+        /// player is in, typically until the first move. The name is empty if it isn't known.
         /// </summary>
         public ZLocation? Location
         {
@@ -153,7 +153,7 @@ namespace ZorkML
             {
                 ushort room = Version <= 3 ? ReadGlobal(0) : rooms.Room;
 
-                return room == 0 ? null : new ZLocation(room, GetObjectName(room));
+                return room == 0 ? null : LocationOf(room);
             }
         }
 
@@ -162,6 +162,14 @@ namespace ZorkML
         /// them (see <see cref="MoveTracker"/>). Null for V4+ games, where there's no telling.
         /// </summary>
         public bool? MovedByCommand => moves?.MovedByCommand;
+
+        /// <summary>
+        /// The room that the player was in before the last line sent. In V4+ games, that can be known now when it wasn't then, as
+        /// a move is what shows where the game keeps the player. Null if it isn't known, always in V1-3 games.
+        /// </summary>
+        public ZLocation? LocationBefore => Version <= 3 || rooms.RoomBefore == 0 ? null : LocationOf(rooms.RoomBefore);
+
+        private ZLocation LocationOf(ushort room) => new(room, Version <= 3 ? GetObjectName(room) : rooms.NameOf(room));
 
         /// <summary>
         /// What the game is waiting for, after the most recent output.
@@ -395,7 +403,8 @@ namespace ZorkML
 
             ZText text = Clean(output.Text);
 
-            rooms.Update(before, text.Text);
+            // after going to another time, what changed in the tree says nothing about a move
+            rooms.Update(WasRestored || WasRestarted ? null : before, text, UpperWindow);
 
             if (Version <= 3)
             {

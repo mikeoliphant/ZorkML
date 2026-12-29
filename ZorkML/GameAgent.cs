@@ -340,13 +340,22 @@ namespace ZorkML
 
         /// <summary>
         /// Sends a key press, when the game is waiting for one (<see cref="ZInputMode.Key"/>), as typed: not
-        /// trimmed (games often want Space), and not recorded in the map, since a key isn't a way between rooms even
+        /// trimmed (games often want Space), and not recorded in the map as a way, since a key isn't one between rooms even
         /// when a scene moves the player. The model is told what the game printed.
         /// </summary>
         /// <param name="key">One character, or empty for Enter.</param>
         public async Task<ZText> SendKeyAsync(string key)
         {
+            ZLocation? before = game.Location;
+
             ZText reply = await game.SendAsync(key);
+
+            if (shadow != null)
+            {
+                await shadow.LocateAsync(game);
+            }
+
+            Map.RecordKey(game, before, reply.Text);
 
             modelSpokeLast = false;
 
@@ -1010,6 +1019,11 @@ namespace ZorkML
             }
 
             ZText reply = await game.SendAsync(command);
+
+            if (shadow != null)
+            {
+                await shadow.LocateAsync(game);
+            }
 
             modelSpokeLast = false;
             lastCommand = command;

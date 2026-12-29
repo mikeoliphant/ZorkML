@@ -1,7 +1,13 @@
+using System.Text.RegularExpressions;
+
 namespace ZorkML
 {
     /// <summary>What a <see cref="RoomTracker"/> has learned, to go on from in another run of the game.</summary>
-    public record KeptRooms(ushort Player, int RoomDepth, ushort NamedRoom);
+    /// <param name="Heading">The last room heading that the game printed. Null if none was recognized.</param>
+    /// <param name="Names">What the game calls the rooms whose objects have no name.</param>
+    /// <param name="Votes">How often each object moved as the player would have. Null in older files.</param>
+    public record KeptRooms(ushort Player, int RoomDepth, ushort NamedRoom, string? Heading = null,
+        Dictionary<ushort, string>? Names = null, Dictionary<ushort, int>? Votes = null);
 
     /// <summary>
     /// Works out which room the player is in from the object tree, for games of any version: V1-3 games keep the
@@ -16,14 +22,21 @@ namespace ZorkML
     /// every room change.
     /// </para>
     /// <para>
+    /// In some games the objects have no names (all of Dialog's, for example): their code prints the name. Then the heading is
+    /// recognized by its looks instead, and when it's another one than before, the room is taken to be where most of the
+    /// objects that moved went. A room's name is the heading that was printed in it.
+    /// </para>
+    /// <para>
     /// Rooms are at the top of the tree in Inform games, but under a container object in Infocom's. The first time
     /// the player is inside a room named by a heading, its depth from the top is noted, and from then on the
     /// player's ancestor at that depth is the room: dark rooms (with no heading) and vehicles (the player's parent
     /// being the boat, not the room) included.
     /// </para>
     /// </remarks>
-    internal class RoomTracker
+    internal partial class RoomTracker
     {
+        private const int MaxHeadingLength = 80;
+
         private readonly ZGame game;
         private readonly int entriesAddress;
         private readonly int entrySize;
@@ -34,6 +47,10 @@ namespace ZorkML
 
         // before the player is known: the room the output last named (when exactly one object has that name)
         private ushort namedRoom;
+
+        // the last room heading printed, and the headings of the rooms whose objects have no name
+        private string? heading;
+        private readonly Dictionary<ushort, string> headings = [];
 
         public RoomTracker(ZGame game)
         {
@@ -55,34 +72,51 @@ namespace ZorkML
         public ushort Player => player;
 
         /// <summary>The player's room, or 0 if it isn't known yet.</summary>
-        public ushort Room
+        public ushort Room => RoomIn(Parent) is ushort room and not 0 ? room : namedRoom;
+
+        /// <summary>
+        /// The room that the player was in before the last command, as far as is known now: the command may have been what showed
+        /// which object is the player. 0 if it isn't known.
+        /// </summary>
+        public ushort RoomBefore { get; private set; }
+
+        /// <summary>What the game calls a room. Empty if that isn't known (yet).</summary>
+        public string NameOf(ushort room)
         {
-            get
-            {
-                if (player == 0 || roomDepth < 0)
-                {
-                    return namedRoom;
-                }
+            string name = ObjectName(room);
 
-                List<ushort> chain = Chain(player, Parent);
-
-                return roomDepth < chain.Count ? chain[roomDepth] : namedRoom;
-            }
+            return name.Length > 0 ? name : headings.GetValueOrDefault(room, "");
         }
 
-        public KeptRooms Keep() => new(player, roomDepth, namedRoom);
+        public KeptRooms Keep() =>
+            new(player, roomDepth, namedRoom, heading, new Dictionary<ushort, string>(headings), new Dictionary<ushort, int>(votes));
 
         public void Restore(KeptRooms kept)
         {
             player = kept.Player;
             roomDepth = kept.RoomDepth;
             namedRoom = kept.NamedRoom;
+            heading = kept.Heading;
+
+            RoomBefore = 0;
+
+            headings.Clear();
+
+            foreach ((ushort room, string name) in kept.Names ?? [])
+            {
+                headings[room] = name;
+            }
 
             votes.Clear();
 
+            foreach ((ushort obj, int count) in kept.Votes ?? [])
+            {
+                votes[obj] = count;
+            }
+
             if (player != 0)
             {
-                votes[player] = 1;
+                votes.TryAdd(player, 1);
             }
         }
 
@@ -101,41 +135,99 @@ namespace ZorkML
 
         /// <summary>
         /// Learns from a command's output: <paramref name="before"/> is the snapshot from before the command (null
-        /// for the game's opening text).
+        /// for the game's opening text, and when the game went to another time, as after a restore).
         /// </summary>
-        public void Update(ushort[]? before, string output)
+        /// <param name="upperWindow">The upper window's lines, where most games have a status line that starts with the room.</param>
+        public void Update(ushort[]? before, ZText output, IReadOnlyList<string> upperWindow)
         {
-            HashSet<string> lines = HeadingCandidates(output);
-
-            if (lines.Count == 0)
+            if (before == null)
             {
-                return;
+                // the last heading was in another place and time
+                heading = null;
             }
 
-            ushort named = FindNamedRoom(lines);
+            HashSet<string> lines = HeadingCandidates(output.Text);
+            string? status = StatusRoom(upperWindow);
+            string? newHeading = FindHeading(output, status);
+
+            // the status line first: a room's text can have a line that names another
+            ushort named = status == null ? (ushort)0 : FindNamedRoom([status]);
+
+            if (named == 0)
+            {
+                named = FindNamedRoom(lines);
+            }
 
             if (named != 0)
             {
                 namedRoom = named;
             }
 
-            if (before != null)
+            if (before != null && !VoteByName(before, lines) && newHeading != null && heading != null && newHeading != heading)
             {
-                Vote(before, lines);
+                VoteByMove(before);
             }
 
             if (player != 0 && roomDepth < 0)
             {
                 LearnRoomDepth(lines);
             }
+
+            RoomBefore = before == null ? (ushort)0 : RoomIn(obj => before[obj]);
+
+            // where the player was when the last heading was printed, if that wasn't known at the time
+            if (RoomBefore != 0 && heading != null)
+            {
+                headings.TryAdd(RoomBefore, heading);
+            }
+
+            if (newHeading != null)
+            {
+                heading = newHeading;
+
+                NameRoom(Room, newHeading, isSure: status != null);
+            }
+        }
+
+        /// <summary>Notes what the game calls a room.</summary>
+        /// <param name="isSure">Whether the name can replace one from before.</param>
+        private void NameRoom(ushort room, string name, bool isSure)
+        {
+            if (room == 0)
+            {
+                return;
+            }
+
+            // A dark room has a heading that says so. Once that's been seen in two rooms, it doesn't replace a name.
+            bool isShared = headings.Any(other => other.Key != room && other.Value == name);
+
+            if (!headings.ContainsKey(room) || (isSure && !isShared))
+            {
+                headings[room] = name;
+            }
+        }
+
+        /// <summary>The player's room in a tree, or 0 if the player isn't known, or isn't in a room.</summary>
+        private ushort RoomIn(Func<ushort, ushort> parentOf)
+        {
+            if (player == 0 || roomDepth < 0)
+            {
+                return 0;
+            }
+
+            List<ushort> chain = Chain(player, parentOf);
+
+            // the last one is the player
+            return roomDepth < chain.Count - 1 ? chain[roomDepth] : (ushort)0;
         }
 
         /// <summary>
         /// Votes for each object that moved into a room named in the output, from outside it.
         /// </summary>
-        private void Vote(ushort[] before, HashSet<string> lines)
+        /// <returns>Whether there were any.</returns>
+        private bool VoteByName(ushort[] before, HashSet<string> lines)
         {
-            bool voted = false;
+            List<ushort> arrived = [];
 
             for (ushort obj = 1; obj <= ObjectCount; obj++)
             {
@@ -148,23 +240,67 @@ namespace ZorkML
                 List<ushort> then = Chain(obj, o => before[o]);
 
                 // the chain ends with the object itself; what's above it is where it is
-                bool arrived = now.Take(now.Count - 1).Any(room => !then.Contains(room) && IsNamed(room, lines));
-
-                if (arrived)
+                if (now.Take(now.Count - 1).Any(room => !then.Contains(room) && IsNamed(room, lines)))
                 {
-                    votes[obj] = votes.GetValueOrDefault(obj) + 1;
-                    voted = true;
+                    arrived.Add(obj);
                 }
             }
 
-            if (!voted)
+            Vote(arrived);
+
+            return arrived.Count > 0;
+        }
+
+        /// <summary>
+        /// Votes for each object that moved to the same place as most, for when the player went to another room, but no object has
+        /// that room's name.
+        /// </summary>
+        private void VoteByMove(ushort[] before)
+        {
+            var places = Enumerable.Range(1, ObjectCount)
+                .Select(obj => (ushort)obj)
+                .Where(obj => Parent(obj) != before[obj] && Parent(obj) != 0)
+                .GroupBy(Parent)
+                .OrderByDescending(place => place.Count())
+                .Take(2)
+                .ToList();
+
+            // with a tie, any of them could be the room
+            if (places.Count == 0 || (places.Count == 2 && places[0].Count() == places[1].Count()))
             {
                 return;
             }
 
+            ushort room = places[0].Key;
+
+            // also what's inside of what moved, as the player may be
+            List<ushort> arrived = [.. Enumerable.Range(1, ObjectCount)
+                .Select(obj => (ushort)obj)
+                .Where(obj => obj != room && Chain(obj, Parent).Contains(room) && !Chain(obj, o => before[o]).Contains(room))];
+
+            Vote(arrived);
+
+            if (roomDepth < 0 && arrived.Contains(player))
+            {
+                roomDepth = Chain(room, Parent).Count - 1;
+            }
+        }
+
+        private void Vote(List<ushort> arrived)
+        {
+            if (arrived.Count == 0)
+            {
+                return;
+            }
+
+            foreach (ushort obj in arrived)
+            {
+                votes[obj] = votes.GetValueOrDefault(obj) + 1;
+            }
+
             // the most votes wins, and the current choice stays while it's one of them. Objects that follow the
             // player about (a companion, or a game's helper object) tie with it, but are in the same room anyway;
-            // between new equals, one carrying something, as the player usually is.
+            // between new equals, one carrying something, as the player usually is, rather than what it carries.
             int best = votes.Values.Max();
 
             if (votes.GetValueOrDefault(player) == best)
@@ -175,6 +311,7 @@ namespace ZorkML
             HashSet<ushort> holders = [.. Snapshot()];
             ushort choice = votes.Where(vote => vote.Value == best)
                 .OrderByDescending(vote => holders.Contains(vote.Key))
+                .ThenBy(vote => Chain(vote.Key, Parent).Count)
                 .First().Key;
 
             if (choice != player)
@@ -232,15 +369,83 @@ namespace ZorkML
 
         private bool IsNamed(ushort obj, HashSet<string> lines)
         {
-            string name = game.GetObjectName(obj).Trim();
+            string name = ObjectName(obj);
 
             return name.Length > 0 && lines.Contains(name);
         }
 
         /// <summary>
-        /// The output's lines that could be room headings: each line, and the part before ", " or " (" as in
-        /// "Reservoir, in the magic boat" or "Kitchen (on the chair)".
+        /// An object's name, if it has one that's meant for the player. Inform 6 gives an object without one its name in the
+        /// source code, in parentheses.
         /// </summary>
+        private string ObjectName(ushort obj)
+        {
+            string name = game.GetObjectName(obj).Trim();
+
+            return name.StartsWith('(') && name.EndsWith(')') ? "" : name;
+        }
+
+        /// <summary>
+        /// The room heading in the output, recognized by its looks: a line that the status line starts with too, or without a
+        /// status line, the first one that's all in bold (which other text can be too, such as a loud noise). Null if there's none.
+        /// </summary>
+        private static string? FindHeading(ZText output, string? status)
+        {
+            string text = output.Text;
+            ZTextStyle[] styles = output.CharStyles();
+            int start = 0;
+
+            foreach (string line in text.Split('\n'))
+            {
+                int lineStart = start;
+
+                start += line.Length + 1;
+
+                string name = WithoutDetails(line);
+
+                if (name.Length == 0 || line.Length > MaxHeadingLength)
+                {
+                    continue;
+                }
+
+                bool isHeading = status != null
+                    ? name == status
+                    : Enumerable.Range(0, line.Length)
+                        .All(i => char.IsWhiteSpace(line[i]) || styles[lineStart + i].HasFlag(ZTextStyle.Bold));
+
+                if (isHeading)
+                {
+                    return name;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// What the status line starts with, up to the first gap: the room, in most games. Null without a status line.
+        /// </summary>
+        private static string? StatusRoom(IReadOnlyList<string> upperWindow)
+        {
+            string? line = upperWindow.FirstOrDefault(line => !string.IsNullOrWhiteSpace(line));
+
+            return line == null ? null : WithoutDetails(Gap().Split(line.Trim())[0]);
+        }
+
+        [GeneratedRegex(@"\s{2,}")]
+        private static partial Regex Gap();
+
+        /// <summary>
+        /// A room heading without what can follow the name, as in "Reservoir, in the magic boat" or "Kitchen (on the chair)".
+        /// </summary>
+        private static string WithoutDetails(string line)
+        {
+            int cut = line.IndexOfAny([',', '(']);
+
+            return (cut > 0 ? line[..cut] : line).Trim();
+        }
+
+        /// <summary>The output's lines that could be room headings: each line, whole and without details.</summary>
         private static HashSet<string> HeadingCandidates(string output)
         {
             HashSet<string> lines = [];
@@ -249,19 +454,13 @@ namespace ZorkML
             {
                 string line = raw.Trim();
 
-                if (line.Length == 0 || line.Length > 80)
+                if (line.Length == 0 || line.Length > MaxHeadingLength)
                 {
                     continue;
                 }
 
                 lines.Add(line);
-
-                int cut = line.IndexOfAny([',', '(']);
-
-                if (cut > 0)
-                {
-                    lines.Add(line[..cut].Trim());
-                }
+                lines.Add(WithoutDetails(line));
             }
 
             return lines;

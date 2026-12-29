@@ -95,6 +95,8 @@ namespace ZorkML
 
                 GameSession session = new(storyPath, game, map, server, logFolder) { IntroText = introText };
 
+                await session.shadow.LocateAsync(game);
+
                 session.Agent.Begin(introText.Text);
 
                 return session;

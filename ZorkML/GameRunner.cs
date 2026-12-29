@@ -328,8 +328,13 @@ namespace ZorkML
 
                     ZText reply = await game.SendAsync(command);
 
-                    // a key isn't a way between rooms, even when a scene moves the player
-                    if (!isKey)
+                    await lines.LocateAsync();
+
+                    if (isKey)
+                    {
+                        directMap.RecordKey(game, before, reply.Text);
+                    }
+                    else
                     {
                         directMap.RecordTurn(game, before, command, reply.Text);
                     }
@@ -375,6 +380,11 @@ namespace ZorkML
                 ZText introText = await game.StartAsync();
 
                 PostGame(game, introText);
+
+                await using (ShadowGame shadow = new(storyPath))
+                {
+                    await shadow.LocateAsync(game);
+                }
 
                 // the opening text normally describes the starting room, as a look would
                 newMap.Record(null, "look", game.Location, introText.Text);

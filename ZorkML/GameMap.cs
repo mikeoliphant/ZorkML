@@ -101,11 +101,23 @@ namespace ZorkML
                 return;
             }
 
-            Record(before, command, game.Location, gameReply, game.MovedByCommand);
+            Record(before ?? game.LocationBefore, command, game.Location, gameReply, game.MovedByCommand);
 
             if (game.WasSaved)
             {
                 TrySave(game);
+            }
+        }
+
+        /// <summary>
+        /// Updates the map after a key was sent to the game. A key isn't a way between rooms, even when a scene moves the player, but
+        /// the opening of a game can end with one: then this is the first room.
+        /// </summary>
+        public void RecordKey(ZGame game, ZLocation? before, string gameReply)
+        {
+            if (before == null)
+            {
+                Record(null, "look", game.Location, gameReply);
             }
         }
 
@@ -240,6 +252,72 @@ namespace ZorkML
             }
         }
 
+        private void NoteName(ZLocation room)
+        {
+            string? known = names.GetValueOrDefault(room.Id);
+
+            // it can be known from before, as from a save
+            if (room.Name.Length == 0 && known != null)
+            {
+                return;
+            }
+
+            names[room.Id] = room.Name;
+
+            if (!string.IsNullOrEmpty(known) && known != room.Name)
+            {
+                DrawByItself(room.Id);
+            }
+        }
+
+        /// <summary>
+        /// Stops drawing a room together with those that looked like it, when it turns out to have another name: a dark room can
+        /// have one that only says so.
+        /// </summary>
+        private void DrawByItself(ushort room)
+        {
+            // what it was like under the other name
+            descriptions.Remove(room);
+            openings.Remove(room);
+
+            ushort drawn = DrawnAs(room);
+            List<ushort> others = [.. drawnAs.Where(other => other.Value == drawn && other.Key != room).Select(other => other.Key)];
+
+            if (drawn != room)
+            {
+                drawnAs.Remove(room);
+                grid.Place(room, drawn, null);
+            }
+            else if (others.Count > 0)
+            {
+                // the others were drawn as this one, so another of them takes over
+                drawn = others[0];
+                others.RemoveAt(0);
+
+                drawnAs.Remove(drawn);
+
+                foreach (ushort other in others)
+                {
+                    drawnAs[other] = drawn;
+                }
+
+                lookalikes.Remove(room);
+                lookalikes.Add(drawn);
+                grid.Place(drawn, room, null);
+            }
+            else
+            {
+                return;
+            }
+
+            if (others.Count == 0)
+            {
+                lookalikes.Remove(drawn);
+            }
+
+            grid.Tidy(FindPaths());
+        }
+
         private void RecordMove(ZLocation? before, string command, ZLocation? after, string gameReply,
             bool? movedByCommand)
         {
@@ -248,7 +326,13 @@ namespace ZorkML
                 return;
             }
 
-            names[after.Id] = after.Name;
+            // the older name first: the command can have changed it
+            if (before != null)
+            {
+                NoteName(before);
+            }
+
+            NoteName(after);
 
             // games often describe a room briefly on later visits, so only an explicit look replaces a description
             if (IsLook(command) || !descriptions.ContainsKey(after.Id))
@@ -268,7 +352,6 @@ namespace ZorkML
 
             ushort drawnBefore = DrawnAs(before.Id);
 
-            names[before.Id] = before.Name;
             grid.Place(drawnBefore);
 
             string? direction = ParseDirection(command);

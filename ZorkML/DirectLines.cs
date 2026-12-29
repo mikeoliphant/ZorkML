@@ -44,6 +44,9 @@ namespace ZorkML
             return fitted;
         }
 
+        /// <summary>Has the game know which room the player is in (<see cref="ShadowGame.LocateAsync"/>).</summary>
+        public Task LocateAsync() => shadow.LocateAsync(game);
+
         public ValueTask DisposeAsync() => shadow.DisposeAsync();
     }
 }
