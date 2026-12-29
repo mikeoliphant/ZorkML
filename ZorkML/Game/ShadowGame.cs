@@ -28,10 +28,10 @@ namespace ZorkML
         private const int UndoVersion = 5;
 
         /// <summary>What to try in the copy to see the player move.</summary>
-        private static readonly string[] Ways = ["n", "s", "e", "w", "ne", "nw", "se", "sw", "u", "d", "in", "out"];
+        internal static readonly string[] Ways = ["n", "s", "e", "w", "ne", "nw", "se", "sw", "u", "d", "in", "out"];
 
         /// <summary>How often to try them all: the player can be locked up.</summary>
-        private const int MaxSearches = 3;
+        internal const int MaxSearches = 3;
 
         /// <summary>No game knows it. A question answers it as it does "look", but a parser doesn't.</summary>
         private const string Nonsense = "qwzxv";
@@ -240,7 +240,10 @@ namespace ZorkML
 
             try
             {
-                await FindRoomAsync((ZGame)game);
+                if (!await FindRoomAsync(game, async (line, known) => await TryMoveAsync((ZGame)game, line, known)))
+                {
+                    searches++;
+                }
             }
             catch (Exception)
             {
@@ -249,23 +252,27 @@ namespace ZorkML
             }
         }
 
-        private async Task FindRoomAsync(ZGame game)
+        /// <summary>Finds the player's room with moves in a copy.</summary>
+        /// <param name="tryMoveAsync">Returns the copy after a line for which it knows as much about the rooms as it's given. Null if there's no
+        /// copy.</param>
+        /// <returns>False if the player couldn't be moved.</returns>
+        internal static async Task<bool> FindRoomAsync(IGame game, Func<string, KeptRooms, Task<IGame?>> tryMoveAsync)
         {
             KeptRooms known = game.KeepRooms();
 
-            string? heading = known.Heading ?? (await TryMoveAsync(game, "look", known))?.KeepRooms().Heading;
+            string? heading = known.Heading ?? (await tryMoveAsync("look", known))?.KeepRooms().Heading;
 
             // the game hasn't said where the player is either
             if (heading == null)
             {
-                return;
+                return true;
             }
 
             known = known with { Heading = heading };
 
             foreach (string way in Ways)
             {
-                if (await TryMoveAsync(game, way, known) is not { LocationBefore: ZLocation room } moved)
+                if (await tryMoveAsync(way, known) is not { LocationBefore: ZLocation room } moved)
                 {
                     continue;
                 }
@@ -274,10 +281,10 @@ namespace ZorkML
 
                 game.RestoreRooms(moved.KeepRooms() with { Heading = heading, Names = names });
 
-                return;
+                return true;
             }
 
-            searches++;
+            return false;
         }
 
         /// <summary>
@@ -293,32 +300,40 @@ namespace ZorkML
 
             try
             {
-                KeptRooms known = game.KeepRooms();
-
-                IEnumerable<string> commands = way.Guess == null ? Ways : Ways.Prepend(way.Guess).Distinct();
-
-                foreach (string command in commands)
-                {
-                    if (await TryMoveAsync((ZGame)game, command, known) is not ZGame moved)
-                    {
-                        return;
-                    }
-
-                    if (moved.InputMode == ZInputMode.Line && moved.Location?.Id == way.Back)
-                    {
-                        map.LinkBack(way, command);
-
-                        return;
-                    }
-                }
-
-                map.LinkBack(way, null);
+                await LinkBackAsync(game, map, way, async (line, known) => await TryMoveAsync((ZGame)game, line, known));
             }
             catch (Exception)
             {
                 // the map still has its guess
                 await DiscardCopyAsync();
             }
+        }
+
+        /// <summary>Finds the way back with moves in a copy, and puts it on the map.</summary>
+        /// <param name="tryMoveAsync">As for <see cref="FindRoomAsync"/>.</param>
+        internal static async Task LinkBackAsync(IGame game, GameMap map, GameMap.OpenWay way,
+            Func<string, KeptRooms, Task<IGame?>> tryMoveAsync)
+        {
+            KeptRooms known = game.KeepRooms();
+
+            IEnumerable<string> commands = way.Guess == null ? Ways : Ways.Prepend(way.Guess).Distinct();
+
+            foreach (string command in commands)
+            {
+                if (await tryMoveAsync(command, known) is not IGame moved)
+                {
+                    return;
+                }
+
+                if (moved.InputMode == ZInputMode.Line && moved.Location?.Id == way.Back)
+                {
+                    map.LinkBack(way, command);
+
+                    return;
+                }
+            }
+
+            map.LinkBack(way, null);
         }
 
         /// <summary>The copy, after a line for which it knows as much about the rooms as the game. Null if there's no copy.</summary>

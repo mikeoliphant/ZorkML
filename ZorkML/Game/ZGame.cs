@@ -108,7 +108,7 @@ namespace ZorkML
             memory = (byte[])MemoryField.GetValue(machine)!;
             getObjectName = GetObjectNameMethod.CreateDelegate<Func<ushort, string>>(machine);
 
-            rooms = new RoomTracker(this);
+            rooms = new RoomTracker(new ZObjectTree(this));
 
             io.ScreenCleared = NoteRestart;
 

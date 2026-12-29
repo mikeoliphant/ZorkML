@@ -5,8 +5,8 @@ namespace ZorkML
 {
     /// <summary>A Glulx game. Wraps GLR, which runs it.</summary>
     /// <remarks>
-    /// So far there's no telling where the player is, and what words the game knows: that depends on how Inform lays out its data in
-    /// the game's memory.
+    /// Where the player is can be told for games that are made with Inform, as nearly all are. So far, there's no telling what words the game
+    /// knows.
     /// </remarks>
     public class GlrGame : IGame
     {
@@ -18,6 +18,8 @@ namespace ZorkML
 
         private readonly GlulxMachine machine;
         private readonly GlrFiles files;
+        private readonly InformObjects? objects;
+        private readonly RoomTracker rooms;
 
         private bool hasStarted;
 
@@ -34,16 +36,37 @@ namespace ZorkML
             Saves = new GameSaves(storyPath);
             files = new GlrFiles(Saves.Folder);
 
-            machine = new GlulxMachine(GlulxGame.Load(storyPath));
+            GlulxGame story = GlulxGame.Load(storyPath);
+
+            machine = new GlulxMachine(story);
             machine.Glk.Files = files;
+
+            objects = InformObjects.Find(story);
+            rooms = new RoomTracker(new GlrObjectTree(machine, objects));
+        }
+
+        /// <summary>A copy to try things out in, which never writes a file or asks the player for one.</summary>
+        private GlrGame(GlrGame original)
+        {
+            Saves = original.Saves;
+            files = new GlrFiles(Saves.Folder, canWrite: false);
+
+            // this one has all of the compiled code already
+            machine = new GlulxMachine(original.machine.Game);
+            machine.Glk.Files = files;
+
+            objects = original.objects;
+            rooms = new RoomTracker(new GlrObjectTree(machine, objects));
+
+            AskForFile = _ => Task.FromResult<string?>(null);
         }
 
         /// <summary>Not known: games print it, but don't tell.</summary>
         public ZStatusLine? Status => null;
 
-        public ZLocation? Location => null;
+        public ZLocation? Location => LocationOf(rooms.Room);
 
-        public ZLocation? LocationBefore => null;
+        public ZLocation? LocationBefore => LocationOf(rooms.RoomBefore);
 
         public bool? MovedByCommand => null;
 
@@ -127,6 +150,24 @@ namespace ZorkML
         /// </summary>
         internal bool HasAsked => TakeText(null).Text.TrimEnd().TrimEnd('>').TrimEnd().EndsWith('?');
 
+        /// <summary>Makes a copy, for <see cref="SetTo"/>.</summary>
+        internal GlrGame Copy() => new(this);
+
+        /// <summary>What the game is like now, for any number of copies. The game must be waiting for input.</summary>
+        internal MachineState Capture() => machine.Capture();
+
+        /// <summary>Sets a copy to what the game was like.</summary>
+        /// <param name="known">What is known about the rooms.</param>
+        internal void SetTo(MachineState state, KeptRooms known)
+        {
+            machine.Restore(state);
+            rooms.Restore(known);
+
+            hasStarted = true;
+
+            ShowState(machine.IsFinished);
+        }
+
         /// <summary>The place in the game, for <see cref="ContinueAsync"/>. The game must be waiting for input.</summary>
         internal byte[] KeepState() => machine.Capture().ToBytes(MaxKeptUndo);
 
@@ -172,13 +213,11 @@ namespace ZorkML
             return await RunAsync(command);
         }
 
-        // what a kept state has already
+        public KeptRooms KeepRooms() => rooms.Keep();
 
-        public KeptRooms KeepRooms() => new(0, -1, 0);
+        public void RestoreRooms(KeptRooms kept) => rooms.Restore(kept);
 
-        public void RestoreRooms(KeptRooms kept)
-        {
-        }
+        // a kept state has the windows already
 
         public string[] KeepUpperWindow() => [];
 
@@ -192,6 +231,7 @@ namespace ZorkML
         {
             int restores = machine.RestoreCount;
             int restarts = machine.RestartCount;
+            ushort[]? before = line == null ? null : rooms.Snapshot();
             ZText text = ZText.Empty;
 
             for (int ticks = 0; ;)
@@ -228,8 +268,13 @@ namespace ZorkML
 
             text = text.WithoutPrompt();
 
+            // after going to another time, what changed in the tree says nothing about a move
+            rooms.Update(WasRestored || WasRestarted ? null : before, text, UpperWindow);
+
             return files.Problem == null ? text : text.Append($"\n({files.Problem})");
         }
+
+        private ZLocation? LocationOf(ushort room) => room == 0 ? null : new ZLocation(room, rooms.NameOf(room));
 
         private void ShowState(bool isFinished)
         {
@@ -389,7 +434,8 @@ namespace ZorkML
     /// The files of a Glulx game: the saves, wherever the player wants them, and those that a game makes for itself, which are kept
     /// with the saves.
     /// </summary>
-    internal class GlrFiles(string folder) : IGlkFiles
+    /// <param name="canWrite">Without that, saving fails, and nothing that the game writes is kept.</param>
+    internal class GlrFiles(string folder, bool canWrite = true) : IGlkFiles
     {
         // where the player wants to save
         private string? chosenPath;
@@ -410,6 +456,11 @@ namespace ZorkML
         /// <summary>Whether a save can be written there. If not, <see cref="Problem"/> says why.</summary>
         public bool PrepareSave(string path)
         {
+            if (!canWrite)
+            {
+                return false;
+            }
+
             try
             {
                 SaveFile.Prepare(path);
@@ -444,6 +495,11 @@ namespace ZorkML
 
         public void Write(string name, byte[] contents)
         {
+            if (!canWrite)
+            {
+                return;
+            }
+
             string path = PathOf(name);
 
             try
@@ -467,6 +523,11 @@ namespace ZorkML
 
         public void Delete(string name)
         {
+            if (!canWrite)
+            {
+                return;
+            }
+
             try
             {
                 File.Delete(PathOf(name));

@@ -37,9 +37,7 @@ namespace ZorkML
     {
         private const int MaxHeadingLength = 80;
 
-        private readonly ZGame game;
-        private readonly int entriesAddress;
-        private readonly int entrySize;
+        private readonly IObjectTree tree;
 
         private readonly Dictionary<ushort, int> votes = [];
         private ushort player;
@@ -52,21 +50,12 @@ namespace ZorkML
         private string? heading;
         private readonly Dictionary<ushort, string> headings = [];
 
-        public RoomTracker(ZGame game)
+        public RoomTracker(IObjectTree tree)
         {
-            this.game = game;
-
-            // the object table starts with default property values (31 words in V1-3, 63 later), then the entries
-            int table = game.ReadWord(0x0A);
-            bool small = game.Version <= 3;
-
-            entriesAddress = table + (small ? 31 : 63) * 2;
-            entrySize = small ? 9 : 14;
-
-            ObjectCount = CountObjects();
+            this.tree = tree;
         }
 
-        public int ObjectCount { get; }
+        private int ObjectCount => tree.Count;
 
         /// <summary>The player object, once it has been learned; 0 before.</summary>
         public ushort Player => player;
@@ -380,7 +369,7 @@ namespace ZorkML
         /// </summary>
         private string ObjectName(ushort obj)
         {
-            string name = game.GetObjectName(obj).Trim();
+            string name = tree.NameOf(obj).Trim();
 
             return name.StartsWith('(') && name.EndsWith(')') ? "" : name;
         }
@@ -482,35 +471,6 @@ namespace ZorkML
             return chain;
         }
 
-        private ushort Parent(ushort obj)
-        {
-            if (obj == 0 || obj > ObjectCount)
-            {
-                return 0;
-            }
-
-            int entry = entriesAddress + (obj - 1) * entrySize;
-
-            return game.Version <= 3 ? game.ReadByte(entry + 4) : game.ReadWord(entry + 6);
-        }
-
-        /// <summary>
-        /// The number of objects: the table has no count, but entries end where the first property table starts.
-        /// </summary>
-        private int CountObjects()
-        {
-            int firstProperties = int.MaxValue;
-            int count = 0;
-
-            while (entriesAddress + count * entrySize < firstProperties && count < 65535)
-            {
-                int entry = entriesAddress + count * entrySize;
-
-                firstProperties = Math.Min(firstProperties, game.ReadWord(entry + entrySize - 2));
-                count++;
-            }
-
-            return count;
-        }
+        private ushort Parent(ushort obj) => tree.Parent(obj);
     }
 }
