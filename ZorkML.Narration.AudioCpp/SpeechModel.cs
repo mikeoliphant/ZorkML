@@ -1,6 +1,6 @@
 using AudioCpp;
 
-namespace ZorkML.Voice
+namespace ZorkML.Narration.AudioCpp
 {
     /// <summary>A speech model that audio.cpp has loaded, on the CPU or the graphics card.</summary>
     public class SpeechModel : IDisposable
@@ -28,7 +28,7 @@ namespace ZorkML.Voice
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
                 // Without audiocpp.dll, Windows finds the C# library AudioCpp.dll instead, which has none of its functions
-                throw new FileNotFoundException("The voice needs audio.cpp, which this ZorkML was built without.", ex);
+                throw new FileNotFoundException("The voice needs audio.cpp, which this app was built without.", ex);
             }
 
             BackendConfig backend = new(isOnGraphicsCard ? GraphicsCard : "cpu", 0, threads);

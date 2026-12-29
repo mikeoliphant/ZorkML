@@ -1,10 +1,10 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
-using ZorkML.Remote;
 using ZorkML.Narration;
+using ZorkML.Narration.AudioCpp;
 using ZorkML.Recognition;
-using ZorkML.Voice;
+using ZorkML.Remote;
 
 namespace ZorkML.Server
 {
@@ -15,6 +15,7 @@ namespace ZorkML.Server
     public class PhoneLink : IRemoteSpeaker, IDisposable
     {
         private readonly VoiceConnection connection;
+        private readonly ModelStore models;
         private readonly SwitchableVoice voice;
         private readonly AloudReader reader;
         private readonly Segmenter segmenter = new();
@@ -44,10 +45,12 @@ namespace ZorkML.Server
         private record TypedText(string Text, bool IsKey) : PlayerInput;
 
         /// <param name="settings">How the player wants the text to be read. They can change it later.</param>
+        /// <param name="models">Where the PC's voices are.</param>
         /// <param name="voice">The PC's voice. If what the player wants can't be loaded, the phone uses its own.</param>
-        public PhoneLink(VoiceConnection connection, VoiceSettings settings, SwitchableVoice voice)
+        public PhoneLink(VoiceConnection connection, VoiceSettings settings, ModelStore models, SwitchableVoice voice)
         {
             this.connection = connection;
+            this.models = models;
             this.voice = voice;
             this.settings = settings;
 
@@ -98,7 +101,7 @@ namespace ZorkML.Server
             await ShowWantsKeyAsync(game.WantsKey);
 
             await SendAsync(connection.SendAsync(VoiceMessage.Narrators, string.Join("\n",
-                VoiceModels.OnPC.SelectMany(item => voice.NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
+                VoiceModels.OnPC.SelectMany(item => NarratorsOf(item.Model).Select(name => $"{item.Model}\t{name}")))));
 
             await LoadVoiceAsync();
 
@@ -231,6 +234,9 @@ namespace ZorkML.Server
         public Task ShowWantsKeyAsync(bool wantsKey) =>
             SendAsync(connection.SendAsync(VoiceMessage.WantsKey, new[] { (byte)(wantsKey ? 1 : 0) }));
 
+        private IReadOnlyList<string> NarratorsOf(VoiceModel model) =>
+            models.FindVoice(model) is VoiceSource source ? SwitchableVoice.NarratorsOf(source) : [];
+
         /// <summary>Loads the PC's voice that the player wants, if it's another one, and tells them if it can't be. If they want the
         /// phone's own, that's used from now on.</summary>
         private async Task LoadVoiceAsync()
@@ -250,7 +256,7 @@ namespace ZorkML.Server
                 {
                     VoiceSettings wanted = settings;
 
-                    voice.Load(wanted, () => reader.ChangeVoice(wanted.Reading));
+                    voice.Load(models.GetVoice(wanted), () => reader.ChangeVoice(wanted.Reading));
 
                     // for another narrator of the same model, unless it has changed again
                     if (wanted == settings)

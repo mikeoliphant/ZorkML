@@ -1,12 +1,9 @@
-using ZorkML.Narration;
-
-namespace ZorkML.Voice
+namespace ZorkML.Narration.AudioCpp
 {
     /// <summary>
-    /// Speaks with whichever of the PC's speech models the player has chosen, and changes to another one while it's in use. Only one
-    /// is loaded at a time.
+    /// Speaks with any of the speech models here, and changes to another one while it's in use. Only one is loaded at a time.
     /// </summary>
-    public class SwitchableVoice(ModelStore store) : IVoice
+    public class SwitchableVoice : IVoice
     {
         private readonly Lock loadLock = new();
 
@@ -14,7 +11,7 @@ namespace ZorkML.Voice
         private readonly Lock voiceLock = new();
 
         private volatile IVoice? voice;
-        private (VoiceModel Model, string? Path, bool IsOnGraphicsCard)? loaded;
+        private VoiceSource? loaded;
 
         /// <summary>Whether there's a voice to speak with.</summary>
         public bool IsLoaded => voice != null;
@@ -23,48 +20,42 @@ namespace ZorkML.Voice
 
         public IReadOnlyList<string> Narrators => voice?.Narrators ?? [];
 
-        /// <summary>Who a model can speak as, whether it's loaded or not. None if it isn't on this PC.</summary>
-        public IReadOnlyList<string> NarratorsOf(VoiceModel model)
+        /// <summary>Who a model can speak as, without loading it.</summary>
+        public static IReadOnlyList<string> NarratorsOf(VoiceSource source) => source.Model switch
         {
-            if (!store.IsReady(VoiceModels.KindOf(model)))
-            {
-                return [];
-            }
+            KokoroVoice.Model => KokoroVoice.AllNarrators,
+            PocketVoice.Model => PocketVoice.FindNarrators(source.RecordingsFolder ?? ""),
+            _ => [],
+        };
 
-            return model == VoiceModel.Kokoro ? KokoroVoice.AllNarrators : PocketVoice.FindNarrators(store.FindNarratorsFolder());
-        }
-
-        /// <summary>Whether the voice loaded is the one these settings ask for.</summary>
-        public bool IsFor(VoiceSettings settings)
+        /// <summary>Whether this is what the voice was loaded from.</summary>
+        public bool IsFrom(VoiceSource source)
         {
             lock (loadLock)
             {
-                return loaded == KeyOf(settings);
+                return loaded == source;
             }
         }
 
         /// <summary>
-        /// Changes to the model that the settings ask for, if it's another one, from the next sentence on. If that fails, the
-        /// one before stays.
+        /// Changes to another voice, if it isn't loaded already, from the next sentence on. If that fails, the one before stays.
         /// </summary>
         /// <param name="onChanged">Called when the next sentence is the new one's. The old one may still be speaking.</param>
-        public void Load(VoiceSettings settings, Action? onChanged = null)
+        public void Load(VoiceSource source, Action? onChanged = null)
         {
             lock (loadLock)
             {
-                (VoiceModel Model, string? Path, bool IsOnGraphicsCard) wanted = KeyOf(settings);
-
-                if (loaded == wanted)
+                if (loaded == source)
                 {
                     return;
                 }
 
-                IVoice next = Load(wanted.Model, wanted.IsOnGraphicsCard);
+                IVoice next = Create(source);
 
                 IVoice? last = voice;
 
                 voice = next;
-                loaded = wanted;
+                loaded = source;
 
                 onChanged?.Invoke();
 
@@ -84,23 +75,12 @@ namespace ZorkML.Voice
             }
         }
 
-        private (VoiceModel Model, string? Path, bool IsOnGraphicsCard) KeyOf(VoiceSettings settings) =>
-            (settings.Model, store.Find(VoiceModels.KindOf(settings.Model)), settings.IsOnGraphicsCard);
-
-        private IVoice Load(VoiceModel model, bool isOnGraphicsCard)
+        private static IVoice Create(VoiceSource source) => source.Model switch
         {
-            ModelKind kind = VoiceModels.KindOf(model);
-
-            if (!store.IsReady(kind) || store.Find(kind) is not string path)
-            {
-                throw new FileNotFoundException($"There's no {ModelStore.NameOf(kind)} model to read with yet. " +
-                    "You can download it in ZorkML's settings.");
-            }
-
-            return model == VoiceModel.Kokoro
-                ? new KokoroVoice(path, isOnGraphicsCard)
-                : new PocketVoice(path, store.FindNarratorsFolder(), isOnGraphicsCard);
-        }
+            KokoroVoice.Model => new KokoroVoice(source.File, source.IsOnGraphicsCard),
+            PocketVoice.Model => new PocketVoice(source.File, source.RecordingsFolder ?? "", source.IsOnGraphicsCard),
+            _ => throw new ArgumentException($"There's no voice for the model \"{source.Model}\".", nameof(source)),
+        };
 
         public void Dispose()
         {

@@ -20,6 +20,11 @@ namespace ZorkML
         private const int MinLength = 3;
 
 
+        // what a player says, in short sentences, and then the words that a recognizer adds
+        private const string LeadIn =
+            "Playing a text adventure. North. Take the lamp. Examine it. Go southwest. Open the door. Inventory. Save. Restore. Where am I? " +
+            "Words in the game:";
+
         // what most games know and players say, besides the words of the game's text
         private static readonly string[] UsualCommands =
         [
@@ -80,7 +85,7 @@ namespace ZorkML
             here = [.. WordSplitter.Split(text).Where(word => word.Length >= MinLength && dictionary.Knows(word)).Distinct()];
 
         /// <summary>What the recognizer should know, as of now. Like the corrections, it gives away nothing but verbs.</summary>
-        public RecognizerHints Hints => new(here, commands, [.. seen], verbs);
+        public RecognizerHints Hints => new(here, commands, [.. seen], verbs, LeadIn);
 
         /// <summary>
         /// Replaces what the game doesn't know in a line by the names that sound like it, by other words that sound very much like

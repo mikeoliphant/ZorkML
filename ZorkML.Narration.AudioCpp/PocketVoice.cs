@@ -1,9 +1,8 @@
 using AudioCpp;
 using AudioDecode;
 using AudioDsp;
-using ZorkML.Narration;
 
-namespace ZorkML.Voice
+namespace ZorkML.Narration.AudioCpp
 {
     /// <summary>
     /// Kyutai's Pocket TTS, run by audio.cpp on the CPU or the graphics card. It speaks with the voice of
@@ -11,6 +10,12 @@ namespace ZorkML.Voice
     /// </summary>
     public class PocketVoice : IVoice
     {
+        /// <summary>What audio.cpp calls the model.</summary>
+        public const string Model = "pocket_tts";
+
+        // a download that isn't finished
+        private const string PartExtension = ".part";
+
         // twice as many are hardly faster
         private const int DefaultThreads = 4;
 
@@ -48,15 +53,18 @@ namespace ZorkML.Voice
             // it remembers what it found out about each recording
             Dictionary<string, string> options = new() { ["pocket_tts.voice_state_cache_slots"] = $"{narrators.Count}" };
 
-            model = new SpeechModel(modelPath, ModelStore.FamilyOf(ModelKind.PocketTts), "streaming", isOnGraphicsCard, threads, options);
+            model = new SpeechModel(modelPath, Model, "streaming", isOnGraphicsCard, threads, options);
 
-            // the recording is only analyzed the first time, which the player shouldn't have to wait for
+            // the recording is only analyzed the first time, which nobody should have to wait for
             Speak("Ready.", DefaultNarrator, _ => true);
         }
 
         /// <summary>The narrators there are recordings of, without loading the model.</summary>
         public static IReadOnlyList<string> FindNarrators(string folder) =>
-            [.. ModelStore.FindRecordings(folder).Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.OrdinalIgnoreCase)];
+            [.. FindRecordings(folder).Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.OrdinalIgnoreCase)];
+
+        private static IEnumerable<string> FindRecordings(string folder) =>
+            Directory.Exists(folder) ? Directory.GetFiles(folder).Where(path => !path.EndsWith(PartExtension)) : [];
 
         public int SampleRate => 24000;
 
@@ -115,7 +123,7 @@ namespace ZorkML.Voice
 
         private void LoadNarrators(string folder)
         {
-            foreach (string path in ModelStore.FindRecordings(folder))
+            foreach (string path in FindRecordings(folder))
             {
                 DecodedAudio recording;
 

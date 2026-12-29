@@ -15,10 +15,10 @@
   <Project Path="ZorkML.ConsoleApp/ZorkML.ConsoleApp.csproj" />
   <Project Path="ZorkML.Desktop/ZorkML.Desktop.csproj" />
   <Project Path="ZorkML.Narration/ZorkML.Narration.csproj" />
+  <Project Path="ZorkML.Narration.AudioCpp/ZorkML.Narration.AudioCpp.csproj" />
   <Project Path="ZorkML.Recognition/ZorkML.Recognition.csproj" />
+  <Project Path="ZorkML.Recognition.Whisper/ZorkML.Recognition.Whisper.csproj" />
   <Project Path="ZorkML.Remote/ZorkML.Remote.csproj" />
   <Project Path="ZorkML.Server/ZorkML.Server.csproj" />
   <Project Path="ZorkML.UI/ZorkML.UI.csproj" />
-  <Project Path="ZorkML.Voice/ZorkML.Voice.csproj" />
-  <Project Path="ZorkML.Whisper/ZorkML.Whisper.csproj" />
 </Solution>

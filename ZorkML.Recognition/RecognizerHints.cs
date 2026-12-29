@@ -9,8 +9,10 @@ namespace ZorkML.Recognition
     /// <param name="Frequent">What's said often, whatever it's about.</param>
     /// <param name="Recent">Words that have come up so far, the latest last.</param>
     /// <param name="Possible">Others that may be said.</param>
+    /// <param name="LeadIn">Some text of the kind that's said, for a recognizer that goes on from a text and takes over its style and words.
+    /// It ends where a list of words can follow.</param>
     public record RecognizerHints(IReadOnlyList<string> Current, IReadOnlyList<string> Frequent, IReadOnlyList<string> Recent,
-        IReadOnlyList<string> Possible)
+        IReadOnlyList<string> Possible, string LeadIn = "")
     {
         // how many can be recent ones in a list of the likeliest
         private const int MaxRecent = 40;

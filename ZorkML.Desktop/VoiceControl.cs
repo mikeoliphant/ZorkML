@@ -3,10 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 
 using AudioIOSharp;
 using ZorkML.Narration;
+using ZorkML.Narration.AudioCpp;
 using ZorkML.Recognition;
+using ZorkML.Recognition.Whisper;
 using ZorkML.UI;
-using ZorkML.Voice;
-using ZorkML.Whisper;
 
 namespace ZorkML.Desktop
 {
@@ -50,7 +50,7 @@ namespace ZorkML.Desktop
 
             this.models = models;
 
-            voice = new SwitchableVoice(models);
+            voice = new SwitchableVoice();
 
             audioSettings = AudioSettings.Load(AudioSettingsPath, messages.Enqueue);
 
@@ -113,7 +113,8 @@ namespace ZorkML.Desktop
         }
 
         /// <summary>Who a speech model can read as, whether it's loaded or not. None if it isn't there.</summary>
-        public IReadOnlyList<string> NarratorsOf(VoiceModel model) => voice.NarratorsOf(model);
+        public IReadOnlyList<string> NarratorsOf(VoiceModel model) =>
+            models.FindVoice(model) is VoiceSource source ? SwitchableVoice.NarratorsOf(source) : [];
 
         /// <summary>The speech model that the settings say to read with.</summary>
         public static VoiceModel ModelOf(AppSettings settings) =>
@@ -230,8 +231,10 @@ namespace ZorkML.Desktop
         /// <summary>Reads as the settings say, with another model if it's to be one.</summary>
         private void UpdateVoice(VoiceSettings wanted)
         {
-            if (!voice.IsFor(wanted) &&
-                !TryLoad("the voice", () => voice.Load(wanted, () => reader.ChangeVoice(wanted.Reading))))
+            bool isLoaded = models.FindVoice(wanted.Model, wanted.IsOnGraphicsCard) is VoiceSource source && voice.IsFrom(source);
+
+            if (!isLoaded &&
+                !TryLoad("the voice", () => voice.Load(models.GetVoice(wanted), () => reader.ChangeVoice(wanted.Reading))))
             {
                 // there may still be the one before
                 reader.IsOn &= voice.IsLoaded;

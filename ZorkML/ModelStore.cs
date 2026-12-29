@@ -1,4 +1,5 @@
 using System.Text;
+using ZorkML.Narration;
 
 namespace ZorkML
 {
@@ -54,6 +55,25 @@ namespace ZorkML
         }
 
         public static string DefaultNarratorsFolder => Path.Combine(FolderFor(ModelKind.PocketTts), NarratorsName);
+
+        /// <summary>What a voice of the PC's is loaded from; null if its model isn't there, or something it needs.</summary>
+        public VoiceSource? FindVoice(VoiceModel model, bool isOnGraphicsCard = false)
+        {
+            ModelKind kind = VoiceModels.KindOf(model);
+
+            if (!IsReady(kind) || Find(kind) is not string path)
+            {
+                return null;
+            }
+
+            return new VoiceSource(FamilyOf(kind), path, kind == ModelKind.PocketTts ? FindNarratorsFolder() : null, isOnGraphicsCard);
+        }
+
+        /// <summary>What the voice that the player wants is loaded from.</summary>
+        /// <exception cref="FileNotFoundException">Its model isn't there.</exception>
+        public VoiceSource GetVoice(VoiceSettings wanted) => FindVoice(wanted.Model, wanted.IsOnGraphicsCard) ??
+            throw new FileNotFoundException($"There's no {NameOf(VoiceModels.KindOf(wanted.Model))} model to read with yet. " +
+                "You can download it in ZorkML's settings.");
 
         /// <summary>The recordings of narrators in a folder.</summary>
         public static IEnumerable<string> FindRecordings(string folder) =>

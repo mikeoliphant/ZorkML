@@ -1,8 +1,7 @@
 using System.Text.RegularExpressions;
 using AudioCpp;
-using ZorkML.Narration;
 
-namespace ZorkML.Voice
+namespace ZorkML.Narration.AudioCpp
 {
     /// <summary>
     /// Kokoro, run by audio.cpp on the CPU or the graphics card. It speaks with voices of its own. It makes a sentence whole
@@ -10,6 +9,9 @@ namespace ZorkML.Voice
     /// </summary>
     public partial class KokoroVoice : IVoice
     {
+        /// <summary>What audio.cpp calls the model.</summary>
+        public const string Model = "kokoro_tts";
+
         private const string DefaultNarrator = "Heart";
 
         private const string British = " (British)";
@@ -48,9 +50,9 @@ namespace ZorkML.Voice
         public KokoroVoice(string modelPath, bool isOnGraphicsCard)
         {
             // with half of the processor's threads, which is one for each core: more are no faster
-            model = new SpeechModel(modelPath, ModelStore.FamilyOf(ModelKind.Kokoro), "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
+            model = new SpeechModel(modelPath, Model, "offline", isOnGraphicsCard, Math.Max(1, Environment.ProcessorCount / 2));
 
-            // the first time takes longer, which the player shouldn't have to wait for
+            // the first time takes longer, which nobody should have to wait for
             Speak("Ready.", DefaultNarrator, _ => true);
         }
 

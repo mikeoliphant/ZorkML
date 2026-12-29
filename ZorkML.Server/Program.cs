@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using ZorkML.Narration.AudioCpp;
+using ZorkML.Recognition.Whisper;
 using ZorkML.Remote;
-using ZorkML.Voice;
-using ZorkML.Whisper;
 
 namespace ZorkML.Server
 {
@@ -84,7 +84,7 @@ namespace ZorkML.Server
 
 
             using WhisperRecognizer recognizer = new(whisperPath);
-            using SwitchableVoice voice = new(models);
+            using SwitchableVoice voice = new();
             using LlamaServer server = new(() => models.Find(ModelKind.LanguageModel));
             await using VoiceGame game = await VoiceGame.StartAsync(storyPath, server, recognizer);
 
@@ -96,7 +96,7 @@ namespace ZorkML.Server
 
             try
             {
-                await ServeAsync(listener, game, voice);
+                await ServeAsync(listener, game, models, voice);
             }
             finally
             {
@@ -106,7 +106,7 @@ namespace ZorkML.Server
             return 0;
         }
 
-        private static async Task ServeAsync(TcpListener listener, VoiceGame game, SwitchableVoice voice)
+        private static async Task ServeAsync(TcpListener listener, VoiceGame game, ModelStore models, SwitchableVoice voice)
         {
             PhoneLink? current = null;
 
@@ -158,7 +158,7 @@ namespace ZorkML.Server
 
                 Console.WriteLine($"{DateTime.Now:HH:mm:ss} The phone has connected.");
 
-                current = new PhoneLink(connection, settings, voice);
+                current = new PhoneLink(connection, settings, models, voice);
                 playing = current.PlayAsync(game);
             }
         }

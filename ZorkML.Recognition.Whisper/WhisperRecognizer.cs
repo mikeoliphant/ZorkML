@@ -1,7 +1,6 @@
 using Whisper.net;
-using ZorkML.Recognition;
 
-namespace ZorkML.Whisper
+namespace ZorkML.Recognition.Whisper
 {
     /// <summary>Turns speech into text, on the CPU: the graphics card is busy with the model.</summary>
     public class WhisperRecognizer : IRecognizer
@@ -16,11 +15,6 @@ namespace ZorkML.Whisper
 
         // it returns nothing for less than a second
         private const float MinSeconds = 1.5f;
-
-        // The prompt isn't an instruction: Whisper goes on as if it had written it, and takes over the style, short sentences,
-        // and the words
-        private const string Examples =
-            "Playing a text adventure. North. Take the lamp. Examine it. Go southwest. Open the door. Inventory. Save. Restore. Where am I?";
 
         // more than this doesn't fit in the prompt, where a made-up name takes more room than other words
         private const int MaxNames = 30;
@@ -37,7 +31,10 @@ namespace ZorkML.Whisper
 
         public bool IsUsualWord(string word) => vocabulary.Contains(word);
 
-        /// <summary>The text that it goes on from: examples, and the words that came up last, with the names among them at the end.</summary>
+        /// <summary>
+        /// The text that it goes on from. It isn't an instruction: Whisper goes on as if it had written it, and takes over the style and the
+        /// words. After the lead-in come the words that came up last, with the names among them at the end.
+        /// </summary>
         public string PromptFor(RecognizerHints hints)
         {
             if (hints.Recent.Count == 0)
@@ -50,7 +47,7 @@ namespace ZorkML.Whisper
             // if it's too long after all, Whisper drops the start
             IEnumerable<string> words = hints.Recent.Where(IsUsualWord).TakeLast(MaxWords - names.Length).Concat(names);
 
-            return $"{Examples} Words in the game: {string.Join(", ", words)}.";
+            return $"{hints.LeadIn} {string.Join(", ", words)}.".TrimStart();
         }
 
         public async Task<string> RecognizeAsync(float[] speech, RecognizerHints hints)
