@@ -100,10 +100,6 @@ namespace ZorkML
         /// <summary>The way that the last command found, if the way back isn't known, for <see cref="IShadowGame.LinkBackAsync"/>.</summary>
         public OpenWay? NewWay { get; private set; }
 
-        /// <summary>Whether the game printed something, when the player last came into a room or looked at it, that it never had there
-        /// before: something may have happened.</summary>
-        public bool HasNews { get; private set; }
-
         /// <summary>Raised with a message for the player when the map can't be saved or restored.</summary>
         public event Action<string>? FileProblem;
 
@@ -256,7 +252,42 @@ namespace ZorkML
 
                 shownRoom = null;
                 NewWay = null;
-                HasNews = false;
+            }
+        }
+
+        /// <summary>
+        /// Goes back to an earlier map from this game, as for "undo". Rooms that are on both stay where they are now, and pinned if
+        /// they are: where the player wants them has nothing to do with the game.
+        /// </summary>
+        public void GoBack(SavedMap earlier)
+        {
+            // a map that was filled in stays
+            if (!IsSavedWithGame)
+            {
+                return;
+            }
+
+            lock (sync)
+            {
+                Dictionary<ushort, SavedRoom> now = ToSaved(earlier.Story).Rooms.ToDictionary(room => room.Id);
+                HashSet<ushort> known = [.. earlier.Rooms.Select(room => room.Id)];
+
+                // not after going to another time, such as with a restart, which can leave out rooms
+                bool canStay = earlier.Rooms.All(room => room.Place == null || now.GetValueOrDefault(room.Id)?.Place != null);
+
+                if (canStay)
+                {
+                    earlier = earlier with
+                    {
+                        Rooms = [.. earlier.Rooms.Select(room => room.Place == null ? room : room with
+                        {
+                            Place = now[room.Id].Place,
+                            PinnedTo = now[room.Id].PinnedTo?.Where(known.Contains).ToList(),
+                        })],
+                    };
+                }
+
+                Restore(earlier);
             }
         }
 
@@ -335,12 +366,7 @@ namespace ZorkML
                 knownLines[room] = known;
             }
 
-            HasNews = false;
-
-            foreach (string line in LinesOf(gameReply))
-            {
-                HasNews |= known.Add(line);
-            }
+            known.UnionWith(LinesOf(gameReply));
         }
 
         private static IEnumerable<string> LinesOf(string text) =>

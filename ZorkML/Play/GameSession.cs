@@ -15,11 +15,30 @@ namespace ZorkML
         // for an assistant that has nothing else to go on
         private const int MaxLastTexts = 10;
 
+        private const int MaxUndo = 20;
+
         private readonly Shortcuts shortcuts;
         private readonly StreamWriter? log;
 
+        // what "undo" goes back to, the latest last
+        private readonly List<UndoPoint> undoPoints = [];
+
+        // The line being handled: what it was like before, or null if there's no going back to that, the commands that were sent for it,
+        // and whether one of them did something.
+        private UndoPoint? turnStart;
+        private readonly List<string> turnCommands = [];
+        private bool hasTurnActed;
+
         // the last command sent to the game, for "again" and "oops"
         private string? lastCommand;
+
+        /// <summary>What everything was like before a line from the player.</summary>
+        /// <param name="Line">What was done after that, to tell the player.</param>
+        /// <param name="Memory">Null without an assistant.</param>
+        /// <param name="IsOpen">The game only asked something then, such as whether to quit: it depends on the answer whether there's
+        /// anything to undo.</param>
+        private record UndoPoint(string Line, GamePlace Place, ZLocation? Room, SavedMap Map, byte[]? Memory, string? LastCommand,
+            bool IsOpen = false);
 
         private GameSession(string storyPath, IGame game, GameMap map, Func<GameSession, IGameAssistant>? createAssistant, string? logFolder)
         {
@@ -142,6 +161,120 @@ namespace ZorkML
                 return "";
             }
 
+            if (IsUndo(line))
+            {
+                Log($"PLAYER: {line}");
+
+                Assistant?.DropOffer();
+                LineRead?.Invoke(new Shortcuts.Result(line));
+
+                Tell(await UndoAsync());
+
+                return "";
+            }
+
+            return await TakeTurnAsync(line, () => TakeLineAsync(line));
+        }
+
+        /// <summary>Whether it's "undo", which is ours: Infocom's games have none, and others only for a few turns.</summary>
+        private static bool IsUndo(string line) => line.TrimEnd('.', '!', ' ').Equals("undo", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Handles a line, and keeps what everything was like before, for "undo", if the line did anything. It counts as one, whatever
+        /// is sent to the game for it.
+        /// </summary>
+        private async Task<string> TakeTurnAsync(string line, Func<Task<string>> handleAsync)
+        {
+            turnCommands.Clear();
+            hasTurnActed = false;
+
+            // not in the middle of something: the line before that is what the player wants to undo
+            turnStart = await Shadow.IsAtCommandPromptAsync(Game)
+                ? new UndoPoint(line, Game.KeepPlace(), Game.Location, Map.ToSaved(Game.StoryId), Assistant?.KeepMemory(), lastCommand)
+                : null;
+
+            string reply = await handleAsync();
+
+            if (turnStart == null)
+            {
+                await CloseUndoPointAsync();
+            }
+            else if (await CanUndoTurnAsync())
+            {
+                // for "g" or a suggestion, what it stood for
+                string done = turnCommands.Count == 1 ? turnCommands[0] : line;
+
+                undoPoints.Add(turnStart with { Line = done, IsOpen = !hasTurnActed });
+
+                if (undoPoints.Count > MaxUndo)
+                {
+                    undoPoints.RemoveAt(0);
+                }
+            }
+
+            turnStart = null;
+
+            return reply;
+        }
+
+        /// <summary>After an answer to the game: there's nothing to undo if it only means that all stays as it was.</summary>
+        private async Task CloseUndoPointAsync()
+        {
+            if (undoPoints is not [.., { IsOpen: true } last])
+            {
+                return;
+            }
+
+            if (hasTurnActed)
+            {
+                undoPoints[^1] = last with { IsOpen = false };
+            }
+            else if (await Shadow.IsAtCommandPromptAsync(Game))
+            {
+                undoPoints.RemoveAt(undoPoints.Count - 1);
+            }
+        }
+
+        /// <summary>Whether the line being handled did something that can be undone. Dying can take no time.</summary>
+        private async Task<bool> CanUndoTurnAsync() => turnStart != null && turnCommands.Count > 0 &&
+            (hasTurnActed || Game.IsFinished || !await Shadow.IsAtCommandPromptAsync(Game));
+
+        /// <summary>Goes back to before the last line that did something. Returns what to tell the player.</summary>
+        private async Task<string> UndoAsync()
+        {
+            if (undoPoints.Count == 0)
+            {
+                return "There's nothing to undo.";
+            }
+
+            UndoPoint point = undoPoints[^1];
+
+            if (!await Game.GoBackAsync(point.Place))
+            {
+                return "That can't be undone.";
+            }
+
+            undoPoints.RemoveAt(undoPoints.Count - 1);
+
+            lastCommand = point.LastCommand;
+
+            Map.GoBack(point.Map);
+
+            if (point.Memory != null)
+            {
+                Assistant?.GoBack(point.Memory);
+            }
+
+            string room = string.IsNullOrEmpty(point.Room?.Name) ? "" : $" {point.Room.Name}.";
+            string message = $"Undid \"{point.Line}\".{room}";
+
+            Log($"UNDO: {message}");
+
+            return message;
+        }
+
+        private async Task<string> TakeLineAsync(string line)
+        {
             if (line.StartsWith(AsTyped))
             {
                 string command = line[1..].Trim();
@@ -175,8 +308,26 @@ namespace ZorkML
                 return;
             }
 
-            Tell(await new Walker(Game, Map, Shadow).WalkAsync(room, step => SendAsync(step, isTyped: false)));
+            await TakeTurnAsync($"goto {room.Name}", () => WalkAsync(walker => walker.WalkAsync(room, SendStepAsync)));
         }
+
+        /// <summary>Has the player walk somewhere, and tells them if they didn't get there.</summary>
+        /// <returns>Nothing: all has been told.</returns>
+        private async Task<string> WalkAsync(Func<Walker, Task<string>> walkAsync)
+        {
+            string problem = await walkAsync(new Walker(Game, Map, Shadow));
+
+            if (problem.Length > 0 && await CanUndoTurnAsync())
+            {
+                problem += " You can undo that.";
+            }
+
+            Tell(problem);
+
+            return "";
+        }
+
+        private Task SendStepAsync(string command) => SendAsync(command, isTyped: false);
 
         /// <summary>
         /// Finds out who a line is for, and has them handle it. The order matters: the first that it fits gets it.
@@ -209,9 +360,7 @@ namespace ZorkML
                 {
                     LineRead?.Invoke(new Shortcuts.Result(line));
 
-                    Tell(await new Walker(Game, Map, Shadow).WalkAsync(place, step => SendAsync(step, isTyped: false)));
-
-                    return "";
+                    return await WalkAsync(walker => walker.WalkAsync(place, SendStepAsync));
                 }
 
                 if (shortcuts.Find(line, lastCommand) is Shortcuts.Result shortcut)
@@ -370,8 +519,7 @@ namespace ZorkML
 
             bool isUnderstood = true;
 
-            // only an assistant makes use of it
-            if (before == null && Assistant != null && await Shadow.CheckAsync(Game, command) is ParserCheck check)
+            if (before == null && await Shadow.CheckAsync(Game, command) is ParserCheck check)
             {
                 isUnderstood = check.Understood;
             }
@@ -391,7 +539,13 @@ namespace ZorkML
             bool tookTime = (before == null || after == null) ? isUnderstood
                                                               : after.TurnsOrMinutes != before.TurnsOrMinutes;
 
-            bool hasActed = tookTime || Game.IsFinished || Game.WasSaved || Game.WasRestored || Game.WasRestarted || hasMoved;
+            bool hasChanged = Game.IsFinished || Game.WasRestored || Game.WasRestarted || hasMoved;
+            bool hasActed = tookTime || hasChanged || Game.WasSaved;
+
+            turnCommands.Add(command);
+
+            // without status values, saving seems to take time
+            hasTurnActed |= hasChanged || (tookTime && !(Game.WasSaved && before == null));
 
             Assistant?.NoteCommand(command, reply, hasMoved);
 

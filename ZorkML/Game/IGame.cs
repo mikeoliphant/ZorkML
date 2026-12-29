@@ -79,6 +79,15 @@ namespace ZorkML
         /// </summary>
         Task<ZText> SendAsync(string command);
 
+        /// <summary>What the game is like now, for <see cref="GoBackAsync"/>. It must be waiting for a line. Each can be used once.</summary>
+        GamePlace KeepPlace();
+
+        /// <summary>
+        /// Has the game be as it was earlier, wherever it is now, also if it has ended. It prints nothing.
+        /// </summary>
+        /// <returns>False if it couldn't be done. Then nothing has changed.</returns>
+        Task<bool> GoBackAsync(GamePlace place);
+
         /// <summary>Makes something that tries out commands in a copy of this game.</summary>
         /// <param name="canSave">Whether <see cref="IShadowGame.SaveAsync"/> is going to be used.</param>
         IShadowGame CreateShadow(bool canSave = false);
@@ -94,6 +103,9 @@ namespace ZorkML
         /// <summary>Puts the upper window back: the game goes on as if it was still there.</summary>
         void RestoreUpperWindow(IReadOnlyList<string> lines);
     }
+
+    /// <summary>A moment in a game, kept in memory (<see cref="IGame.KeepPlace"/>). What's in it is up to the kind of game.</summary>
+    public abstract record GamePlace;
 
     /// <summary>The words a game's parser knows.</summary>
     public interface IGameDictionary
@@ -186,12 +198,15 @@ namespace ZorkML
             string? gameCommand = InputMode == ZInputMode.Line ? GameSaves.GameCommandFor(command) : null;
 
             isQuick = gameCommand != null;
-            WasSaved = false;
-            WasRestored = false;
-            WasRestarted = false;
+
+            ForgetTurn();
 
             return await RunLineAsync(gameCommand ?? command);
         }
+
+        public abstract GamePlace KeepPlace();
+
+        public abstract Task<bool> GoBackAsync(GamePlace place);
 
         public abstract IShadowGame CreateShadow(bool canSave = false);
 
@@ -204,6 +219,14 @@ namespace ZorkML
         public abstract void RestoreUpperWindow(IReadOnlyList<string> lines);
 
         public abstract ValueTask DisposeAsync();
+
+        /// <summary>Forgets what the last line did.</summary>
+        protected void ForgetTurn()
+        {
+            WasSaved = false;
+            WasRestored = false;
+            WasRestarted = false;
+        }
 
         /// <summary>Runs the game from its beginning until it wants input, and returns what it printed.</summary>
         protected abstract Task<ZText> RunFromStartAsync();

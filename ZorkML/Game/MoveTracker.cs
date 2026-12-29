@@ -22,7 +22,7 @@ namespace ZorkML
         private readonly List<short> running = [];
 
         private readonly List<Move> moves = [];
-        private readonly Dictionary<short, int> clockVotes = [];
+        private readonly Dictionary<short, int> clockVotes;
 
         // The routines called by the main loop, which is the outermost routine to have called anything this turn. It has a
         // loop of its own around it, which starts it again for the next turn: that's the last call.
@@ -33,9 +33,12 @@ namespace ZorkML
         private int time;
         private bool restarted;
 
-        public MoveTracker(ZGame game, IDebuggerEvents events)
+        /// <param name="earlier">What followed the game until now, if it goes on in another machine.</param>
+        public MoveTracker(ZGame game, IDebuggerEvents events, MoveTracker? earlier = null)
         {
             this.game = game;
+
+            clockVotes = earlier?.clockVotes ?? [];
 
             events.EnteringFunction += (_, call) => OnCall(call.PackedAddress, call.CallDepth);
 

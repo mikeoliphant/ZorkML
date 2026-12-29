@@ -4,7 +4,8 @@ namespace ZorkML
 {
     /// <summary>
     /// "goto kitchen": walks to a room that the player has been in, by the ways on the map, with the commands that they would type
-    /// themselves. It stops as soon as anything isn't as expected.
+    /// themselves. It stops when the player ends up somewhere else, or when the game asks something. Not for the dark, or for
+    /// anything new: the player sees what happens on the way, and can undo it.
     /// </summary>
     public class Walker(IGame game, GameMap map, IShadowGame shadow)
     {
@@ -99,19 +100,15 @@ namespace ZorkML
                     return "Stopped. That didn't lead there.";
                 }
 
-                if (step.Room == destination.Id)
-                {
-                    break;
-                }
-
+                // also when the player has died there
                 if (!await shadow.IsAtCommandPromptAsync(game))
                 {
                     return "Stopped.";
                 }
 
-                if (map.HasNews)
+                if (step.Room == destination.Id)
                 {
-                    return "Stopped. There's something new.";
+                    break;
                 }
             }
 

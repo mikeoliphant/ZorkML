@@ -112,9 +112,23 @@ namespace ZorkML
         /// <summary>What the game is like now, for any number of copies. The game must be waiting for input.</summary>
         internal MachineState Capture() => machine.Capture();
 
+        private record GlrPlace(MachineState State, KeptRooms Rooms) : GamePlace;
+
+        public override GamePlace KeepPlace() => new GlrPlace(Capture(), KeepRooms());
+
+        public override Task<bool> GoBackAsync(GamePlace place)
+        {
+            GlrPlace earlier = (GlrPlace)place;
+
+            SetTo(earlier.State, earlier.Rooms);
+            ForgetTurn();
+
+            return Task.FromResult(true);
+        }
+
         internal GlulxMachine Machine => machine;
 
-        /// <summary>Sets a copy to what the game was like.</summary>
+        /// <summary>Sets this game, or a copy, to what the game was like.</summary>
         /// <param name="known">What is known about the rooms.</param>
         internal void SetTo(MachineState state, KeptRooms known)
         {

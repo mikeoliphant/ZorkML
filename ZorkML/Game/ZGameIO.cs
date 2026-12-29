@@ -16,8 +16,8 @@ namespace ZorkML
         private TaskCompletionSource<string>? pendingInput;
         private short currentWindow;
 
-        // V1-3: the status line, which the interpreter draws (above any upper window the game splits off)
-        private string? statusLine;
+        /// <summary>V1-3: the status line, which the interpreter draws (above any upper window the game splits off).</summary>
+        public string? StatusLine { get; set; }
 
         /// <summary>
         /// Says which file to save to (true) or to restore from (false), when the game wants to. A null answer is for none: the
@@ -207,13 +207,13 @@ namespace ZorkML
                 int hours = (hoursOrScore + 11) % 12 + 1;
                 string time = $"Time: {hours,2}:{minsOrTurns:00} {(hoursOrScore >= 12 ? "pm" : "am")}";
 
-                statusLine = left.PadRight(width - 21) + time;
+                StatusLine = left.PadRight(width - 21) + time;
             }
             else
             {
                 string score = $"Score: {hoursOrScore}".PadRight(16);
 
-                statusLine = left.PadRight(width - 31) + score + $"Moves: {minsOrTurns}";
+                StatusLine = left.PadRight(width - 31) + score + $"Moves: {minsOrTurns}";
             }
 
             return true;
@@ -228,7 +228,7 @@ namespace ZorkML
         {
             string[] lines = upper.Lines();
 
-            return statusLine == null ? lines : [statusLine, .. lines];
+            return StatusLine == null ? lines : [StatusLine, .. lines];
         }
 
         public void SelectWindow(short num)

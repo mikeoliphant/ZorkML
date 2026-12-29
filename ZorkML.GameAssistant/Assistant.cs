@@ -291,6 +291,21 @@ namespace ZorkML.GameAssistant
             memory.ReadAhead();
         }
 
+        public void GoBack(byte[] kept)
+        {
+            if (SavedHistory.From(kept) is SavedHistory earlier)
+            {
+                UseHistory(earlier);
+            }
+
+            // the player knows the story
+            isRecapDue = false;
+            modelSpokeLast = false;
+            lastGameText = memory.LastText;
+
+            memory.ReadAhead();
+        }
+
         /// <summary>Has the model remember what's in a saved history, and nothing else.</summary>
         private void UseHistory(SavedHistory saved)
         {

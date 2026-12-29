@@ -83,6 +83,10 @@ namespace ZorkML
         /// <summary>The game was restored from a file: goes back to what was remembered then.</summary>
         void RestoreMemory(string savePath);
 
+        /// <summary>The player has undone something: goes back to what was remembered before it.</summary>
+        /// <param name="memory">From <see cref="KeepMemory"/>.</param>
+        void GoBack(byte[] memory);
+
         /// <summary>The game starts over.</summary>
         void Forget();
     }

@@ -55,7 +55,11 @@ namespace ZorkML
             ?? throw new MissingMethodException("UndoState", "Restore");
 
         /// <summary>The instruction that a game waits for a line in, with the values of its operands.</summary>
-        private record InputInstruction(int Address, ushort[] Operands);
+        internal record InputInstruction(int Address, ushort[] Operands);
+
+        /// <summary>Where a game waits for input.</summary>
+        /// <param name="Instruction">Null if it isn't known.</param>
+        internal record Prompt(ZInputMode Mode, int ProgramCounter, InputInstruction? Instruction);
 
         private readonly string storyPath;
         private readonly bool canSave;
@@ -172,7 +176,7 @@ namespace ZorkML
 
             ZText text = await shadow.SendAsync(line);
 
-            return IsAtSamePrompt(shadow, (ZGame)game) ? text.Text.Trim() : null;
+            return IsAtPrompt(shadow, PromptAt((ZGame)game)) ? text.Text.Trim() : null;
         }
 
         protected override async Task<IGame?> TryMoveAsync(IGame game, string line, KeptRooms known)
@@ -199,7 +203,9 @@ namespace ZorkML
         /// </summary>
         private async Task<ZGame?> GetCopyAsync(ZGame game)
         {
-            if (copy != null && IsAtSamePrompt(copy, game))
+            Prompt prompt = PromptAt(game);
+
+            if (copy != null && IsAtPrompt(copy, prompt))
             {
                 return copy;
             }
@@ -209,9 +215,19 @@ namespace ZorkML
             // it only tries things out: that mustn't save anything (but in SaveAsync), or ask the player for a file
             copy = new ZGame(storyPath, canSave) { AskForFile = request => Task.FromResult(request.IsSaving ? savePath : null) };
 
-            if (FindInputInstruction(game) is InputInstruction instruction)
+            return await StartAtPromptAsync(copy, prompt, TakeState(game)) ? copy : null;
+        }
+
+        /// <summary>
+        /// Starts a new copy, and gets it to wait where a game did. Before version 5, that's only possible for the first line that the
+        /// game asks for.
+        /// </summary>
+        /// <param name="state">From the game at that prompt. The copy may not have it yet after this (<see cref="SetState"/>).</param>
+        internal static async Task<bool> StartAtPromptAsync(ZGame copy, Prompt prompt, object state)
+        {
+            if (prompt.Instruction != null)
             {
-                StartAtInput(copy, game, instruction.Address);
+                StartAtInput(copy, state);
             }
 
             await copy.StartAsync();
@@ -221,19 +237,21 @@ namespace ZorkML
                 await copy.SendAsync(" ");
             }
 
-            return IsAtSamePrompt(copy, game) ? copy : null;
+            return IsAtPrompt(copy, prompt);
         }
 
-        private static bool IsAtSamePrompt(ZGame copy, ZGame game)
+        internal static Prompt PromptAt(ZGame game) => new(game.InputMode, ProgramCounter(game), FindInputInstruction(game));
+
+        internal static bool IsAtPrompt(ZGame copy, Prompt prompt)
         {
-            if (copy.InputMode != ZInputMode.Line || game.InputMode != ZInputMode.Line || ProgramCounter(copy) != ProgramCounter(game))
+            if (copy.InputMode != ZInputMode.Line || prompt.Mode != ZInputMode.Line || ProgramCounter(copy) != prompt.ProgramCounter)
             {
                 return false;
             }
 
             // The copy has read its operands already. A game can use the same instruction with another place for the line.
             ushort[]? operands = FindInputInstruction(copy)?.Operands;
-            ushort[]? gameOperands = FindInputInstruction(game)?.Operands;
+            ushort[]? gameOperands = prompt.Instruction?.Operands;
 
             return operands == null || gameOperands == null || operands.SequenceEqual(gameOperands);
         }
@@ -242,7 +260,7 @@ namespace ZorkML
         /// Makes the copy start where the game waits for a line, instead of at its beginning: with an "undo" that goes back to the
         /// game's state, and on to the instruction that reads the line.
         /// </summary>
-        private static void StartAtInput(ZGame copy, ZGame game, int instruction)
+        private static void StartAtInput(ZGame copy, object state)
         {
             const int address = 0x40;
 
@@ -256,7 +274,7 @@ namespace ZorkML
             memory[0x06] = address >> 8;
             memory[0x07] = address & 0xFF;
 
-            ((IList)UndoStatesField.GetValue(copy.Machine)!).Add(TakeState(game, instruction));
+            UndoStatesOf(copy).Add(state);
         }
 
         /// <summary>
@@ -362,10 +380,14 @@ namespace ZorkML
             }
         }
 
-        /// <param name="address">Where the game goes on when the state is restored.</param>
-        private static object TakeState(ZGame game, int address)
+        /// <summary>
+        /// What the game is like now. When ZLR restores it, the game goes on with the instruction that reads the line, if that's known.
+        /// Only to be restored once: the calls in it are then the machine's own.
+        /// </summary>
+        internal static object TakeState(ZGame game)
         {
             ZMachine machine = game.Machine;
+            int address = FindInputInstruction(game)?.Address ?? ProgramCounter(game);
 
             return SaveStateConstructor.Invoke(
             [
@@ -374,14 +396,14 @@ namespace ZorkML
             ]);
         }
 
-        private static void CopyState(ZGame from, ZGame to)
+        private static void CopyState(ZGame from, ZGame to) => SetState(to, TakeState(from));
+
+        /// <summary>Gives a game a state from <see cref="TakeState"/>. It must be waiting at the same prompt already.</summary>
+        internal static void SetState(ZGame game, object state)
         {
-            ZMachine target = to.Machine;
+            ZMachine target = game.Machine;
 
-            object state = TakeState(from, ProgramCounter(from));
-
-            // the last two are out parameters, the program counter and an undo result. The copy doesn't need them: it's
-            // waiting at the same instruction already.
+            // the last two are out parameters, the program counter and an undo result, which aren't needed at the same prompt
             object?[] restoreArguments =
             [
                 MemoryField.GetValue(target), StackField.GetValue(target), CallStackField.GetValue(target), null, null,
@@ -389,6 +411,23 @@ namespace ZorkML
 
             RestoreStateMethod.Invoke(state, restoreArguments);
             SetTopFrameMethod.Invoke(target, null);
+        }
+
+        private static IList UndoStatesOf(ZGame game) => (IList)UndoStatesField.GetValue(game.Machine)!;
+
+        /// <summary>The states that the game itself has kept, for its own undo.</summary>
+        internal static object[] KeepUndoStates(ZGame game) => [.. UndoStatesOf(game).Cast<object>()];
+
+        internal static void RestoreUndoStates(ZGame game, object[] kept)
+        {
+            IList states = UndoStatesOf(game);
+
+            states.Clear();
+
+            foreach (object state in kept)
+            {
+                states.Add(state);
+            }
         }
 
         /// <summary>

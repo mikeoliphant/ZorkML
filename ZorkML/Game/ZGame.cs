@@ -66,15 +66,18 @@ namespace ZorkML
             ?? throw new MissingMethodException(nameof(ZMachine), "GetObjectName");
 
         private readonly string storyPath;
-        private readonly ZMachine machine;
-        private readonly ZGameIO io;
-        private readonly byte[] memory;
-        private readonly Func<ushort, string> getObjectName;
+        private readonly bool canSave;
         private readonly RoomTracker rooms;
-        private readonly MoveTracker? moves;
+
+        // going back to an earlier place can take another machine (GoBackAsync): then all of these are replaced
+        private ZMachine machine;
+        private ZGameIO io;
+        private byte[] memory;
+        private Func<ushort, string> getObjectName;
+        private MoveTracker? moves;
+        private Task? runTask;
 
         private GameDictionary? dictionary;
-        private Task? runTask;
 
         /// <param name="storyPath">The story file (.z1-.z8, or a Blorb containing one).</param>
         /// <param name="canSave">Whether the game's SAVE and RESTORE commands work. Without that, they fail.</param>
@@ -83,6 +86,7 @@ namespace ZorkML
             : base(new GameSaves(storyPath))
         {
             this.storyPath = storyPath;
+            this.canSave = canSave;
 
             byte[] story = File.ReadAllBytes(storyPath);
 
@@ -94,11 +98,6 @@ namespace ZorkML
 
             io = new ZGameIO();
 
-            if (canSave)
-            {
-                io.ChooseFile = ChooseFileAsync;
-            }
-
             // ZLR reads the whole story into memory, but wants the stream to stay open for as long as it runs
             machine = new ZMachine(new MemoryStream(story), io);
 
@@ -107,11 +106,18 @@ namespace ZorkML
 
             rooms = new RoomTracker(new ZObjectTree(this));
 
+            FollowMachine();
+        }
+
+        /// <summary>Has the machine come to this game with what it needs, and notices what happens in it.</summary>
+        private void FollowMachine()
+        {
+            io.ChooseFile = canSave ? ChooseFileAsync : null;
             io.ScreenCleared = NoteRestart;
 
             if (Version <= 3)
             {
-                moves = new MoveTracker(this, machine.Debug().Events);
+                moves = new MoveTracker(this, machine.Debug().Events, moves);
             }
         }
 
@@ -180,6 +186,66 @@ namespace ZorkML
         }
 
         public override IShadowGame CreateShadow(bool canSave = false) => new ZShadowGame(storyPath, canSave);
+
+        /// <param name="State">See <see cref="ZShadowGame.TakeState(ZGame)"/>.</param>
+        /// <param name="UndoStates">For the game's own undo.</param>
+        private record ZPlace(object State, ZShadowGame.Prompt Prompt, object[] UndoStates, KeptRooms Rooms, string? StatusLine,
+            string[] UpperWindow) : GamePlace;
+
+        public override GamePlace KeepPlace() => new ZPlace(ZShadowGame.TakeState(this), ZShadowGame.PromptAt(this),
+            ZShadowGame.KeepUndoStates(this), KeepRooms(), io.StatusLine, io.KeepUpper());
+
+        /// <remarks>
+        /// The machine is waiting for input in the middle of an instruction, and can't be made to wait in another. So when the game
+        /// asks something else now, as after the player has died, it goes on in a new machine.
+        /// </remarks>
+        public override async Task<bool> GoBackAsync(GamePlace place)
+        {
+            ZPlace earlier = (ZPlace)place;
+
+            if (!ZShadowGame.IsAtPrompt(this, earlier.Prompt))
+            {
+                ZGame other = new(storyPath, canSave: false);
+
+                if (!await ZShadowGame.StartAtPromptAsync(other, earlier.Prompt, earlier.State))
+                {
+                    await other.DisposeAsync();
+
+                    return false;
+                }
+
+                await TakeMachineAsync(other);
+            }
+
+            ZShadowGame.SetState(this, earlier.State);
+            ZShadowGame.RestoreUndoStates(this, earlier.UndoStates);
+
+            RestoreRooms(earlier.Rooms);
+
+            io.StatusLine = earlier.StatusLine;
+
+            RestoreUpperWindow(earlier.UpperWindow);
+
+            InputMode = ZInputMode.Line;
+
+            ForgetTurn();
+
+            return true;
+        }
+
+        /// <summary>Goes on in the machine of another game, which can't be used any more, not even to dispose of it.</summary>
+        private async Task TakeMachineAsync(ZGame other)
+        {
+            await StopMachineAsync();
+
+            machine = other.machine;
+            io = other.io;
+            memory = other.memory;
+            getObjectName = other.getObjectName;
+            runTask = other.runTask;
+
+            FollowMachine();
+        }
 
         /// <summary>The VM itself, for <see cref="ZShadowGame"/> to copy its state.</summary>
         internal ZMachine Machine => machine;
@@ -391,7 +457,7 @@ namespace ZorkML
             io.Finish(null);
         }
 
-        public override async ValueTask DisposeAsync()
+        private async Task StopMachineAsync()
         {
             if (runTask == null)
             {
@@ -402,6 +468,11 @@ namespace ZorkML
             io.Abort();
 
             await runTask;
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await StopMachineAsync();
 
             GC.SuppressFinalize(this);
         }
