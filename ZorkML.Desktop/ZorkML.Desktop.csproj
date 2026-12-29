@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\ZorkML.GameAssistant\ZorkML.GameAssistant.csproj" />
     <ProjectReference Include="..\ZorkML.Remote\ZorkML.Remote.csproj" />
     <ProjectReference Include="..\ZorkML.UI\ZorkML.UI.csproj" />
     <ProjectReference Include="..\ZorkML.Narration.AudioCpp\ZorkML.Narration.AudioCpp.csproj" />

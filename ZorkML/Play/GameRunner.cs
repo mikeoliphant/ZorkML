@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
-using ZorkML.LanguageModel;
 using ZorkML.Narration;
 using ZorkML.Recognition;
 
@@ -162,11 +161,12 @@ namespace ZorkML
             }
         }
 
-        /// <summary>Starts playing, through the LLM or straight to the game.</summary>
-        /// <param name="server">Runs the model, for this game and the next ones; null to play without it.</param>
+        /// <summary>Starts playing.</summary>
+        /// <param name="createAssistant">Makes the assistant for the game; null to play without one.</param>
         /// <param name="cheat">Start with the whole map filled in, for testing it (see <see cref="StoryMap"/>).</param>
         /// <param name="previous">The game played before, which is left first.</param>
-        public void Start(string storyPath, LlamaServer? server, bool cheat = false, GameRunner? previous = null)
+        public void Start(string storyPath, Func<GameSession, IGameAssistant>? createAssistant = null, bool cheat = false,
+            GameRunner? previous = null)
         {
             fillMap = cheat;
             this.storyPath = storyPath;
@@ -184,7 +184,7 @@ namespace ZorkML
                     return;
                 }
 
-                await (server == null ? PlayDirectAsync(storyPath) : PlayWithLlmAsync(storyPath, server));
+                await PlayAsync(createAssistant);
             });
         }
 
@@ -293,70 +293,70 @@ namespace ZorkML
             }
         }
 
-        private async Task PlayDirectAsync(string storyPath)
+        private async Task PlayAsync(Func<GameSession, IGameAssistant>? createAssistant)
         {
             try
             {
                 await using KeptPlace? place = OpenPlace();
+                await using GameSession session = await GameSession.StartAsync(storyPath, createAssistant, place: place);
 
-                GameMap directMap = new() { IsSavedWithGame = true };
+                this.session = session;
 
-                await using ZGame game = await ContinueAsync(place, directMap) ?? await StartAsync(directMap);
-                await using DirectLines lines = new(game, directMap, storyPath);
+                string line = "";
 
-                await foreach (string line in ReadLinesAsync(game, directMap, place))
+                session.Notice += PostNote;
+
+                session.LineRead += fitted =>
                 {
-                    if (await lines.FindPlaceAsync(line) is string destination)
+                    // with an assistant, a spoken line has been told already
+                    if (session.Assistant == null)
                     {
-                        PostWhatIsSent(line, new Shortcuts.Result(line), isKey: false);
+                        PostWhatIsSent(line, fitted);
+                    }
+                };
 
-                        string problem = await lines.WalkAsync(destination, WalkStepAsync);
+                // the player's own line is there already
+                session.CommandExecuted += (command, reply, isTyped) =>
+                {
+                    if (!isTyped)
+                    {
+                        Post(OutputKind.Command, $"> {command}");
+                    }
 
-                        if (problem.Length > 0)
+                    PostGame(session.Game, reply);
+                };
+
+                ShowEarlier(place, session.EarlierTexts);
+
+                if (session.EarlierTexts == null)
+                {
+                    PostGame(session.Game, session.IntroText);
+                }
+
+                if (session.Assistant is IGameAssistant assistant)
+                {
+                    Introduce(assistant, session);
+                }
+
+                await foreach (string next in ReadLinesAsync(session.Game, session.Map, place))
+                {
+                    line = next;
+
+                    // a key press is for the game alone: there's nothing to interpret
+                    if (session.Game.InputMode == ZInputMode.Key)
+                    {
+                        ZText keyReply = await session.SendKeyAsync(line);
+
+                        // a key often just moves on to the next wait, printing nothing
+                        if (keyReply.Text.Trim().Length > 0)
                         {
-                            Post(OutputKind.Info, $"({problem})", problem);
+                            PostGame(session.Game, keyReply);
                         }
 
                         continue;
                     }
 
-                    Shortcuts.Result fitted = await lines.FitAsync(line);
-
-                    PostWhatIsSent(line, fitted, game.InputMode == ZInputMode.Key);
-
-                    if (fitted.Command is not string command)
-                    {
-                        Post(OutputKind.Info, $"({fitted.Message})", fitted.Message);
-
-                        continue;
-                    }
-
-                    // the player's own line is there already
-                    if (fitted.IsOther)
-                    {
-                        Post(OutputKind.Command, $"> {command}");
-                    }
-
-                    await SendAsync(command);
-                }
-
-                async Task WalkStepAsync(string command)
-                {
-                    Post(OutputKind.Command, $"> {command}");
-
-                    await SendAsync(command);
-                }
-
-                async Task SendAsync(string command)
-                {
-                    bool isKey = game.InputMode == ZInputMode.Key;
-                    ZLocation? before = game.Location;
-
-                    ZText reply = await game.SendAsync(command);
-
-                    await lines.RecordAsync(before, command, reply.Text, isKey);
-
-                    PostGame(game, reply);
+                    PostReply(session, await session.RespondAsync(line));
                 }
             }
             catch (Exception ex)
@@ -369,14 +369,28 @@ namespace ZorkML
             }
         }
 
+        private void Introduce(IGameAssistant assistant, GameSession session)
+        {
+            assistant.FileProblem += message => Post(OutputKind.Info, $"({message})");
+            assistant.Notice += message => Post(OutputKind.Info, $"\n({message})", speechText.Format(message));
+
+            string model = assistant.Name is string name
+                ? $"Playing with {name}. Start a line with ! to send it straight to the game."
+                : "There's no language model to answer questions, so everything goes straight to the game. You can download one in the settings.";
+
+            Post(OutputKind.Info, $"\n{model}\nTranscript: {session.LogPath}");
+
+            PostReply(session, assistant.OfferRecap());
+        }
+
         /// <summary>Tells a developer about a line that was spoken, or that's sent in other words.</summary>
-        private void PostWhatIsSent(string line, Shortcuts.Result fitted, bool isKey)
+        private void PostWhatIsSent(string line, Shortcuts.Result fitted)
         {
             (string Note, string Line)? said = spoken;
 
             spoken = null;
 
-            bool isOther = !isKey && fitted.Command != null && fitted.Command != (said?.Line ?? line);
+            bool isOther = fitted.Command != null && fitted.Command != (said?.Line ?? line);
 
             if (said != null)
             {
@@ -388,46 +402,8 @@ namespace ZorkML
             }
         }
 
-        private async Task<ZGame> StartAsync(GameMap newMap)
-        {
-            ZGame game = new(storyPath);
-
-            try
-            {
-                ZText introText = await game.StartAsync();
-
-                PostGame(game, introText);
-
-                await using (ShadowGame shadow = new(storyPath))
-                {
-                    await shadow.LocateAsync(game);
-                }
-
-                // the opening text normally describes the starting room, as a look would
-                newMap.Record(null, "look", game.Location, introText.Text);
-
-                return game;
-            }
-            catch
-            {
-                await game.DisposeAsync();
-
-                throw;
-            }
-        }
-
         /// <summary>Where the player's place is kept. Null if it isn't: a map that's filled in never ends up in a game played for real.</summary>
         private KeptPlace? OpenPlace() => fillMap ? null : new KeptPlace(storyPath);
-
-        /// <summary>Starts the game where the player left it. Null if there's no such place, or if that fails.</summary>
-        private async Task<ZGame?> ContinueAsync(KeptPlace? place, GameMap newMap)
-        {
-            KeptGame? kept = place == null ? null : await place.ContinueAsync(newMap);
-
-            ShowEarlier(place, kept?.Texts);
-
-            return kept?.Game;
-        }
 
         /// <summary>Has the screen show the text from before, or a note if the player's place is there but couldn't be read.</summary>
         private void ShowEarlier(KeptPlace? place, IReadOnlyList<KeptText>? kept)
@@ -466,78 +442,11 @@ namespace ZorkML
 
             try
             {
-                await place.KeepAsync(game, playedMap, kept, session?.Agent.KeepHistory());
+                await place.KeepAsync(game, playedMap, kept, session?.Assistant?.KeepMemory());
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Post(OutputKind.Info, $"(Your place in the game couldn't be kept: {ex.Message})");
-            }
-        }
-
-        private async Task PlayWithLlmAsync(string storyPath, LlamaServer server)
-        {
-            try
-            {
-                await using KeptPlace? place = OpenPlace();
-                await using GameSession session = await GameSession.StartAsync(storyPath, server, place: place);
-
-                this.session = session;
-
-                session.Agent.FileProblem += message => Post(OutputKind.Info, $"({message})");
-                session.Agent.Notice += message => Post(OutputKind.Info, $"\n({message})", speechText.Format(message));
-
-                // the player's own line is shown already; only a suggestion they accepted is new
-                session.Agent.CommandExecuted += (command, reply, asTyped) =>
-                {
-                    if (!asTyped)
-                    {
-                        Post(OutputKind.Command, $"> {command}");
-                    }
-
-                    PostGame(session.Game, reply);
-                };
-
-                ShowEarlier(place, session.EarlierTexts);
-
-                if (session.EarlierTexts == null)
-                {
-                    PostGame(session.Game, session.IntroText);
-                }
-
-                string model = session.ModelName is string name
-                    ? $"Playing with {name}. Start a line with ! to send it straight to the game."
-                    : "There's no language model to answer questions, so everything goes straight to the game. You can download one in the settings.";
-
-                Post(OutputKind.Info, $"\n{model}\nTranscript: {session.LogPath}");
-
-                PostReply(session, session.Agent.OfferRecap());
-
-                await foreach (string line in ReadLinesAsync(session.Game, session.Agent.Map, place))
-                {
-                    // a key press is for the game alone: there's nothing for the model to interpret
-                    if (session.Game.InputMode == ZInputMode.Key)
-                    {
-                        ZText keyReply = await session.Agent.SendKeyAsync(line);
-
-                        // a key often just moves on to the next wait, printing nothing
-                        if (keyReply.Text.Trim().Length > 0)
-                        {
-                            PostGame(session.Game, keyReply);
-                        }
-
-                        continue;
-                    }
-
-                    PostReply(session, await session.RespondAsync(line));
-                }
-            }
-            catch (Exception ex)
-            {
-                Post(OutputKind.Error, ex.Message);
-            }
-            finally
-            {
-                await FinishAsync();
             }
         }
 
@@ -643,9 +552,9 @@ namespace ZorkML
             }
 
             // the names from before, which the player still knows
-            if (game.WasRestored && session != null)
+            if (game.WasRestored && session?.Assistant is IGameAssistant assistant)
             {
-                foreach (string earlier in session.Agent.HistoryTexts)
+                foreach (string earlier in assistant.Texts)
                 {
                     interpreter.Add(earlier);
                 }
@@ -667,10 +576,10 @@ namespace ZorkML
                 return null;
             }
 
-            SpokenLine line = await interpreter.InterpretAsync(said.Text, session?.Agent.IsOfferOpen == true);
+            SpokenLine line = await interpreter.InterpretAsync(said.Text, session?.Assistant?.IsOfferOpen == true);
 
             // also what was rejected: it's the only way to find out later what goes wrong
-            session?.Agent.Log($"HEARD: {said.Text} ({line.Kind}{(said.IsOverVoice ? ", over the voice" : "")})");
+            session?.Log($"HEARD: {said.Text} ({line.Kind}{(said.IsOverVoice ? ", over the voice" : "")})");
 
             string details = said.Details.Length > 0 ? $" {said.Details}" : "";
             string note = $"heard \"{said.Text}\"{details}{(said.IsOverVoice ? ", over the voice" : "")} → ";
@@ -717,7 +626,7 @@ namespace ZorkML
 
             note += $"{line.Kind.ToString().ToLowerInvariant()} \"{line.Text}\"{reason}";
 
-            if (session != null)
+            if (session?.Assistant != null)
             {
                 PostForDeveloper(note);
             }
@@ -727,7 +636,7 @@ namespace ZorkML
             }
 
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
-            return line.Kind == SpokenKind.Incomplete && session != null ? "!" + line.Text : GameSaves.WithoutAsking(line.Text);
+            return line.Kind == SpokenKind.Incomplete && session?.Assistant != null ? "!" + line.Text : GameSaves.WithoutAsking(line.Text);
         }
 
         private async Task FinishAsync()
@@ -756,12 +665,22 @@ namespace ZorkML
             PostSpoken(OutputKind.Game, text);
         }
 
-        /// <summary>Posts what the model has to say, if it's anything.</summary>
+        /// <summary>Posts a note of our own, such as why "goto" stopped. It can be repeated.</summary>
+        private void PostNote(string message)
+        {
+            string speech = speechText.Format(message);
+
+            lastSaid = $"{lastSaid}\n{speech}".Trim();
+
+            Post(OutputKind.Info, $"({message})", speech);
+        }
+
+        /// <summary>Posts what the assistant has to say, if it's anything.</summary>
         private void PostReply(GameSession session, string reply)
         {
             if (!string.IsNullOrWhiteSpace(reply))
             {
-                PostSpoken(OutputKind.Reply, ZText.Plain(reply), session.Agent.IsOfferOpen ? GameAgent.OfferHint : "");
+                PostSpoken(OutputKind.Reply, ZText.Plain(reply), session.Assistant?.IsOfferOpen == true ? GameSession.OfferHint : "");
             }
         }
 

@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-namespace ZorkML
+namespace ZorkML.GameAssistant
 {
     /// <summary>
     /// What the model knows of a game so far, as it's kept in the game's save file.
@@ -59,9 +59,24 @@ namespace ZorkML
             [.. turns.Where(turn => !turn.Any(message => message.ByModel))
                      .Select(turn => turn.Select(message => message.ToChatMessage()).ToList())];
 
+        /// <summary>The history from <see cref="ToBytes"/>. Null if there's none, or if it's from a later version or can't be read.</summary>
+        public static SavedHistory? From(byte[]? json)
+        {
+            try
+            {
+                return json != null && JsonSerializer.Deserialize<SavedHistory>(json) is { Format: <= CurrentFormat } history ? history : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        public byte[] ToBytes() => JsonSerializer.SerializeToUtf8Bytes(this);
+
         /// <summary>Puts the history in a save file.</summary>
         public void Write(string savePath) =>
-            SaveFile.WriteSection(savePath, SaveFile.HistorySection, JsonSerializer.SerializeToUtf8Bytes(this));
+            SaveFile.WriteSection(savePath, SaveFile.HistorySection, ToBytes());
     }
 
     /// <param name="ByModel">Whether the model said it, rather than the player or the game.</param>

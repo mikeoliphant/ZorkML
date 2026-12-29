@@ -1,5 +1,4 @@
 using UILayout;
-using ZorkML.LanguageModel;
 
 namespace ZorkML.UI
 {
@@ -7,9 +6,9 @@ namespace ZorkML.UI
     /// The game that's played on this device, if there is one: starts it, leaves it for another, goes on with the last one, and adds
     /// games to the games folder. The same for every app; what a game looks like on the screen is up to the app (<see cref="Started"/>).
     /// </summary>
-    /// <param name="server">Runs the language model. Null to play without one.</param>
+    /// <param name="createAssistant">Makes the assistant for a game. Null to play without one.</param>
     /// <param name="fillsMap">Start with the whole map filled in, for testing it (see <see cref="StoryMap"/>).</param>
-    public class LocalGame(AppSettings settings, GameLibrary library, LlamaServer? server = null, bool fillsMap = false)
+    public class LocalGame(AppSettings settings, GameLibrary library, Func<GameSession, IGameAssistant>? createAssistant = null, bool fillsMap = false)
     {
         private readonly IfdbClient ifdb = new();
 
@@ -39,7 +38,7 @@ namespace ZorkML.UI
             StoryPath = storyPath;
 
             Runner = new GameRunner();
-            Runner.Start(storyPath, server, fillsMap, previous);
+            Runner.Start(storyPath, createAssistant, fillsMap, previous);
 
             if (settings.LastGame != storyPath || settings.IsFromPC)
             {

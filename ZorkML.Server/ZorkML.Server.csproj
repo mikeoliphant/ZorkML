@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
+    <ProjectReference Include="..\ZorkML.GameAssistant\ZorkML.GameAssistant.csproj" />
     <ProjectReference Include="..\ZorkML.Remote\ZorkML.Remote.csproj" />
     <ProjectReference Include="..\ZorkML.Narration.AudioCpp\ZorkML.Narration.AudioCpp.csproj" />
     <ProjectReference Include="..\ZorkML.Recognition.Whisper\ZorkML.Recognition.Whisper.csproj" />

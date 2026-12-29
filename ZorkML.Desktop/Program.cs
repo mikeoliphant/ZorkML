@@ -1,4 +1,5 @@
 using UILayout;
+using ZorkML.GameAssistant;
 using ZorkML.LanguageModel;
 using ZorkML.UI;
 
@@ -51,13 +52,14 @@ namespace ZorkML.Desktop
             using LlamaServer server = new(() => store.Find(ModelKind.LanguageModel));
 
             LlamaServer? usedServer = commandLine.Has("--direct") ? null : server;
+            Func<GameSession, IGameAssistant>? createAssistant = usedServer == null ? null : Assistant.With(usedServer);
 
             DesktopPlatform platform = new(layout, settings, voice, store, downloads, usedServer)
             {
                 GameChanged = game => window.Title = game != null ? $"ZorkML - {game}" : "ZorkML",
             };
 
-            Run(window, layout, platform, settings, new LocalGame(settings, library, usedServer, commandLine.Has("--cheat")), commandLine,
+            Run(window, layout, platform, settings, new LocalGame(settings, library, createAssistant, commandLine.Has("--cheat")), commandLine,
                 problem);
         }
 

@@ -1,7 +1,7 @@
 using System.Text;
 using Microsoft.Extensions.AI;
 
-namespace ZorkML
+namespace ZorkML.GameAssistant
 {
     /// <summary>
     /// Has the model tell the oldest part of a game's history as a short story, to take that part's place.

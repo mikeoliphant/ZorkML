@@ -1,4 +1,3 @@
-using ZorkML.LanguageModel;
 using ZorkML.Remote;
 using ZorkML.Narration;
 using ZorkML.Recognition;
@@ -22,6 +21,9 @@ namespace ZorkML.Server
         // what the game printed for the line being handled
         private ZText printed = ZText.Empty;
 
+        // why nothing came of the line, if it wasn't the game or the assistant that said so
+        private string note = "";
+
         private ZText lastSaid;
         private bool hasBegun;
 
@@ -30,7 +32,7 @@ namespace ZorkML.Server
             this.session = session;
             this.recognizer = recognizer;
 
-            interpreter = new LineInterpreter(session.Game, session.Agent.Map, storyPath, recognizer.IsUsualWord, recognizer.UsesCurrentWords);
+            interpreter = new LineInterpreter(session.Game, session.Map, storyPath, recognizer.IsUsualWord, recognizer.UsesCurrentWords);
             interpreter.Add(session.IntroText.Text);
 
             lastSaid = session.IntroText;
@@ -39,15 +41,20 @@ namespace ZorkML.Server
             Displays.ShowMap(Map);
             Displays.ShowUpperWindow(UpperWindow);
 
-            session.Agent.CommandExecuted += (_, reply, _) =>
+            session.CommandExecuted += (_, reply, _) =>
             {
                 printed = printed.Append(reply.Trim()).Append("\n");
 
                 // for each: a line can have commands for several rooms
                 NoteRoom();
             };
-            session.Agent.Notice += message => _ = TellAsync(message);
-            session.Agent.FileProblem += message => _ = TellAsync(message);
+            session.Notice += message => note = message;
+
+            if (session.Assistant is IGameAssistant assistant)
+            {
+                assistant.Notice += message => _ = TellAsync(message);
+                assistant.FileProblem += message => _ = TellAsync(message);
+            }
         }
 
         /// <summary>The clients that only show the game.</summary>
@@ -61,16 +68,16 @@ namespace ZorkML.Server
         /// <summary>Whether the game waits for a single key, and not for a line.</summary>
         public bool WantsKey => session.Game.InputMode == ZInputMode.Key;
 
-        public string LogPath => session.LogPath;
+        public string? LogPath => session.LogPath;
 
         // the status line, and what else the game shows at the top
         private string UpperWindow => string.Join("\n", session.Game.UpperWindow);
 
-        private MapSnapshot Map => session.Agent.Map.Snapshot(session.Game.Location);
+        private MapSnapshot Map => session.Map.Snapshot(session.Game.Location);
 
-        public static async Task<VoiceGame> StartAsync(string storyPath, LlamaServer server, IRecognizer recognizer)
+        public static async Task<VoiceGame> StartAsync(string storyPath, Func<GameSession, IGameAssistant> createAssistant, IRecognizer recognizer)
         {
-            GameSession session = await GameSession.StartAsync(storyPath, server);
+            GameSession session = await GameSession.StartAsync(storyPath, createAssistant);
 
             return new VoiceGame(session, storyPath, recognizer);
         }
@@ -110,7 +117,7 @@ namespace ZorkML.Server
         {
             string heard = await recognizer.RecognizeAsync(utterance.Samples, await interpreter.GetHintsAsync());
 
-            return (heard, await interpreter.InterpretAsync(heard, session.Agent.IsOfferOpen));
+            return (heard, await interpreter.InterpretAsync(heard, session.Assistant?.IsOfferOpen == true));
         }
 
         /// <summary>Notes something that was heard, also if it's ignored: it's the only way to find out later what goes wrong.</summary>
@@ -123,7 +130,7 @@ namespace ZorkML.Server
 
             string overVoice = utterance.WhileSpeaking ? $", over the voice, level {utterance.Level:0.0000}" : "";
 
-            session.Agent.Log($"HEARD: {heard} ({line.Kind}{overVoice}{ignored})");
+            session.Log($"HEARD: {heard} ({line.Kind}{overVoice}{ignored})");
         }
 
         /// <summary>Handles a line that was spoken. The answer is still being read after this.</summary>
@@ -165,7 +172,7 @@ namespace ZorkML.Server
             if (session.Game.WasRestored)
             {
                 // the names from before, which the player still knows
-                foreach (string earlier in session.Agent.HistoryTexts)
+                foreach (string earlier in session.Assistant?.Texts ?? [])
                 {
                     interpreter.Add(earlier);
                 }
@@ -234,7 +241,7 @@ namespace ZorkML.Server
 
         private async Task<string> PressKeyAsync(string key)
         {
-            printed = await session.Agent.SendKeyAsync(key);
+            printed = await session.SendKeyAsync(key);
 
             return "";
         }
@@ -243,7 +250,11 @@ namespace ZorkML.Server
         {
             try
             {
-                return await session.RespondAsync(input);
+                note = "";
+
+                string reply = await session.RespondAsync(input);
+
+                return $"{note}\n{reply}".Trim();
             }
             catch (HttpRequestException ex)
             {

@@ -95,12 +95,12 @@ namespace ZorkML
                     : new SpokenLine(SpokenKind.Rejected, line) { Note = "nothing was asked" };
             }
 
-            if (GameAgent.IsSummaryRequest(line))
+            if (AssistantRequest.IsSummary(line))
             {
                 return new SpokenLine(SpokenKind.Summary, line);
             }
 
-            if (GameAgent.IsQuestion(line))
+            if (AssistantRequest.IsQuestion(line))
             {
                 return new SpokenLine(SpokenKind.Question, line + "?");
             }

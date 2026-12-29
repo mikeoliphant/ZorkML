@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using ZorkML.GameAssistant;
 using ZorkML.LanguageModel;
 using ZorkML.Narration.AudioCpp;
 using ZorkML.Recognition.Whisper;
@@ -87,7 +88,7 @@ namespace ZorkML.Server
             using WhisperRecognizer recognizer = new(whisperPath);
             using SwitchableVoice voice = new();
             using LlamaServer server = new(() => models.Find(ModelKind.LanguageModel));
-            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, server, recognizer);
+            await using VoiceGame game = await VoiceGame.StartAsync(storyPath, Assistant.With(server), recognizer);
 
             Console.WriteLine($"Waiting for the phone. Address: {string.Join(" or ", LocalAddresses())}" +
                               (port == VoiceProtocol.DefaultPort ? "" : $", port {port}"));

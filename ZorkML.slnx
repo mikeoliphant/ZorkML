@@ -14,6 +14,7 @@
   </Project>
   <Project Path="ZorkML.ConsoleApp/ZorkML.ConsoleApp.csproj" />
   <Project Path="ZorkML.Desktop/ZorkML.Desktop.csproj" />
+  <Project Path="ZorkML.GameAssistant/ZorkML.GameAssistant.csproj" />
   <Project Path="ZorkML.LanguageModel/ZorkML.LanguageModel.csproj" />
   <Project Path="ZorkML.Narration/ZorkML.Narration.csproj" />
   <Project Path="ZorkML.Narration.AudioCpp/ZorkML.Narration.AudioCpp.csproj" />

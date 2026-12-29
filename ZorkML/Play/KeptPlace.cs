@@ -7,7 +7,7 @@ namespace ZorkML
     /// ended without a warning, as a phone's can. It's apart from the player's own saves (<see cref="GameSaves"/>).
     /// </summary>
     /// <remarks>
-    /// The file is a save like any other, with the text on the screen in it too, and what the model remembers. The game makes it with its own SAVE command, but
+    /// The file is a save like any other, with the text on the screen in it too, and what the assistant remembers. The game makes it with its own SAVE command, but
     /// in a copy (<see cref="ShadowGame"/>), so that nothing shows of it. Where that can't be done, such as in a menu, the file
     /// from before that stays.
     /// </remarks>
@@ -30,11 +30,11 @@ namespace ZorkML
 
         /// <summary>Keeps the place. The game must be waiting for input.</summary>
         /// <param name="texts">What was printed and entered so far.</param>
-        /// <param name="history">What the model remembers; null without one.</param>
+        /// <param name="memory">What the assistant remembers (<see cref="IGameAssistant.KeepMemory"/>); null without one.</param>
         /// <returns>Whether it could be done at this point of the game.</returns>
         /// <exception cref="IOException">The file can't be written.</exception>
         /// <exception cref="UnauthorizedAccessException">The file can't be written.</exception>
-        public async Task<bool> KeepAsync(ZGame game, GameMap map, IReadOnlyList<KeptText> texts, SavedHistory? history = null)
+        public async Task<bool> KeepAsync(ZGame game, GameMap map, IReadOnlyList<KeptText> texts, byte[]? memory = null)
         {
             string newPath = FilePath + ".part";
 
@@ -46,7 +46,11 @@ namespace ZorkML
             Details details = new([.. texts.TakeLast(MaxTexts)], game.KeepRooms(), game.KeepUpperWindow());
 
             map.ToSaved(game.StoryId).Write(newPath);
-            history?.Write(newPath);
+            if (memory != null)
+            {
+                SaveFile.WriteSection(newPath, SaveFile.HistorySection, memory);
+            }
+
             SaveFile.WriteSection(newPath, SaveFile.PlaceSection, JsonSerializer.SerializeToUtf8Bytes(details));
 
             File.Move(newPath, FilePath, overwrite: true);
@@ -75,7 +79,7 @@ namespace ZorkML
                     game.RestoreRooms(details.Rooms);
                     game.RestoreUpperWindow(details.UpperWindow);
 
-                    SavedHistory? history = SavedHistory.Read(FilePath);
+                    byte[]? memory = SaveFile.ReadSection(FilePath, SaveFile.HistorySection);
 
                     if (SavedMap.Read(FilePath, game.StoryId) is SavedMap saved)
                     {
@@ -90,7 +94,7 @@ namespace ZorkML
                         map.Record(null, "", game.Location, "");
                     }
 
-                    return new KeptGame(game, details.Texts, history, DateTime.UtcNow - File.GetLastWriteTimeUtc(FilePath));
+                    return new KeptGame(game, details.Texts, memory, DateTime.UtcNow - File.GetLastWriteTimeUtc(FilePath));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -129,9 +133,9 @@ namespace ZorkML
 
     /// <summary>A game that goes on from the player's place (<see cref="KeptPlace"/>).</summary>
     /// <param name="Texts">What was printed and entered up to there.</param>
-    /// <param name="History">What the model remembers. Null if the game was played without one.</param>
+    /// <param name="Memory">What the assistant remembers. Null if the game was played without one.</param>
     /// <param name="Age">How long ago the player entered the last line.</param>
-    public record KeptGame(ZGame Game, IReadOnlyList<KeptText> Texts, SavedHistory? History, TimeSpan Age);
+    public record KeptGame(ZGame Game, IReadOnlyList<KeptText> Texts, byte[]? Memory, TimeSpan Age);
 
     /// <summary>A piece of text that was on the screen.</summary>
     /// <param name="Kind">What kind of text it is, for whoever shows it.</param>

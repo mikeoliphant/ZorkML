@@ -1,4 +1,5 @@
 ﻿using ZorkML;
+using ZorkML.GameAssistant;
 using ZorkML.LanguageModel;
 
 namespace ZorkML.ConsoleApp
@@ -51,24 +52,27 @@ namespace ZorkML.ConsoleApp
         /// </summary>
         static async Task PlayDirectAsync(string storyPath)
         {
-            await using ZGame game = new(storyPath);
+            await using GameSession session = await GameSession.StartAsync(storyPath);
 
-            ZText intro = await game.StartAsync();
+            session.Notice += message => WriteColored($"({message})", ConsoleColor.DarkGray);
 
-            WriteGameText(intro);
-
-            // it isn't shown here, but "goto" needs it
-            GameMap map = new();
-
-            await using DirectLines lines = new(game, map, storyPath);
-
-            await lines.LocateAsync();
-
-            map.Record(null, "look", game.Location, intro.Text);
-
-            while (!game.IsFinished)
+            session.CommandExecuted += (command, reply, isTyped) =>
             {
-                Console.Write(game.InputMode == ZInputMode.Key ? "[key] " : "> ");
+                if (!isTyped)
+                {
+                    WriteColored($"> {command}", ConsoleColor.DarkGray);
+                }
+
+                WriteGameText(reply);
+            };
+
+            WriteGameText(session.IntroText);
+
+            while (!session.Game.IsFinished)
+            {
+                bool wantsKey = session.Game.InputMode == ZInputMode.Key;
+
+                Console.Write(wantsKey ? "[key] " : "> ");
                 string? line = Console.ReadLine();
 
                 if (line == null)
@@ -76,52 +80,14 @@ namespace ZorkML.ConsoleApp
                     break;
                 }
 
-                if (await lines.FindPlaceAsync(line) is string place)
+                if (wantsKey)
                 {
-                    string problem = await lines.WalkAsync(place, WalkStepAsync);
-
-                    if (problem.Length > 0)
-                    {
-                        WriteColored($"({problem})", ConsoleColor.DarkGray);
-                    }
-
-                    continue;
+                    WriteGameText(await session.SendKeyAsync(line));
                 }
-
-                Shortcuts.Result fitted = await lines.FitAsync(line);
-
-                if (fitted.Command is not string command)
+                else
                 {
-                    WriteColored($"({fitted.Message})", ConsoleColor.DarkGray);
-
-                    continue;
+                    await session.RespondAsync(line);
                 }
-
-                if (fitted.IsOther)
-                {
-                    WriteColored($"> {command}", ConsoleColor.DarkGray);
-                }
-
-                await SendAsync(command);
-            }
-
-            async Task WalkStepAsync(string command)
-            {
-                WriteColored($"> {command}", ConsoleColor.DarkGray);
-
-                await SendAsync(command);
-            }
-
-            async Task SendAsync(string command)
-            {
-                bool isKey = game.InputMode == ZInputMode.Key;
-                ZLocation? before = game.Location;
-
-                ZText reply = await game.SendAsync(command);
-
-                await lines.RecordAsync(before, command, reply.Text, isKey);
-
-                WriteGameText(reply);
             }
         }
 
@@ -131,10 +97,10 @@ namespace ZorkML.ConsoleApp
         /// </summary>
         static async Task PlayWithLlmAsync(string storyPath, LlamaServer server)
         {
-            await using GameSession session = await GameSession.StartAsync(storyPath, server);
+            await using GameSession session = await GameSession.StartAsync(storyPath, Assistant.With(server));
 
             // the player's own line is already on screen; only a suggestion they accepted is shown
-            session.Agent.CommandExecuted += (command, reply, asTyped) =>
+            session.CommandExecuted += (command, reply, asTyped) =>
             {
                 if (!asTyped)
                 {
@@ -145,12 +111,13 @@ namespace ZorkML.ConsoleApp
                 Console.WriteLine();
             };
 
-            session.Agent.Notice += message => WriteColored($"({message})\n", ConsoleColor.DarkGray);
+            session.Notice += message => WriteColored($"({message})\n", ConsoleColor.DarkGray);
+            session.Assistant!.Notice += message => WriteColored($"({message})\n", ConsoleColor.DarkGray);
 
             WriteGameText(session.IntroText);
             Console.WriteLine();
 
-            string model = session.ModelName is string name
+            string model = session.Assistant.Name is string name
                 ? $"Playing with {name}. Start a line with ! to send it straight to the game."
                 : "There's no language model to answer questions, so everything goes straight to the game. You can download one " +
                   "in the settings of ZorkML's window.";
@@ -188,7 +155,7 @@ namespace ZorkML.ConsoleApp
 
                 if (!string.IsNullOrWhiteSpace(reply))
                 {
-                    string hint = session.Agent.IsOfferOpen ? GameAgent.OfferHint : "";
+                    string hint = session.Assistant.IsOfferOpen ? GameSession.OfferHint : "";
 
                     WriteColored($"Assistant: {reply}{hint}\n", ConsoleColor.Yellow);
                 }
