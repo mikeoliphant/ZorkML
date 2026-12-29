@@ -65,6 +65,12 @@ namespace ZorkML
         // what the game printed whenever the player came into a room or looked at it, line by line
         private readonly Dictionary<ushort, HashSet<string>> knownLines = [];
 
+        // the directions that the description of a room mentions and that led somewhere when they were tried out
+        private readonly Dictionary<ushort, HashSet<string>> mentionedExits = [];
+
+        // the room whose description the game has shown since its exits were last tried out
+        private ushort? shownRoom;
+
         // for rooms that look like one found earlier: that one, which is drawn for all of them
         private readonly Dictionary<ushort, ushort> drawnAs = [];
 
@@ -193,7 +199,8 @@ namespace ZorkML
                     MapStep? place = isDrawn ? new MapStep(grid[room].X, grid[room].Y) : null;
 
                     rooms.Add(new SavedRoom(room, name, descriptions.GetValueOrDefault(room), openings.GetValueOrDefault(room),
-                        isDrawn ? null : DrawnAs(room), lookalikes.Contains(room), place, grid.PinnedTo(room)?.ToList(), knownLines.GetValueOrDefault(room)?.ToList()));
+                        isDrawn ? null : DrawnAs(room), lookalikes.Contains(room), place, grid.PinnedTo(room)?.ToList(), knownLines.GetValueOrDefault(room)?.ToList(),
+                        mentionedExits.GetValueOrDefault(room)?.ToList()));
                 }
 
                 List<SavedExit> ways = [.. exits.SelectMany(room => room.Value.Select(way => new SavedExit(room.Key, way.Key,
@@ -211,6 +218,7 @@ namespace ZorkML
                 names.Clear();
                 descriptions.Clear();
                 openings.Clear();
+                mentionedExits.Clear();
                 knownLines.Clear();
                 drawnAs.Clear();
                 lookalikes.Clear();
@@ -229,6 +237,11 @@ namespace ZorkML
                     if (room.Opening != null)
                     {
                         openings[room.Id] = room.Opening;
+                    }
+
+                    if (room.MentionedExits != null)
+                    {
+                        mentionedExits[room.Id] = [.. room.MentionedExits];
                     }
 
                     // older maps have only the description
@@ -373,6 +386,12 @@ namespace ZorkML
 
             NoteName(after);
 
+            // also when the player has just lit a lamp
+            if (before?.Id != after.Id || IsLook(command) || HeadingLine(after.Name, gameReply.Split('\n')) >= 0)
+            {
+                shownRoom = after.Id;
+            }
+
             if (before?.Id != after.Id || IsLook(command))
             {
                 NoteLines(after.Id, gameReply);
@@ -495,6 +514,39 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// Whether the exits of a room should be tried out (<see cref="NoteExits"/>): they haven't been yet, or the game has described the
+        /// room again, and they can have changed.
+        /// </summary>
+        public bool NeedsExits(ZLocation room)
+        {
+            lock (sync)
+            {
+                return names.ContainsKey(room.Id) && (shownRoom == room.Id || !mentionedExits.ContainsKey(room.Id));
+            }
+        }
+
+        /// <summary>Notes what came of trying out the exits of a room.</summary>
+        /// <param name="mentioned">The directions that its description mentions now.</param>
+        /// <param name="working">Those of them that lead somewhere.</param>
+        public void NoteExits(ZLocation room, IReadOnlyCollection<string> mentioned, IReadOnlyCollection<string> working)
+        {
+            lock (sync)
+            {
+                shownRoom = null;
+
+                if (!mentionedExits.TryGetValue(room.Id, out HashSet<string>? known))
+                {
+                    known = [];
+                    mentionedExits[room.Id] = known;
+                }
+
+                // the player still knows of those that aren't mentioned any more, as in the dark
+                known.ExceptWith(mentioned);
+                known.UnionWith(working);
+            }
+        }
+
+        /// <summary>
         /// The rooms the player has been in and the ways they've taken, as they are now. Guessed ways back aren't included.
         /// Can be called from any thread, as can <see cref="MoveRoom"/> and <see cref="UnpinRoom"/>.
         /// </summary>
@@ -554,7 +606,33 @@ namespace ZorkML
             // a location the map hasn't seen yet isn't on it
             ushort? currentRoom = (current != null && names.ContainsKey(current.Id)) ? DrawnAs(current.Id) : null;
 
-            return new MapSnapshot(currentRoom, rooms, FindPaths());
+            return new MapSnapshot(currentRoom, rooms, FindPaths(), FindOpenExits());
+        }
+
+        /// <summary>
+        /// The mentioned exits that the player hasn't taken. One that leads to a room that looks the same counts as not taken: there's
+        /// no path for it.
+        /// </summary>
+        private List<MapExit> FindOpenExits()
+        {
+            List<MapExit> open = [];
+
+            foreach (IGrouping<ushort, ushort> drawn in mentionedExits.Keys.GroupBy(DrawnAs))
+            {
+                ushort room = drawn.Key;
+
+                HashSet<string> taken = [.. exits.Where(other => DrawnAs(other.Key) == room)
+                                                 .SelectMany(other => other.Value)
+                                                 .Where(way => !way.Value.Inferred && DrawnAs(way.Value.Destination) != room)
+                                                 .Select(way => way.Key)];
+
+                foreach (string way in drawn.SelectMany(member => mentionedExits[member]).Distinct().Where(way => !taken.Contains(way)))
+                {
+                    open.Add(new MapExit(room, SideOf(way), IsUp: way == "up"));
+                }
+            }
+
+            return open;
         }
 
         /// <summary>
@@ -859,7 +937,7 @@ namespace ZorkML
         /// <summary>
         /// The short form of a direction ("southwest" → "sw"), or the direction itself if it has none ("in").
         /// </summary>
-        private static string Abbreviate(string direction) =>
+        internal static string Abbreviate(string direction) =>
             Directions.FirstOrDefault(entry => entry.Value == direction && entry.Key.Length < direction.Length).Key
             ?? direction;
     }

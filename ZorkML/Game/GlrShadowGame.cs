@@ -75,6 +75,31 @@ namespace ZorkML
             }
         }
 
+        public async Task FindExitsAsync(IGame game, GameMap map)
+        {
+            if (game.Location is not ZLocation room || !map.NeedsExits(room) || !await IsAtCommandPromptAsync(game))
+            {
+                return;
+            }
+
+            try
+            {
+                GlrGame player = (GlrGame)game;
+                GlrGame shadow = copy ??= player.Copy();
+
+                shadow.SetTo(player.Capture(), player.KeepRooms());
+
+                ZText description = await shadow.SendAsync("look");
+
+                await ShadowGame.FindExitsAsync(game, map, room, description.Text, MovesFrom(player));
+            }
+            catch (Exception)
+            {
+                // then the map doesn't show any
+                copy = null;
+            }
+        }
+
         /// <summary>Tries out lines, each from where the game is now. It returns the copy, after the line.</summary>
         private Func<string, KeptRooms, Task<IGame?>> MovesFrom(GlrGame game)
         {

@@ -336,6 +336,50 @@ namespace ZorkML
             map.LinkBack(way, null);
         }
 
+        public async Task FindExitsAsync(IGame game, GameMap map)
+        {
+            if (game.Location is not ZLocation room || !map.NeedsExits(room) || await AskAsync(game, "look") is not string description)
+            {
+                return;
+            }
+
+            try
+            {
+                await FindExitsAsync(game, map, room, description, async (line, known) => await TryMoveAsync((ZGame)game, line, known));
+            }
+            catch (Exception)
+            {
+                // then the map doesn't show any
+                await DiscardCopyAsync();
+            }
+        }
+
+        /// <summary>Tries out the directions that a room's description mentions, and puts those that lead somewhere on the map.</summary>
+        /// <param name="tryMoveAsync">As for <see cref="FindRoomAsync"/>.</param>
+        internal static async Task FindExitsAsync(IGame game, GameMap map, ZLocation room, string description,
+            Func<string, KeptRooms, Task<IGame?>> tryMoveAsync)
+        {
+            KeptRooms known = game.KeepRooms();
+            HashSet<string> mentioned = ExitWords.FindIn(description);
+            List<string> working = [];
+
+            foreach (string direction in mentioned)
+            {
+                if (await tryMoveAsync(GameMap.Abbreviate(direction), known) is not IGame moved)
+                {
+                    return;
+                }
+
+                // not one that ends the game
+                if (moved.InputMode == ZInputMode.Line && moved.Location is ZLocation other && other.Id != room.Id)
+                {
+                    working.Add(direction);
+                }
+            }
+
+            map.NoteExits(room, mentioned, working);
+        }
+
         /// <summary>The copy, after a line for which it knows as much about the rooms as the game. Null if there's no copy.</summary>
         private async Task<ZGame?> TryMoveAsync(ZGame game, string line, KeptRooms rooms)
         {

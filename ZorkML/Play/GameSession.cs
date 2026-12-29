@@ -318,6 +318,23 @@ namespace ZorkML
             return WithEnd(reply);
         }
 
+        /// <summary>
+        /// Puts the ways out of the player's room on the map, if they aren't there yet or can have changed. It takes a moment, so it's for
+        /// when the player has the reply already.
+        /// </summary>
+        /// <returns>Whether there was anything to do.</returns>
+        public async Task<bool> FindExitsAsync()
+        {
+            if (Game.IsFinished || Game.Location is not ZLocation room || !Map.NeedsExits(room))
+            {
+                return false;
+            }
+
+            await Shadow.FindExitsAsync(Game, Map);
+
+            return true;
+        }
+
         /// <summary>Sends a command whose reply is all there is to say.</summary>
         /// <param name="isTyped">Whether it's the player's own line (<see cref="CommandExecuted"/>).</param>
         /// <param name="isAnswer">Whether it's an answer to a question of the game's own.</param>

@@ -35,6 +35,15 @@ namespace ZorkML.Remote
                 WriteSide(writer, path.ToSide);
             }
 
+            writer.Write(map.Exits.Count);
+
+            foreach (MapExit exit in map.Exits)
+            {
+                writer.Write(exit.Room);
+                WriteSide(writer, exit.Side);
+                writer.Write(exit.IsUp);
+            }
+
             writer.Flush();
 
             return content.ToArray();
@@ -64,7 +73,17 @@ namespace ZorkML.Remote
                 paths.Add(new MapPath(reader.ReadUInt16(), ReadSide(reader), reader.ReadUInt16(), ReadSide(reader)));
             }
 
-            return new MapSnapshot(hasCurrent ? current : null, rooms, paths);
+            List<MapExit> exits = [];
+
+            // an older server doesn't send any
+            bool hasExits = reader.BaseStream.Position < reader.BaseStream.Length;
+
+            for (int left = hasExits ? reader.ReadInt32() : 0; left > 0; left--)
+            {
+                exits.Add(new MapExit(reader.ReadUInt16(), ReadSide(reader), reader.ReadBoolean()));
+            }
+
+            return new MapSnapshot(hasCurrent ? current : null, rooms, paths, exits);
         }
 
         private static void WriteSide(BinaryWriter writer, MapStep? side)

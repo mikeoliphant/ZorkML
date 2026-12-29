@@ -147,5 +147,11 @@ namespace ZorkML
 
         /// <summary>Finds the way back of a way that the player has just found, for the map.</summary>
         Task LinkBackAsync(IGame game, GameMap map);
+
+        /// <summary>
+        /// Finds the ways out of the player's room, for the map: those that the game's own description mentions, if they lead somewhere
+        /// now. So a secret way stays one, and there are none in the dark.
+        /// </summary>
+        Task FindExitsAsync(IGame game, GameMap map);
     }
 }

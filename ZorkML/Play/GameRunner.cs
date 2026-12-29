@@ -503,7 +503,12 @@ namespace ZorkML
                 UpdateSpeechWords(game);
                 isBusy = false;
 
-                // the player can go on meanwhile
+                // the player can go on during all of this
+                if (await session!.FindExitsAsync())
+                {
+                    UpdateMap();
+                }
+
                 if (place != null && isPlaceNew)
                 {
                     isPlaceNew = false;

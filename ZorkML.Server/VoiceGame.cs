@@ -79,6 +79,8 @@ namespace ZorkML.Server
         {
             GameSession session = await GameSession.StartAsync(storyPath, createAssistant);
 
+            await session.FindExitsAsync();
+
             return new VoiceGame(session, recognizer);
         }
 
@@ -212,6 +214,11 @@ namespace ZorkML.Server
             }
 
             phone?.Read(speechText.Format(text.Text));
+
+            if (await session.FindExitsAsync())
+            {
+                await ShowMapAsync();
+            }
         }
 
         /// <returns>What to answer, besides what the game printed.</returns>

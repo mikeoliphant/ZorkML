@@ -55,14 +55,19 @@ namespace ZorkML
         }
     }
 
+    /// <summary>A way out of a room that its description mentions, and that the player hasn't taken. The map doesn't say where it leads.</summary>
+    /// <param name="Side">The compass direction. Null for up or down.</param>
+    /// <param name="IsUp">Without a compass direction, whether it's up, and not down.</param>
+    public record MapExit(ushort Room, MapStep? Side, bool IsUp = false);
+
     /// <summary>
     /// What a <c>GameMap</c> knows at one moment, for a front end to draw. It doesn't change, so it can be handed to
     /// another thread.
     /// </summary>
     /// <param name="Current">The player's room, or null if it isn't known.</param>
-    public record MapSnapshot(ushort? Current, IReadOnlyList<MapRoom> Rooms, IReadOnlyList<MapPath> Paths)
+    public record MapSnapshot(ushort? Current, IReadOnlyList<MapRoom> Rooms, IReadOnlyList<MapPath> Paths, IReadOnlyList<MapExit> Exits)
     {
-        public static readonly MapSnapshot Empty = new(null, [], []);
+        public static readonly MapSnapshot Empty = new(null, [], [], []);
 
         /// <summary>
         /// The rooms that move when the player moves one: itself, and those connected to the rest of the map only through

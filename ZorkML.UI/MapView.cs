@@ -13,6 +13,7 @@ namespace ZorkML.UI
     /// A line leaves a room on the side the player left by, so it shows the direction even where the rooms' places on the
     /// grid don't match it. Ways that aren't compass directions, such as up or "enter shack", have a dotted line between
     /// the middles of the rooms. Places that look alike share a box, drawn as a stack.
+    /// A short line that ends in nothing is an exit that the player hasn't taken; a small arrow above or below a room is one that goes up or down.
     /// </remarks>
     public class MapView : UIElement
     {
@@ -28,6 +29,14 @@ namespace ZorkML.UI
 
         private const float PathWidth = 2;
         private const float DotSpacing = 6;
+
+        // an exit that hasn't been taken: how far its line goes, across and down
+        private const float ExitLength = 12;
+        private const float DiagonalExitLength = 9;
+
+        // the arrow for one that goes up or down
+        private const int ArrowHeight = 5;
+        private const float ArrowDistance = 4;
 
         // the pin's square in a box's top right corner
         private const float PinSize = 13;
@@ -419,6 +428,11 @@ namespace ZorkML.UI
                 DrawPath(path, offset);
             }
 
+            foreach (MapExit exit in map.Exits)
+            {
+                DrawExit(exit, offset);
+            }
+
             foreach (Box box in boxes.Values.Where(box => !dragged.Contains(box.Room.Id)))
             {
                 DrawBox(box, offset);
@@ -449,6 +463,28 @@ namespace ZorkML.UI
             bool isDotted = path.FromSide == null && path.ToSide == null;
 
             DrawLine(from, to, isDotted ? DotSpacing : 1);
+        }
+
+        /// <summary>Draws the start of a way that the player hasn't taken.</summary>
+        private void DrawExit(MapExit exit, Vector2 offset)
+        {
+            if (exit.Side is not MapStep side)
+            {
+                return;
+            }
+
+            MapRoom room = boxes[exit.Room].Room;
+
+            Vector2 from = DrawnPosition(room, offset) + SideOffset(side);
+            float length = side.IsDiagonal() ? DiagonalExitLength : ExitLength;
+
+            // the rest of a stack is in the way
+            if (room.HasLookalikes && side.X >= 0 && side.Y >= 0)
+            {
+                length += StackDepth * StackStep;
+            }
+
+            DrawLine(from, from + new Vector2(side.X, side.Y) * length, 1);
         }
 
         /// <summary>From the middle of a box to where lines leave it on a side: the middle of an edge, or a corner.</summary>
@@ -519,6 +555,11 @@ namespace ZorkML.UI
                 y += lineHeight;
             }
 
+            foreach (MapExit exit in map.Exits.Where(exit => exit.Room == box.Room.Id && exit.Side == null))
+            {
+                DrawArrow(bounds, exit.IsUp, box.Room.HasLookalikes);
+            }
+
             if (box.Room.IsPinned)
             {
                 DrawPin(bounds);
@@ -537,6 +578,24 @@ namespace ZorkML.UI
             graphics.DrawRectangle(new RectF(x - 2, y, 4, 4), color);
             graphics.DrawRectangle(new RectF(x - 4, y + 4, 8, 2), color);
             graphics.DrawRectangle(new RectF(x - 0.5f, y + 6, 1, 4), color);
+        }
+
+        /// <summary>A small arrow above a box or below it, between where the lines leave.</summary>
+        private static void DrawArrow(RectF box, bool isUp, bool isStack)
+        {
+            GraphicsContext2D graphics = Layout.Current.GraphicsContext;
+            UIColor color = Layout.Current.Theme.MutedText;
+
+            float x = MathF.Round(box.X + box.Width / 4);
+            float top = MathF.Round(box.Y) - ArrowDistance - ArrowHeight;
+            float bottom = MathF.Round(box.Bottom) + ArrowDistance + ArrowHeight - 1 + (isStack ? StackDepth * StackStep : 0);
+
+            for (int i = 0; i < ArrowHeight; i++)
+            {
+                float y = isUp ? top + i : bottom - i;
+
+                graphics.DrawRectangle(new RectF(x - i, y, i * 2 + 1, 1), color);
+            }
         }
 
         private static void DrawOutline(RectF bounds, UIColor color)
