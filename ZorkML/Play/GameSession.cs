@@ -313,6 +313,12 @@ namespace ZorkML
 
             Log($"KEY: {name}\n{reply}");
 
+            // a game can ask for a key to confirm it
+            if (Game.WasRestarted)
+            {
+                Assistant?.Forget();
+            }
+
             Assistant?.NoteKey(name, reply);
 
             return WithEnd(reply);

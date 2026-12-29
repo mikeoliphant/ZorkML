@@ -93,7 +93,7 @@ namespace ZorkML
         public record RouteStep(string Command, ushort Room);
 
         /// <summary>
-        /// Whether the map is saved and restored with the game (<see cref="RecordTurn"/>). Not by default.
+        /// Whether the map is saved, restored and restarted with the game (<see cref="RecordTurn"/>). Not by default.
         /// </summary>
         public bool IsSavedWithGame { get; set; }
 
@@ -109,7 +109,8 @@ namespace ZorkML
 
         /// <summary>
         /// Updates the map after a command was sent to the game. When that saved the game, the map is saved too, and when it
-        /// restored the game, the map goes back to what it was at the save. Without a saved map, it stays as it is.
+        /// restored the game, the map goes back to what it was at the save. Without a saved map, it stays as it is. When the game
+        /// was restarted, the map starts over too.
         /// </summary>
         public void RecordTurn(IGame game, ZLocation? before, string command, string gameReply)
         {
@@ -118,6 +119,11 @@ namespace ZorkML
                 // the room from before the restore may not be on this map
                 Record(null, command, game.Location, gameReply);
 
+                return;
+            }
+
+            if (TryStartOver(game, gameReply))
+            {
                 return;
             }
 
@@ -135,10 +141,33 @@ namespace ZorkML
         /// </summary>
         public void RecordKey(IGame game, ZLocation? before, string gameReply)
         {
+            if (TryStartOver(game, gameReply))
+            {
+                return;
+            }
+
             if (before == null)
             {
                 Record(null, "look", game.Location, gameReply);
             }
+        }
+
+        /// <summary>
+        /// When the game was restarted, forgets the map and begins a new one with the room the player is in now, if there's one yet.
+        /// </summary>
+        private bool TryStartOver(IGame game, string gameReply)
+        {
+            // a map that was filled in stays
+            if (!IsSavedWithGame || !game.WasRestarted)
+            {
+                return false;
+            }
+
+            Clear();
+
+            Record(null, "look", game.Location, gameReply);
+
+            return true;
         }
 
         private void TrySave(IGame game)
@@ -210,8 +239,8 @@ namespace ZorkML
             }
         }
 
-        /// <summary>Replaces the whole map with a saved one.</summary>
-        public void Restore(SavedMap saved)
+        /// <summary>Forgets everything, pinned rooms included.</summary>
+        public void Clear()
         {
             lock (sync)
             {
@@ -224,6 +253,19 @@ namespace ZorkML
                 lookalikes.Clear();
                 exits.Clear();
                 grid.Clear();
+
+                shownRoom = null;
+                NewWay = null;
+                HasNews = false;
+            }
+        }
+
+        /// <summary>Replaces the whole map with a saved one.</summary>
+        public void Restore(SavedMap saved)
+        {
+            lock (sync)
+            {
+                Clear();
 
                 foreach (SavedRoom room in saved.Rooms)
                 {
