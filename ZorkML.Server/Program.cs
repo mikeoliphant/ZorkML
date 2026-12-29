@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using ZorkML.LanguageModel;
 using ZorkML.Narration.AudioCpp;
 using ZorkML.Recognition.Whisper;
 using ZorkML.Remote;

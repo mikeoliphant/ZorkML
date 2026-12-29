@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using ZorkML.LanguageModel;
 
 namespace ZorkML
 {
@@ -841,7 +842,12 @@ namespace ZorkML
 
             Log($"PROBLEM: {problem.Message}");
 
-            Notice?.Invoke(problem.Message);
+            Notice?.Invoke(problem.Problem switch
+            {
+                LanguageModelProblem.NoModel => "There's no language model yet. You can download one in ZorkML's settings.",
+                LanguageModelProblem.NoServer => "llama.cpp's server, which runs the language model, isn't there. ZorkML's README says how to get it.",
+                _ => problem.Message,
+            });
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
+using ZorkML.LanguageModel;
 using ZorkML.Narration;
 using ZorkML.Recognition;
 

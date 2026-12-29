@@ -3,10 +3,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 
-namespace ZorkML
+namespace ZorkML.LanguageModel
 {
     /// <summary>
-    /// Asks the model that a <see cref="LlamaServer"/> runs. Only what ZorkML needs: text, answered in one piece, with a limit
+    /// Asks the model that a <see cref="LlamaServer"/> runs. Only a part of what there is: text, answered in one piece, with a limit
     /// on its length and a JSON schema for it.
     /// </summary>
     public class LlamaChatClient(LlamaServer server) : IChatClient

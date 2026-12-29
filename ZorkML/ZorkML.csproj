@@ -11,19 +11,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\ZorkML.LanguageModel\ZorkML.LanguageModel.csproj" />
     <ProjectReference Include="..\ZorkML.Narration\ZorkML.Narration.csproj" />
     <ProjectReference Include="..\ZorkML.Recognition\ZorkML.Recognition.csproj" />
     <ProjectReference Include="..\Dependencies\zlr\ZLR.VM\ZLR.VM.csproj" />
-  </ItemGroup>
-
-  <!-- which system's native files to take: this one's, unless another is asked for (-p:NativePlatform=linux-x64) -->
-  <PropertyGroup>
-    <NativePlatform Condition="'$(NativePlatform)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</NativePlatform>
-  </PropertyGroup>
-
-  <!-- llama.cpp's server, for the LLM, if it's there (Dependencies/get-llama-server.ps1) -->
-  <ItemGroup>
-    <None Include="..\Dependencies\llama-server\$(NativePlatform)\*" Link="llama\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
 </Project>

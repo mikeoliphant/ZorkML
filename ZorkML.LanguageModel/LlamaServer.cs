@@ -6,18 +6,15 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
-namespace ZorkML
+namespace ZorkML.LanguageModel
 {
-    /// <summary>The language model can't be used, for the reason in the message, which is for the player.</summary>
-    public class LanguageModelException(string message, Exception? innerException = null) : Exception(message, innerException);
-
     /// <summary>
     /// Runs the language model, with llama.cpp's server as a process of its own. It's started when it's needed, and again if
     /// it's gone, or if the model is another one by then. Disposing this stops it, which frees the graphics card's memory.
     /// </summary>
     /// <remarks>
     /// Only this program can use it: it listens on this PC only, on a port that's free, and wants a key that's new each time.
-    /// Otherwise, any web page in the player's browser could.
+    /// Otherwise, any web page in the user's browser could.
     /// </remarks>
     /// <param name="findModel">Finds the model's file; null if there's none.</param>
     public class LlamaServer(Func<string?> findModel) : IDisposable
@@ -92,7 +89,7 @@ namespace ZorkML
 
                 if (findModel() is not string path)
                 {
-                    throw new LanguageModelException("There's no language model yet. You can download one in ZorkML's settings.");
+                    throw new LanguageModelException("There's no language model.", problem: LanguageModelProblem.NoModel);
                 }
 
                 if (!IsRunning(path))
@@ -137,8 +134,8 @@ namespace ZorkML
         {
             if (!File.Exists(ProgramPath))
             {
-                throw new LanguageModelException("llama.cpp's server, which runs the language model, isn't there. " +
-                    "ZorkML's README says how to get it.");
+                throw new LanguageModelException("llama.cpp's server, which runs the language model, isn't there.",
+                    problem: LanguageModelProblem.NoServer);
             }
 
             MakeExecutable();

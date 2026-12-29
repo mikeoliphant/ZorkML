@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace ZorkML
+namespace ZorkML.LanguageModel
 {
     /// <summary>
     /// Ends the processes that were started here together with this one, however that ends. Only on Windows, where it's a "job"
