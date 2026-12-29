@@ -301,15 +301,27 @@ namespace ZorkML
                 GameMap directMap = new() { IsSavedWithGame = true };
 
                 await using ZGame game = await ContinueAsync(place, directMap) ?? await StartAsync(directMap);
-                await using DirectLines lines = new(game, storyPath);
+                await using DirectLines lines = new(game, directMap, storyPath);
 
                 await foreach (string line in ReadLinesAsync(game, directMap, place))
                 {
-                    bool isKey = game.InputMode == ZInputMode.Key;
+                    if (await lines.FindPlaceAsync(line) is string destination)
+                    {
+                        PostWhatIsSent(line, new Shortcuts.Result(line), isKey: false);
+
+                        string problem = await lines.WalkAsync(destination, WalkStepAsync);
+
+                        if (problem.Length > 0)
+                        {
+                            Post(OutputKind.Info, $"({problem})", problem);
+                        }
+
+                        continue;
+                    }
 
                     Shortcuts.Result fitted = await lines.FitAsync(line);
 
-                    PostWhatIsSent(line, fitted, isKey);
+                    PostWhatIsSent(line, fitted, game.InputMode == ZInputMode.Key);
 
                     if (fitted.Command is not string command)
                     {
@@ -324,6 +336,19 @@ namespace ZorkML
                         Post(OutputKind.Command, $"> {command}");
                     }
 
+                    await SendAsync(command);
+                }
+
+                async Task WalkStepAsync(string command)
+                {
+                    Post(OutputKind.Command, $"> {command}");
+
+                    await SendAsync(command);
+                }
+
+                async Task SendAsync(string command)
+                {
+                    bool isKey = game.InputMode == ZInputMode.Key;
                     ZLocation? before = game.Location;
 
                     ZText reply = await game.SendAsync(command);
@@ -582,7 +607,7 @@ namespace ZorkML
 
                 if (next.IsUsualWord != null)
                 {
-                    interpreter ??= new LineInterpreter(game, storyPath, next.IsUsualWord, next.UsesCurrentWords);
+                    interpreter ??= new LineInterpreter(game, playedMap, storyPath, next.IsUsualWord, next.UsesCurrentWords);
 
                     continue;
                 }

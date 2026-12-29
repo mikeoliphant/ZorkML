@@ -51,6 +51,7 @@ The usual text adventure commands go straight to the game, never to the LLM. The
 - `z`: wait a turn
 - `g`: repeat the last command
 - `o`: "oops" - replace the word that the game didn't know in the last command ("o lantern")
+- `goto` and a place on the map: walk back there ("goto kitchen", see [The map](#the-map))
 - `q`: quit
 
 The same goes for commands about the game itself: `save`, `restore`, `restart`, `undo`, `score`, `version`, `verbose`, `brief`, `superbrief`, and so on. Not every game has all of them. Infocom's early games have no `undo`, for example.
@@ -82,6 +83,8 @@ The map shows the rooms you have been in and the ways you have taken between the
 The map is beside the text, or above it if the window or the screen is higher than it is wide. The button at the top hides it.
 
 The map tries not to give away more than the game does. Places that look the same, as in a maze, share one box, drawn as a stack.
+
+Type `goto` or `go to` and the name of a place to walk back to it: "goto kitchen". A part of the name is enough, if it's in whole words. ZorkML takes the shortest way on the map, with the commands that you would type yourself, so it takes as many turns. It stops on the way as soon as the game shows something new, or if you end up somewhere else. Type it again to go on. It doesn't work for places that look the same as others, or by way of them.
 
 When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again. After a RESTORE, or when you come back to a game after a few hours, the LLM offers to sum up the story so far. You can also ask for that at any time, with "summary".
 

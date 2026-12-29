@@ -9,6 +9,7 @@ namespace ZorkML
     public class LineInterpreter : IAsyncDisposable
     {
         private readonly ZGame game;
+        private readonly GameMap map;
         private readonly ShadowGame shadow;
         private readonly Shortcuts shortcuts;
         private readonly GameWords words;
@@ -16,9 +17,10 @@ namespace ZorkML
 
         /// <param name="isUsualWord">Whether the recognizer knows a word well, and is likely to get it right.</param>
         /// <param name="usesCurrentWords">Whether the recognizer uses the words for what's in the room and carried.</param>
-        public LineInterpreter(ZGame game, string storyPath, Func<string, bool> isUsualWord, bool usesCurrentWords)
+        public LineInterpreter(ZGame game, GameMap map, string storyPath, Func<string, bool> isUsualWord, bool usesCurrentWords)
         {
             this.game = game;
+            this.map = map;
             this.usesCurrentWords = usesCurrentWords;
 
             GameDictionary dictionary = new(game);
@@ -58,7 +60,7 @@ namespace ZorkML
         /// <param name="heard">What the recognizer made of it.</param>
         /// <param name="isOfferOpen">Whether the player has just been offered something, and could say yes.</param>
         public Task<SpokenLine> InterpretAsync(string heard, bool isOfferOpen) =>
-            SpokenLine.FromAsync(heard, isOfferOpen, game, shadow, shortcuts, words);
+            SpokenLine.FromAsync(heard, isOfferOpen, game, map, shadow, shortcuts, words);
 
         public ValueTask DisposeAsync() => shadow.DisposeAsync();
     }

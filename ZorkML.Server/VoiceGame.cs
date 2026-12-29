@@ -29,7 +29,7 @@ namespace ZorkML.Server
             this.session = session;
             this.recognizer = recognizer;
 
-            interpreter = new LineInterpreter(session.Game, storyPath, recognizer.IsUsualWord, recognizer.UsesCurrentWords);
+            interpreter = new LineInterpreter(session.Game, session.Agent.Map, storyPath, recognizer.IsUsualWord, recognizer.UsesCurrentWords);
             interpreter.Add(session.IntroText.Text);
 
             lastSaid = session.IntroText;

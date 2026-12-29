@@ -62,6 +62,9 @@ namespace ZorkML
         // the first line of each room's description, as first seen
         private readonly Dictionary<ushort, string> openings = [];
 
+        // what the game printed whenever the player came into a room or looked at it, line by line
+        private readonly Dictionary<ushort, HashSet<string>> knownLines = [];
+
         // for rooms that look like one found earlier: that one, which is drawn for all of them
         private readonly Dictionary<ushort, ushort> drawnAs = [];
 
@@ -77,12 +80,14 @@ namespace ZorkML
         /// <summary>One step of a route: the command to send, and the room it should lead to.</summary>
         public record RouteStep(string Command, ushort Room);
 
-        public record Route(ushort Destination, string Label, List<RouteStep> Steps, bool Guessed);
-
         /// <summary>
         /// Whether the map is saved and restored with the game (<see cref="RecordTurn"/>). Not by default.
         /// </summary>
         public bool IsSavedWithGame { get; set; }
+
+        /// <summary>Whether the game printed something, when the player last came into a room or looked at it, that it never had there
+        /// before: something may have happened.</summary>
+        public bool HasNews { get; private set; }
 
         /// <summary>Raised with a message for the player when the map can't be saved or restored.</summary>
         public event Action<string>? FileProblem;
@@ -179,7 +184,7 @@ namespace ZorkML
                     MapStep? place = isDrawn ? new MapStep(grid[room].X, grid[room].Y) : null;
 
                     rooms.Add(new SavedRoom(room, name, descriptions.GetValueOrDefault(room), openings.GetValueOrDefault(room),
-                        isDrawn ? null : DrawnAs(room), lookalikes.Contains(room), place, grid.PinnedTo(room)?.ToList()));
+                        isDrawn ? null : DrawnAs(room), lookalikes.Contains(room), place, grid.PinnedTo(room)?.ToList(), knownLines.GetValueOrDefault(room)?.ToList()));
                 }
 
                 List<SavedExit> ways = [.. exits.SelectMany(room => room.Value.Select(way => new SavedExit(room.Key, way.Key,
@@ -197,6 +202,7 @@ namespace ZorkML
                 names.Clear();
                 descriptions.Clear();
                 openings.Clear();
+                knownLines.Clear();
                 drawnAs.Clear();
                 lookalikes.Clear();
                 exits.Clear();
@@ -215,6 +221,9 @@ namespace ZorkML
                     {
                         openings[room.Id] = room.Opening;
                     }
+
+                    // older maps have only the description
+                    knownLines[room.Id] = [.. room.KnownLines ?? LinesOf(room.Description ?? "")];
 
                     if (room.HasLookalikes)
                     {
@@ -251,6 +260,25 @@ namespace ZorkML
                 RecordMove(before, command, after, gameReply, movedByCommand);
             }
         }
+
+        private void NoteLines(ushort room, string gameReply)
+        {
+            if (!knownLines.TryGetValue(room, out HashSet<string>? known))
+            {
+                known = [];
+                knownLines[room] = known;
+            }
+
+            HasNews = false;
+
+            foreach (string line in LinesOf(gameReply))
+            {
+                HasNews |= known.Add(line);
+            }
+        }
+
+        private static IEnumerable<string> LinesOf(string text) =>
+            text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         private void NoteName(ZLocation room)
         {
@@ -333,6 +361,11 @@ namespace ZorkML
             }
 
             NoteName(after);
+
+            if (before?.Id != after.Id || IsLook(command))
+            {
+                NoteLines(after.Id, gameReply);
+            }
 
             // games often describe a room briefly on later visits, so only an explicit look replaces a description
             if (IsLook(command) || !descriptions.ContainsKey(after.Id))
@@ -567,78 +600,106 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// The shortest known route from a room to the room with the given label (or name, if that's unique).
+        /// The rooms on the map with a name, or if there are none, with those words in their name. Without regard to "the", capitals or
+        /// punctuation.
         /// </summary>
-        public Route? FindRoute(ushort start, string destination)
+        public IReadOnlyList<ZLocation> FindRooms(string name)
         {
-            List<Route> routes = FindRoutes(start);
+            string wanted = PlainName(name);
 
-            Route? exact = routes.FirstOrDefault(route =>
-                string.Equals(route.Label, destination.Trim(), StringComparison.OrdinalIgnoreCase));
-
-            if (exact != null)
+            if (wanted.Length == 0)
             {
-                return exact;
+                return [];
             }
 
-            List<Route> byName = routes.Where(route =>
-                string.Equals(names[route.Destination], destination.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            lock (sync)
+            {
+                List<ZLocation> rooms = [.. names.Select(room => new ZLocation(room.Key, room.Value))];
+                List<ZLocation> exact = rooms.FindAll(room => PlainName(room.Name) == wanted);
 
-            return byName.Count == 1 ? byName[0] : null;
+                // "north" isn't the North Road
+                if (exact.Count > 0 || Directions.ContainsKey(wanted))
+                {
+                    return exact;
+                }
+
+                return rooms.FindAll(room => $" {PlainName(room.Name)} ".Contains($" {wanted} "));
+            }
+        }
+
+        /// <summary>Whether a room looks like another one, or seems to, so that the player can't tell them apart.</summary>
+        public bool IsLookalike(ushort room)
+        {
+            lock (sync)
+            {
+                return lookalikes.Contains(DrawnAs(room));
+            }
         }
 
         /// <summary>
-        /// The shortest known route from a room to each room reachable from it, found breadth-first.
+        /// The shortest route from a room to another one, by the ways that the player has taken. In directions if possible, and with
+        /// guesses at ways back only if there's no other. Never by rooms that look alike: it would tell them apart for the player. Null
+        /// if there's none.
         /// </summary>
-        public List<Route> FindRoutes(ushort start)
+        public List<RouteStep>? FindRoute(ushort start, ushort destination)
         {
-            // room -> (previous room, way taken from it, whether any step so far was a guess)
-            Dictionary<ushort, (ushort From, string Way, bool Guessed)> reached = new() { [start] = (start, "", false) };
+            lock (sync)
+            {
+                return FindRoute(start, destination, (way, exit) => !exit.Inferred && Directions.ContainsKey(way))
+                    ?? FindRoute(start, destination, (way, exit) => !exit.Inferred && (Directions.ContainsKey(way) || MeansMoving(way)))
+                    ?? FindRoute(start, destination, (way, exit) => Directions.ContainsKey(way) || MeansMoving(way));
+            }
+        }
+
+        private List<RouteStep>? FindRoute(ushort start, ushort destination, Func<string, Exit, bool> isUsable)
+        {
+            // room -> the room it was reached from, and how
+            Dictionary<ushort, (ushort From, RouteStep Step)> reached = [];
             Queue<ushort> queue = new([start]);
 
-            while (queue.Count > 0)
+            while (queue.TryDequeue(out ushort room) && room != destination)
             {
-                ushort room = queue.Dequeue();
-
-                if (!exits.TryGetValue(room, out Dictionary<string, Exit>? ways))
+                if (lookalikes.Contains(DrawnAs(room)) || !exits.TryGetValue(room, out Dictionary<string, Exit>? ways))
                 {
                     continue;
                 }
 
                 foreach ((string way, Exit exit) in ways)
                 {
-                    if (reached.ContainsKey(exit.Destination))
+                    if (exit.Destination == start || reached.ContainsKey(exit.Destination) || !isUsable(way, exit))
                     {
                         continue;
                     }
 
-                    reached[exit.Destination] = (room, way, reached[room].Guessed || exit.Inferred);
+                    reached[exit.Destination] = (room, new RouteStep(exit.Command, exit.Destination));
                     queue.Enqueue(exit.Destination);
                 }
             }
 
-            List<Route> routes = [];
-
-            foreach ((ushort room, (_, _, bool guessed)) in reached)
+            if (!reached.ContainsKey(destination))
             {
-                if (room == start)
-                {
-                    continue;
-                }
-
-                List<RouteStep> steps = [];
-
-                for (ushort at = room; at != start; at = reached[at].From)
-                {
-                    (ushort from, string way, _) = reached[at];
-
-                    steps.Insert(0, new RouteStep(exits[from][way].Command, at));
-                }
-
-                routes.Add(new Route(room, Label(room), steps, guessed));
+                return null;
             }
 
-            return routes;
+            List<RouteStep> steps = [];
+
+            for (ushort at = destination; at != start; at = reached[at].From)
+            {
+                steps.Insert(0, reached[at].Step);
+            }
+
+            return steps;
+        }
+
+        // "The Wizard's Cell" is "wizards cell"
+        private static string PlainName(string name)
+        {
+            string letters = string.Concat(name.ToLowerInvariant().Where(c => c is not ('\'' or '’'))
+                                                                  .Select(c => char.IsLetterOrDigit(c) ? c : ' '));
+
+            string[] words = letters.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+            return string.Join(' ', words.Length > 1 && words[0] == "the" ? words[1..] : words);
         }
 
         /// <summary>

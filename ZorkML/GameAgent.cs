@@ -507,6 +507,11 @@ namespace ZorkML
                 return await TellStorySoFarAsync();
             }
 
+            if (shadow != null && !isForGame && Walker.PlaceIn(playerInput, Map) is string place)
+            {
+                return await new Walker(game, Map, shadow).WalkAsync(place, SendStepAsync);
+            }
+
             shortcuts ??= new Shortcuts(new GameDictionary(game));
 
             if (!isForGame && shortcuts.Find(playerInput, lastCommand) is Shortcuts.Result shortcut)
@@ -640,6 +645,16 @@ namespace ZorkML
             (ZText reply, _) = await RunCommandAsync(command);
 
             CommandExecuted?.Invoke(command, reply, !shortcut.IsOther);
+
+            AddPlayerNote(DescribeCommand(command, reply));
+        }
+
+        /// <summary>Sends one of the commands to walk somewhere, for <see cref="Walker"/>.</summary>
+        private async Task SendStepAsync(string command)
+        {
+            (ZText reply, _) = await RunCommandAsync(command);
+
+            CommandExecuted?.Invoke(command, reply, false);
 
             AddPlayerNote(DescribeCommand(command, reply));
         }

@@ -42,8 +42,9 @@ namespace ZorkML
     /// <param name="Opening">The first line of its description, as first seen.</param>
     /// <param name="DrawnAs">The room that's drawn for this one, if they look alike. This one then has no place.</param>
     /// <param name="PinnedTo">For a pinned room, the rooms that keep their distance from it.</param>
+    /// <param name="KnownLines">What the game has printed there, line by line. Null in older files.</param>
     public record SavedRoom(ushort Id, string Name, string? Description, string? Opening, ushort? DrawnAs,
-        bool HasLookalikes, MapStep? Place, List<ushort>? PinnedTo);
+        bool HasLookalikes, MapStep? Place, List<ushort>? PinnedTo, List<string>? KnownLines = null);
 
     public record SavedExit(ushort From, string Way, ushort To, bool Inferred, string Command);
 }

@@ -61,7 +61,7 @@ namespace ZorkML
         /// <param name="heard">What the recognizer made of it.</param>
         /// <param name="isOfferOpen">Whether the player has just been offered something, and could say yes.</param>
         /// <param name="words">The game's words, for names that were heard wrong.</param>
-        public static async Task<SpokenLine> FromAsync(string heard, bool isOfferOpen, ZGame game, ShadowGame shadow,
+        public static async Task<SpokenLine> FromAsync(string heard, bool isOfferOpen, ZGame game, GameMap map, ShadowGame shadow,
             Shortcuts shortcuts, GameWords words)
         {
             string text = Sounds.Replace(heard, "").Trim().TrimStart('-', '–', '—', '.', ' ');
@@ -105,6 +105,12 @@ namespace ZorkML
                 return new SpokenLine(SpokenKind.Question, line + "?");
             }
 
+            // the game doesn't know the places on the map, and would complain
+            if (Walker.PlaceIn(line, map) != null)
+            {
+                return new SpokenLine(SpokenKind.Command, line);
+            }
+
             // any last command will do: it's only to know "again" for one of them
             if (shortcuts.Find(line, "look") != null)
             {
@@ -146,7 +152,7 @@ namespace ZorkML
             {
                 ParserCheck? correctedCheck = await shadow.CheckAsync(game, shortcuts.UseKnownWords(corrected));
 
-                if (correctedCheck is { Understood: true })
+                if (correctedCheck is { Understood: true } || Walker.PlaceIn(corrected, map) != null)
                 {
                     return new SpokenLine(SpokenKind.Command, corrected) { Note = changes };
                 }

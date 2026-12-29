@@ -52,9 +52,18 @@ namespace ZorkML.ConsoleApp
         {
             await using ZGame game = new(storyPath);
 
-            WriteGameText(await game.StartAsync());
+            ZText intro = await game.StartAsync();
 
-            await using DirectLines lines = new(game, storyPath);
+            WriteGameText(intro);
+
+            // it isn't shown here, but "goto" needs it
+            GameMap map = new();
+
+            await using DirectLines lines = new(game, map, storyPath);
+
+            await lines.LocateAsync();
+
+            map.Record(null, "look", game.Location, intro.Text);
 
             while (!game.IsFinished)
             {
@@ -64,6 +73,18 @@ namespace ZorkML.ConsoleApp
                 if (line == null)
                 {
                     break;
+                }
+
+                if (await lines.FindPlaceAsync(line) is string place)
+                {
+                    string problem = await lines.WalkAsync(place, WalkStepAsync);
+
+                    if (problem.Length > 0)
+                    {
+                        WriteColored($"({problem})", ConsoleColor.DarkGray);
+                    }
+
+                    continue;
                 }
 
                 Shortcuts.Result fitted = await lines.FitAsync(line);
@@ -80,7 +101,33 @@ namespace ZorkML.ConsoleApp
                     WriteColored($"> {command}", ConsoleColor.DarkGray);
                 }
 
+                await SendAsync(command);
+            }
+
+            async Task WalkStepAsync(string command)
+            {
+                WriteColored($"> {command}", ConsoleColor.DarkGray);
+
+                await SendAsync(command);
+            }
+
+            async Task SendAsync(string command)
+            {
+                bool isKey = game.InputMode == ZInputMode.Key;
+                ZLocation? before = game.Location;
+
                 ZText reply = await game.SendAsync(command);
+
+                await lines.LocateAsync();
+
+                if (isKey)
+                {
+                    map.RecordKey(game, before, reply.Text);
+                }
+                else
+                {
+                    map.RecordTurn(game, before, command, reply.Text);
+                }
 
                 WriteGameText(reply);
             }

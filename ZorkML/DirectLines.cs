@@ -11,6 +11,7 @@ namespace ZorkML
         private const char AsTyped = '!';
 
         private readonly ZGame game;
+        private readonly GameMap map;
         private readonly ShadowGame shadow;
         private readonly Shortcuts shortcuts;
 
@@ -18,13 +19,28 @@ namespace ZorkML
         private string? lastCommand;
 
         /// <param name="game">The game, which must have started.</param>
-        public DirectLines(ZGame game, string storyPath)
+        /// <param name="map">Its map, which has to be kept up to date.</param>
+        public DirectLines(ZGame game, GameMap map, string storyPath)
         {
             this.game = game;
+            this.map = map;
 
             shadow = new ShadowGame(storyPath);
             shortcuts = new Shortcuts(new GameDictionary(game));
         }
+
+        /// <summary>The place that a line says to go to (<see cref="Walker.PlaceIn"/>); null if it isn't about that.</summary>
+        public async Task<string?> FindPlaceAsync(string line) =>
+            Walker.PlaceIn(line, map) is string place && await shadow.IsAtCommandPromptAsync(game) ? place : null;
+
+        /// <summary>Goes there (<see cref="Walker.WalkAsync"/>).</summary>
+        public Task<string> WalkAsync(string place, Func<string, Task> sendAsync) =>
+            new Walker(game, map, shadow).WalkAsync(place, command =>
+            {
+                lastCommand = command;
+
+                return sendAsync(command);
+            });
 
         /// <summary>What to send to the game for a line, or what to tell the player instead. It's taken to be sent.</summary>
         public async Task<Shortcuts.Result> FitAsync(string line)
