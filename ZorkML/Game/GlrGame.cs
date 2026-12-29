@@ -41,7 +41,7 @@ namespace ZorkML
             machine = new GlulxMachine(story);
             machine.Glk.Files = files;
 
-            objects = InformObjects.Find(story);
+            objects = InformObjects.Find(machine);
             rooms = new RoomTracker(new GlrObjectTree(machine, objects));
         }
 

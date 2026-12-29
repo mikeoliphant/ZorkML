@@ -72,7 +72,7 @@ namespace ZorkML
     }
 
     /// <summary>The objects of a Glulx game, as Inform makes them. Without any, if it was made with something else.</summary>
-    internal class GlrObjectTree(GLR.GlulxMachine machine, GLR.InformObjects? objects) : IObjectTree
+    internal class GlrObjectTree(GLR.GlulxMachine machine, InformObjects? objects) : IObjectTree
     {
         public int Count { get; } = Math.Min(objects?.Count ?? 0, ushort.MaxValue - 1);
 
