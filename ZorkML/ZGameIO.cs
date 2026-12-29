@@ -94,6 +94,8 @@ namespace ZorkML
         public async Task<ReadLineResult> ReadLineAsync(string initial, byte[] terminatingKeys,
             bool allowDebuggerBreak, CancellationToken cancellationToken = default)
         {
+            upper.EndTurn();
+
             string text = await WaitForInputAsync(ZInputMode.Line, cancellationToken);
 
             return ReadLineResult.LineEntered(text);

@@ -7,15 +7,26 @@ namespace ZorkML
     /// </summary>
     /// <remarks>
     /// Cursor positions are 1-based, as the game gives them (ZLR passes <c>set_cursor</c> through as is, and our
-    /// font is one unit per character). Text written past the right edge or below the bottom is dropped.
+    /// font is one unit per character). Text written past the right edge is dropped. Below the bottom, a real screen shows it over
+    /// the lower window: Inform 6 menus are often longer than their window, and a status line can come after the window was
+    /// removed. Here it makes the window taller, until a command goes by without the game drawing it again.
     /// </remarks>
     internal class UpperWindow
     {
+        /// <summary>As far down as text is taken: games are told of a screen that's much higher.</summary>
+        private const int MaxRows = 60;
+
         private readonly int width;
         private readonly List<char[]> rows = [];
 
         private int cursorX = 1;
         private int cursorY = 1;
+
+        // the height the game gave it; any rows after that are text drawn below the bottom
+        private int height;
+
+        // the last row drawn in since the last command
+        private int lastDrawnRow;
 
         public UpperWindow(int width)
         {
@@ -26,10 +37,26 @@ namespace ZorkML
 
         public int CursorY => cursorY;
 
+        /// <summary>
+        /// To be called when the game waits for a command: what it had drawn below the bottom before, and not again since, is gone.
+        /// </summary>
+        public void EndTurn()
+        {
+            int kept = Math.Max(height, lastDrawnRow);
+
+            if (rows.Count > kept)
+            {
+                rows.RemoveRange(kept, rows.Count - kept);
+            }
+
+            lastDrawnRow = 0;
+        }
+
         /// <summary>Sets the height in lines (0 to remove it), keeping what's drawn in the lines that remain.</summary>
         public void Split(int lines)
         {
             lines = Math.Max(0, lines);
+            height = lines;
 
             while (rows.Count > lines)
             {
@@ -91,9 +118,16 @@ namespace ZorkML
                 return;
             }
 
+            // a blank shows nothing there
+            while (c != ' ' && cursorX <= width && cursorY > rows.Count && cursorY <= MaxRows)
+            {
+                rows.Add(BlankRow());
+            }
+
             if (cursorY <= rows.Count && cursorX <= width)
             {
                 rows[cursorY - 1][cursorX - 1] = c;
+                lastDrawnRow = Math.Max(lastDrawnRow, cursorY);
             }
 
             cursorX++;
@@ -126,6 +160,9 @@ namespace ZorkML
         {
             rows.Clear();
             rows.AddRange(lines.Select(line => line.PadRight(width)[..width].ToCharArray()));
+
+            height = rows.Count;
+            lastDrawnRow = 0;
         }
 
         private char[] BlankRow()
