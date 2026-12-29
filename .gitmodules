@@ -8,3 +8,6 @@
 [submodule "Dependencies/audio.cpp"]
 	path = Dependencies/audio.cpp
 	url = https://github.com/0xShug0/audio.cpp
+[submodule "Dependencies/glr"]
+	path = Dependencies/glr
+	url = https://github.com/mikeoliphant/glr
