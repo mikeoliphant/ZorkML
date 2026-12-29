@@ -1060,6 +1060,11 @@ namespace ZorkML
 
             Map.RecordTurn(game, beforeRoom, command, reply.Text);
 
+            if (shadow != null)
+            {
+                await shadow.LinkBackAsync(game, Map);
+            }
+
             Log($"COMMAND: {command}{(acted ? "" : " (no time passed)")}\n{reply}");
 
             if (game.WasSaved)

@@ -118,16 +118,7 @@ namespace ZorkML.ConsoleApp
 
                 ZText reply = await game.SendAsync(command);
 
-                await lines.LocateAsync();
-
-                if (isKey)
-                {
-                    map.RecordKey(game, before, reply.Text);
-                }
-                else
-                {
-                    map.RecordTurn(game, before, command, reply.Text);
-                }
+                await lines.RecordAsync(before, command, reply.Text, isKey);
 
                 WriteGameText(reply);
             }

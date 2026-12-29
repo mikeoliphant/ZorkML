@@ -353,16 +353,7 @@ namespace ZorkML
 
                     ZText reply = await game.SendAsync(command);
 
-                    await lines.LocateAsync();
-
-                    if (isKey)
-                    {
-                        directMap.RecordKey(game, before, reply.Text);
-                    }
-                    else
-                    {
-                        directMap.RecordTurn(game, before, command, reply.Text);
-                    }
+                    await lines.RecordAsync(before, command, reply.Text, isKey);
 
                     PostGame(game, reply);
                 }

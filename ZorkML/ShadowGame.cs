@@ -280,6 +280,47 @@ namespace ZorkML
             searches++;
         }
 
+        /// <summary>
+        /// Finds the way back of a way that the player has just found, for the map: it isn't always the opposite direction. All
+        /// directions are tried in the copy, until one leads back. The others aren't noted: they're for the player to find.
+        /// </summary>
+        public async Task LinkBackAsync(ZGame game, GameMap map)
+        {
+            if (map.NewWay is not GameMap.OpenWay way || game.Location?.Id != way.Room || !await IsAtCommandPromptAsync(game))
+            {
+                return;
+            }
+
+            try
+            {
+                KeptRooms known = game.KeepRooms();
+
+                IEnumerable<string> commands = way.Guess == null ? Ways : Ways.Prepend(way.Guess).Distinct();
+
+                foreach (string command in commands)
+                {
+                    if (await TryMoveAsync(game, command, known) is not ZGame moved)
+                    {
+                        return;
+                    }
+
+                    if (moved.InputMode == ZInputMode.Line && moved.Location?.Id == way.Back)
+                    {
+                        map.LinkBack(way, command);
+
+                        return;
+                    }
+                }
+
+                map.LinkBack(way, null);
+            }
+            catch (Exception)
+            {
+                // the map still has its guess
+                await DiscardCopyAsync();
+            }
+        }
+
         /// <summary>The copy, after a line for which it knows as much about the rooms as the game. Null if there's no copy.</summary>
         private async Task<ZGame?> TryMoveAsync(ZGame game, string line, KeptRooms rooms)
         {

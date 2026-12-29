@@ -63,6 +63,25 @@ namespace ZorkML
         /// <summary>Has the game know which room the player is in (<see cref="ShadowGame.LocateAsync"/>).</summary>
         public Task LocateAsync() => shadow.LocateAsync(game);
 
+        /// <summary>Puts what came of a line on the map.</summary>
+        /// <param name="before">Where the player was before it.</param>
+        /// <param name="isKey">Whether it was a key that the game waited for.</param>
+        public async Task RecordAsync(ZLocation? before, string command, string gameReply, bool isKey)
+        {
+            await LocateAsync();
+
+            if (isKey)
+            {
+                map.RecordKey(game, before, gameReply);
+
+                return;
+            }
+
+            map.RecordTurn(game, before, command, gameReply);
+
+            await shadow.LinkBackAsync(game, map);
+        }
+
         public ValueTask DisposeAsync() => shadow.DisposeAsync();
     }
 }

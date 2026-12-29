@@ -25,7 +25,8 @@ namespace ZorkML
     {
         /// <summary>
         /// Which way the second room lies from the first. Null if there's no telling. The way there and the way back can
-        /// disagree, as when northeast leads to a room and west leads back: then a diagonal counts for more, as it says
+        /// disagree. When north leads to a room and west leads back, the room is to the northeast. When only one of them is a
+        /// diagonal, as when northeast leads there and west leads back, the diagonal counts for more, as it says
         /// more about where the room is.
         /// </summary>
         public MapStep? Heading()
@@ -37,7 +38,20 @@ namespace ZorkML
                 return back;
             }
 
-            return !there.IsDiagonal() && back is MapStep other && other.IsDiagonal() ? back : there;
+            if (there.IsDiagonal() || back is not MapStep other)
+            {
+                return there;
+            }
+
+            if (other.IsDiagonal())
+            {
+                return other;
+            }
+
+            // around a corner, it's between the two
+            MapStep between = new(there.X + other.X, there.Y + other.Y);
+
+            return between.IsDiagonal() ? between : there;
         }
     }
 

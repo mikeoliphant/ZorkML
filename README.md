@@ -73,7 +73,7 @@ Saves are in a folder named after the story file, in `Saves` next to it. They ar
 
 # The map
 
-The map shows the rooms you have been in and the ways you have taken between them. Dotted lines are ways that aren't compass directions, such as up, down, or "enter shack".
+The map shows the rooms you have been in and the ways you have taken between them. When you find a new way, ZorkML also looks for the way back, as paths can bend: if you went northeast, it may be west. Dotted lines are ways that aren't compass directions, such as up, down, or "enter shack".
 
 - Drag the background to look around, and double-click it to go back to the current room
 - Drag a room to move it. This pins it, and automatic layout will leave it where you put it

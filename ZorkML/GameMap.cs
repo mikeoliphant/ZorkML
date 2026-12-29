@@ -77,6 +77,12 @@ namespace ZorkML
         /// <param name="Command">What to send to the game to take this exit.</param>
         private record Exit(ushort Destination, bool Inferred, string Command);
 
+        /// <summary>A way that the player has just found, without a known way back.</summary>
+        /// <param name="Room">Where it led.</param>
+        /// <param name="Back">The room they came from.</param>
+        /// <param name="Guess">The command that most likely leads back, if there's one.</param>
+        public record OpenWay(ushort Room, ushort Back, string? Guess);
+
         /// <summary>One step of a route: the command to send, and the room it should lead to.</summary>
         public record RouteStep(string Command, ushort Room);
 
@@ -84,6 +90,9 @@ namespace ZorkML
         /// Whether the map is saved and restored with the game (<see cref="RecordTurn"/>). Not by default.
         /// </summary>
         public bool IsSavedWithGame { get; set; }
+
+        /// <summary>The way that the last command found, if the way back isn't known, for <see cref="ShadowGame.LinkBackAsync"/>.</summary>
+        public OpenWay? NewWay { get; private set; }
 
         /// <summary>Whether the game printed something, when the player last came into a room or looked at it, that it never had there
         /// before: something may have happened.</summary>
@@ -257,6 +266,8 @@ namespace ZorkML
         {
             lock (sync)
             {
+                NewWay = null;
+
                 RecordMove(before, command, after, gameReply, movedByCommand);
             }
         }
@@ -428,6 +439,8 @@ namespace ZorkML
             bool isNewWay = drawnBefore != drawnAfter &&
                             !SidesTaken(drawnBefore, drawnAfter).Contains(SideOf(direction));
 
+            bool isFirstTime = !ExitsOf(before.Id).TryGetValue(way, out Exit? known) || known.Inferred || known.Destination != after.Id;
+
             ExitsOf(before.Id)[way] = new Exit(after.Id, Inferred: false, Command: typed);
 
             // walking where the player has been before leaves the map as it is
@@ -445,6 +458,39 @@ namespace ZorkML
                 string backCommand = abbreviated ? Abbreviate(back) : back;
 
                 ExitsOf(after.Id)[back] = new Exit(before.Id, Inferred: true, Command: backCommand);
+            }
+
+            // among rooms that look alike, it would show which is which
+            if (isFirstTime && !lookalikes.Contains(drawnBefore) && !lookalikes.Contains(drawnAfter) &&
+                !ExitsOf(after.Id).Values.Any(exit => exit.Destination == before.Id && !exit.Inferred))
+            {
+                NewWay = new OpenWay(after.Id, before.Id,
+                    ExitsOf(after.Id).Values.FirstOrDefault(exit => exit.Destination == before.Id)?.Command);
+            }
+        }
+
+        /// <summary>
+        /// Puts the way back of a new way on the map, as if the player had taken it. Without one, there's no guess at it any more either.
+        /// </summary>
+        /// <param name="command">The direction that leads back. Null if none does.</param>
+        public void LinkBack(OpenWay way, string? command)
+        {
+            lock (sync)
+            {
+                Dictionary<string, Exit> ways = ExitsOf(way.Room);
+
+                foreach (string guess in ways.Where(exit => exit.Value.Inferred && exit.Value.Destination == way.Back)
+                                             .Select(exit => exit.Key).ToList())
+                {
+                    ways.Remove(guess);
+                }
+
+                if (command != null)
+                {
+                    ways[ParseDirection(command) ?? command] = new Exit(way.Back, Inferred: false, Command: command);
+
+                    grid.Tidy(FindPaths());
+                }
             }
         }
 
