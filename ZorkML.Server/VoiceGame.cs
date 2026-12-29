@@ -27,12 +27,12 @@ namespace ZorkML.Server
         private ZText lastSaid;
         private bool hasBegun;
 
-        private VoiceGame(GameSession session, string storyPath, IRecognizer recognizer)
+        private VoiceGame(GameSession session, IRecognizer recognizer)
         {
             this.session = session;
             this.recognizer = recognizer;
 
-            interpreter = new LineInterpreter(session.Game, session.Map, storyPath, recognizer.IsUsualWord, recognizer.UsesCurrentWords);
+            interpreter = new LineInterpreter(session.Game, session.Map, recognizer.IsUsualWord, recognizer.UsesCurrentWords);
             interpreter.Add(session.IntroText.Text);
 
             lastSaid = session.IntroText;
@@ -79,7 +79,7 @@ namespace ZorkML.Server
         {
             GameSession session = await GameSession.StartAsync(storyPath, createAssistant);
 
-            return new VoiceGame(session, storyPath, recognizer);
+            return new VoiceGame(session, recognizer);
         }
 
         /// <summary>A phone has connected: it's told where the game is. The reading goes on after this.</summary>

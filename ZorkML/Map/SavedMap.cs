@@ -6,7 +6,7 @@ namespace ZorkML
     /// A <see cref="GameMap"/> as it's kept in the game's save file.
     /// </summary>
     /// <param name="Format">The version of this format, for files from other versions of ZorkML.</param>
-    /// <param name="Story">Which story file it belongs to (<see cref="ZGame.StoryId"/>): room numbers mean nothing in
+    /// <param name="Story">Which story file it belongs to (<see cref="IGame.StoryId"/>): room numbers mean nothing in
     /// another.</param>
     /// <param name="Rooms">In the order they were found.</param>
     /// <param name="Exits">In the order they were found, room by room.</param>

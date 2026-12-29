@@ -42,7 +42,7 @@ namespace ZorkML
         // what a second command in a line comes after
         private static readonly string[] BetweenCommands = ["then", "and"];
 
-        private readonly GameDictionary dictionary;
+        private readonly IGameDictionary dictionary;
         private readonly Func<string, bool> isUsual;
 
         // words the game has printed, the latest last
@@ -57,7 +57,7 @@ namespace ZorkML
         private string[] here = [];
 
         /// <param name="isUsual">Whether the recognizer knows a word well. The others are taken for names, and get help.</param>
-        public GameWords(GameDictionary dictionary, Func<string, bool> isUsual)
+        public GameWords(IGameDictionary dictionary, Func<string, bool> isUsual)
         {
             this.dictionary = dictionary;
             this.isUsual = isUsual;

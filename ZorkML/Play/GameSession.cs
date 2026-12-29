@@ -21,12 +21,12 @@ namespace ZorkML
         // the last command sent to the game, for "again" and "oops"
         private string? lastCommand;
 
-        private GameSession(string storyPath, ZGame game, GameMap map, Func<GameSession, IGameAssistant>? createAssistant, string? logFolder)
+        private GameSession(string storyPath, IGame game, GameMap map, Func<GameSession, IGameAssistant>? createAssistant, string? logFolder)
         {
             Game = game;
             Map = map;
-            Shadow = new ShadowGame(storyPath);
-            shortcuts = new Shortcuts(new GameDictionary(game));
+            Shadow = game.CreateShadow();
+            shortcuts = new Shortcuts(game.Dictionary);
 
             if (createAssistant == null)
             {
@@ -44,13 +44,13 @@ namespace ZorkML
             Assistant = createAssistant(this);
         }
 
-        public ZGame Game { get; }
+        public IGame Game { get; }
 
         /// <summary>The map learned from play so far. It changes with each command, so look at it only between them.</summary>
         public GameMap Map { get; }
 
         /// <summary>A copy of the game, to try things out in.</summary>
-        public ShadowGame Shadow { get; }
+        public IShadowGame Shadow { get; }
 
         /// <summary>Helps the player. Null to play without.</summary>
         public IGameAssistant? Assistant { get; }
@@ -93,7 +93,7 @@ namespace ZorkML
 
             KeptGame? kept = place == null ? null : await place.ContinueAsync(map);
 
-            ZGame game = kept?.Game ?? new ZGame(storyPath);
+            IGame game = kept?.Game ?? GameLoader.Load(storyPath);
 
             try
             {

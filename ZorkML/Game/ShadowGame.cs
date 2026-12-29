@@ -20,7 +20,7 @@ namespace ZorkML
     /// kept. This relies on how games are written (Infocom's and Inform's both work this way), not on a rule of the
     /// Z-machine.
     /// </remarks>
-    public class ShadowGame : IAsyncDisposable
+    public class ShadowGame : IShadowGame
     {
         private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -105,9 +105,9 @@ namespace ZorkML
         /// game isn't waiting for an ordinary command, or the copy failed.
         /// </summary>
         /// <param name="game">The player's game, which must be waiting for input. It isn't changed.</param>
-        public async Task<string?> AskAsync(ZGame game, string command)
+        public async Task<string?> AskAsync(IGame game, string command)
         {
-            string? shown = await RunInCopyAsync(game, command);
+            string? shown = await RunInCopyAsync((ZGame)game, command);
 
             return string.IsNullOrEmpty(shown) ? null : shown;
         }
@@ -127,13 +127,13 @@ namespace ZorkML
         /// Saves the player's game to a file, with the game's own SAVE command, without the game knowing. False if it couldn't be
         /// done, as for <see cref="AskAsync"/>.
         /// </summary>
-        public async Task<bool> SaveAsync(ZGame game, string path)
+        public async Task<bool> SaveAsync(IGame game, string path)
         {
             savePath = path;
 
             try
             {
-                return await RunInCopyAsync(game, "save") != null && copy is { WasSaved: true };
+                return await RunInCopyAsync((ZGame)game, "save") != null && copy is { WasSaved: true };
             }
             finally
             {
@@ -151,16 +151,16 @@ namespace ZorkML
         /// always understood. The parser can also print a note about a command it does understand, such as which
         /// object it takes it to mean, so text from after the parser is what counts.
         /// </remarks>
-        public async Task<ParserCheck?> CheckAsync(ZGame game, string command)
+        public async Task<ParserCheck?> CheckAsync(IGame game, string command)
         {
-            if (string.IsNullOrEmpty(await RunInCopyAsync(game, "look")))
+            if (string.IsNullOrEmpty(await RunInCopyAsync((ZGame)game, "look")))
             {
                 return null;
             }
 
             int understoodDepth = textDepth;
 
-            string? shown = await RunInCopyAsync(game, command);
+            string? shown = await RunInCopyAsync((ZGame)game, command);
 
             if (shown == null)
             {
@@ -176,14 +176,14 @@ namespace ZorkML
         /// Whether the game is waiting for an ordinary command, rather than for a key or an answer to a question of
         /// its own, such as whether to quit.
         /// </summary>
-        public async Task<bool> IsAtCommandPromptAsync(ZGame game)
+        public async Task<bool> IsAtCommandPromptAsync(IGame game)
         {
             if (game.InputMode != ZInputMode.Line)
             {
                 return false;
             }
 
-            int prompt = ProgramCounter(game);
+            int prompt = ProgramCounter((ZGame)game);
 
             if (commandPrompts.Contains(prompt))
             {
@@ -192,7 +192,7 @@ namespace ZorkML
 
             try
             {
-                if (!await IsCommandPromptAsync(game))
+                if (!await IsCommandPromptAsync((ZGame)game))
                 {
                     return false;
                 }
@@ -231,16 +231,16 @@ namespace ZorkML
         /// Has the game know which room the player is in, if it doesn't. That can take a move (<see cref="ZGame.Location"/>), so one
         /// is made in the copy. Only the room itself is noted, not where the move led to.
         /// </summary>
-        public async Task LocateAsync(ZGame game)
+        public async Task LocateAsync(IGame game)
         {
-            if (game.Location != null || game.Version < UndoVersion || searches == MaxSearches || !await IsAtCommandPromptAsync(game))
+            if (game.Location != null || ((ZGame)game).Version < UndoVersion || searches == MaxSearches || !await IsAtCommandPromptAsync(game))
             {
                 return;
             }
 
             try
             {
-                await FindRoomAsync(game);
+                await FindRoomAsync((ZGame)game);
             }
             catch (Exception)
             {
@@ -284,7 +284,7 @@ namespace ZorkML
         /// Finds the way back of a way that the player has just found, for the map: it isn't always the opposite direction. All
         /// directions are tried in the copy, until one leads back. The others aren't noted: they're for the player to find.
         /// </summary>
-        public async Task LinkBackAsync(ZGame game, GameMap map)
+        public async Task LinkBackAsync(IGame game, GameMap map)
         {
             if (map.NewWay is not GameMap.OpenWay way || game.Location?.Id != way.Room || !await IsAtCommandPromptAsync(game))
             {
@@ -299,7 +299,7 @@ namespace ZorkML
 
                 foreach (string command in commands)
                 {
-                    if (await TryMoveAsync(game, command, known) is not ZGame moved)
+                    if (await TryMoveAsync((ZGame)game, command, known) is not ZGame moved)
                     {
                         return;
                     }

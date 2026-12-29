@@ -134,7 +134,7 @@ namespace ZorkML
         /// </summary>
         public bool WantsKey => wantsKey;
 
-        /// <summary>The game's upper window as of the last line handled (see <see cref="ZGame.UpperWindow"/>).</summary>
+        /// <summary>The game's upper window as of the last line handled (see <see cref="IGame.UpperWindow"/>).</summary>
         public string[] UpperWindow => upperWindow;
 
         /// <summary>The map learned from play, as of the last line handled.</summary>
@@ -450,7 +450,7 @@ namespace ZorkML
         }
 
         /// <summary>Keeps the player's place, if it can be done at this point of the game.</summary>
-        private async Task KeepAsync(KeptPlace place, ZGame game, GameMap playedMap)
+        private async Task KeepAsync(KeptPlace place, IGame game, GameMap playedMap)
         {
             KeptText[] kept;
 
@@ -475,7 +475,7 @@ namespace ZorkML
         /// a line, and the status is updated before each wait.
         /// </summary>
         /// <param name="place">Where to keep the player's place after each line. Null for nowhere.</param>
-        private async IAsyncEnumerable<string> ReadLinesAsync(ZGame game, GameMap playedMap, KeptPlace? place)
+        private async IAsyncEnumerable<string> ReadLinesAsync(IGame game, GameMap playedMap, KeptPlace? place)
         {
             bool isPlaceNew = false;
 
@@ -528,7 +528,7 @@ namespace ZorkML
 
                 if (next.IsUsualWord != null)
                 {
-                    interpreter ??= new LineInterpreter(game, playedMap, storyPath, next.IsUsualWord, next.UsesCurrentWords);
+                    interpreter ??= new LineInterpreter(game, playedMap, next.IsUsualWord, next.UsesCurrentWords);
 
                     continue;
                 }
@@ -566,7 +566,7 @@ namespace ZorkML
         }
 
         /// <summary>Gives the interpreter the words that the game has used since the last time.</summary>
-        private void UpdateSpeechWords(ZGame game)
+        private void UpdateSpeechWords(IGame game)
         {
             if (interpreter == null)
             {
@@ -591,7 +591,7 @@ namespace ZorkML
         }
 
         /// <summary>The line to handle for something the player said, or null if there's none.</summary>
-        private async Task<string?> UnderstandAsync(ZGame game, PlayerInput said)
+        private async Task<string?> UnderstandAsync(IGame game, PlayerInput said)
         {
             if (interpreter == null)
             {
@@ -675,7 +675,7 @@ namespace ZorkML
         }
 
         /// <summary>Posts something the game printed. For each command: a line can have some for several rooms.</summary>
-        private void PostGame(ZGame game, ZText text)
+        private void PostGame(IGame game, ZText text)
         {
             if (game.Location is ZLocation room)
             {

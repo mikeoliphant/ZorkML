@@ -44,7 +44,7 @@ namespace ZorkML
     /// A Z-machine game played as a simple text exchange: send a command, get back the text it printed.
     /// Wraps ZLR, hiding its screen model and I/O interface.
     /// </summary>
-    public class ZGame : IAsyncDisposable
+    public class ZGame : IGame
     {
         // ZLR has no public memory API, so the VM's memory array and object-name decoder are reached by
         // reflection. The array is allocated once; undo and restore copy into it, so the reference stays valid.
@@ -65,6 +65,7 @@ namespace ZorkML
             typeof(ZMachine).GetMethod("GetObjectName", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(ushort)])
             ?? throw new MissingMethodException(nameof(ZMachine), "GetObjectName");
 
+        private readonly string storyPath;
         private readonly ZMachine machine;
         private readonly ZGameIO io;
         private readonly byte[] memory;
@@ -72,6 +73,7 @@ namespace ZorkML
         private readonly RoomTracker rooms;
         private readonly MoveTracker? moves;
 
+        private GameDictionary? dictionary;
         private Task? runTask;
 
         // for the command being handled: whether it saves or restores without asking for a file
@@ -82,6 +84,8 @@ namespace ZorkML
         /// <exception cref="NotSupportedException">It's a version 6 game.</exception>
         public ZGame(string storyPath, bool canSave = true)
         {
+            this.storyPath = storyPath;
+
             byte[] story = File.ReadAllBytes(storyPath);
 
             // ZLR would start it, and fail at its first picture or window
@@ -187,6 +191,8 @@ namespace ZorkML
         /// </summary>
         public string[] UpperWindow { get; private set; } = [];
 
+        public IGameDictionary Dictionary => dictionary ??= new GameDictionary(this);
+
         public GameSaves Saves { get; }
 
         /// <summary>
@@ -220,6 +226,8 @@ namespace ZorkML
                 return $"{ReadWord(0x02)}.{serial}.{ReadWord(0x1C):x4}";
             }
         }
+
+        public IShadowGame CreateShadow(bool canSave = false) => new ShadowGame(storyPath, canSave);
 
         /// <summary>The VM itself, for <see cref="ShadowGame"/> to copy its state.</summary>
         internal ZMachine Machine => machine;
@@ -292,10 +300,10 @@ namespace ZorkML
         }
 
         /// <summary>The upper window, which a save doesn't have, for <see cref="RestoreUpperWindow"/>.</summary>
-        internal string[] KeepUpperWindow() => io.KeepUpper();
+        public string[] KeepUpperWindow() => io.KeepUpper();
 
         /// <summary>Puts the upper window back: the game goes on as if it was still there.</summary>
-        internal void RestoreUpperWindow(IReadOnlyList<string> lines)
+        public void RestoreUpperWindow(IReadOnlyList<string> lines)
         {
             io.RestoreUpper(lines);
 
@@ -303,9 +311,9 @@ namespace ZorkML
         }
 
         /// <summary>What was learned about where the game keeps the player, for <see cref="RestoreRooms"/>.</summary>
-        internal KeptRooms KeepRooms() => rooms.Keep();
+        public KeptRooms KeepRooms() => rooms.Keep();
 
-        internal void RestoreRooms(KeptRooms kept) => rooms.Restore(kept);
+        public void RestoreRooms(KeptRooms kept) => rooms.Restore(kept);
 
         /// <summary>
         /// Sends a command (or, when <see cref="InputMode"/> is <see cref="ZInputMode.Key"/>, a key press),

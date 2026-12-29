@@ -6,7 +6,7 @@ namespace ZorkML
     /// "goto kitchen": walks to a room that the player has been in, by the ways on the map, with the commands that they would type
     /// themselves. It stops as soon as anything isn't as expected.
     /// </summary>
-    public class Walker(ZGame game, GameMap map, ShadowGame shadow)
+    public class Walker(IGame game, GameMap map, IShadowGame shadow)
     {
         // as heard, it's two words
         private static readonly Regex Goto = new(@"^\s*(?<verb>goto|go\s+to)\b\s*(?<place>.*?)[\s.!,]*$", RegexOptions.IgnoreCase);

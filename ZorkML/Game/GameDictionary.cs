@@ -4,7 +4,7 @@ namespace ZorkML
     /// The words a game's parser knows, from the dictionary in its story file. Knowing a word isn't the same as
     /// understanding a command with it, but a word that isn't here can't be part of one.
     /// </summary>
-    public class GameDictionary
+    public class GameDictionary : IGameDictionary
     {
         // words are stored as 5-bit characters: 6-31 are a letter, 5 switches to the digits and punctuation for one
         // character, and 6 after that switch starts a character written out in full. Short words are filled up with 5.

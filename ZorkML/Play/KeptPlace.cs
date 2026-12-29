@@ -8,7 +8,7 @@ namespace ZorkML
     /// </summary>
     /// <remarks>
     /// The file is a save like any other, with the text on the screen in it too, and what the assistant remembers. The game makes it with its own SAVE command, but
-    /// in a copy (<see cref="ShadowGame"/>), so that nothing shows of it. Where that can't be done, such as in a menu, the file
+    /// in a copy (<see cref="IShadowGame"/>), so that nothing shows of it. Where that can't be done, such as in a menu, the file
     /// from before that stays.
     /// </remarks>
     public class KeptPlace(string storyPath) : IAsyncDisposable
@@ -16,7 +16,7 @@ namespace ZorkML
         // about as much as anyone scrolls back
         private const int MaxTexts = 200;
 
-        private readonly ShadowGame shadow = new(storyPath, canSave: true);
+        private IShadowGame? shadow;
 
         /// <summary>Not a save's extension: it isn't one of those that the player can restore.</summary>
         public string FilePath { get; } = Path.Combine(new GameSaves(storyPath).Folder, "Last place.zorkml");
@@ -25,7 +25,7 @@ namespace ZorkML
 
         /// <summary>What there is beside the game's own state and the map.</summary>
         /// <param name="Rooms">What was learned about where games keep the player (<see cref="RoomTracker"/>).</param>
-        /// <param name="UpperWindow">Its lines (<see cref="ZGame.UpperWindow"/>), without a status line of ours.</param>
+        /// <param name="UpperWindow">Its lines (<see cref="IGame.UpperWindow"/>), without a status line of ours.</param>
         private record Details(List<KeptText> Texts, KeptRooms Rooms, string[] UpperWindow);
 
         /// <summary>Keeps the place. The game must be waiting for input.</summary>
@@ -34,9 +34,11 @@ namespace ZorkML
         /// <returns>Whether it could be done at this point of the game.</returns>
         /// <exception cref="IOException">The file can't be written.</exception>
         /// <exception cref="UnauthorizedAccessException">The file can't be written.</exception>
-        public async Task<bool> KeepAsync(ZGame game, GameMap map, IReadOnlyList<KeptText> texts, byte[]? memory = null)
+        public async Task<bool> KeepAsync(IGame game, GameMap map, IReadOnlyList<KeptText> texts, byte[]? memory = null)
         {
             string newPath = FilePath + ".part";
+
+            shadow ??= game.CreateShadow(canSave: true);
 
             if (!await shadow.SaveAsync(game, newPath))
             {
@@ -68,7 +70,7 @@ namespace ZorkML
                 return null;
             }
 
-            ZGame game = new(storyPath);
+            IGame game = GameLoader.Load(storyPath);
 
             try
             {
@@ -89,6 +91,8 @@ namespace ZorkML
                     // it may not have been known yet
                     if (game.Location == null)
                     {
+                        shadow ??= game.CreateShadow(canSave: true);
+
                         await shadow.LocateAsync(game);
 
                         map.Record(null, "", game.Location, "");
@@ -125,7 +129,10 @@ namespace ZorkML
 
         public async ValueTask DisposeAsync()
         {
-            await shadow.DisposeAsync();
+            if (shadow != null)
+            {
+                await shadow.DisposeAsync();
+            }
 
             GC.SuppressFinalize(this);
         }
@@ -135,7 +142,7 @@ namespace ZorkML
     /// <param name="Texts">What was printed and entered up to there.</param>
     /// <param name="Memory">What the assistant remembers. Null if the game was played without one.</param>
     /// <param name="Age">How long ago the player entered the last line.</param>
-    public record KeptGame(ZGame Game, IReadOnlyList<KeptText> Texts, byte[]? Memory, TimeSpan Age);
+    public record KeptGame(IGame Game, IReadOnlyList<KeptText> Texts, byte[]? Memory, TimeSpan Age);
 
     /// <summary>A piece of text that was on the screen.</summary>
     /// <param name="Kind">What kind of text it is, for whoever shows it.</param>

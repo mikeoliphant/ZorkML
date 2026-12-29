@@ -91,7 +91,7 @@ namespace ZorkML
         /// </summary>
         public bool IsSavedWithGame { get; set; }
 
-        /// <summary>The way that the last command found, if the way back isn't known, for <see cref="ShadowGame.LinkBackAsync"/>.</summary>
+        /// <summary>The way that the last command found, if the way back isn't known, for <see cref="IShadowGame.LinkBackAsync"/>.</summary>
         public OpenWay? NewWay { get; private set; }
 
         /// <summary>Whether the game printed something, when the player last came into a room or looked at it, that it never had there
@@ -105,7 +105,7 @@ namespace ZorkML
         /// Updates the map after a command was sent to the game. When that saved the game, the map is saved too, and when it
         /// restored the game, the map goes back to what it was at the save. Without a saved map, it stays as it is.
         /// </summary>
-        public void RecordTurn(ZGame game, ZLocation? before, string command, string gameReply)
+        public void RecordTurn(IGame game, ZLocation? before, string command, string gameReply)
         {
             if (game.WasRestored && TryLoad(game))
             {
@@ -127,7 +127,7 @@ namespace ZorkML
         /// Updates the map after a key was sent to the game. A key isn't a way between rooms, even when a scene moves the player, but
         /// the opening of a game can end with one: then this is the first room.
         /// </summary>
-        public void RecordKey(ZGame game, ZLocation? before, string gameReply)
+        public void RecordKey(IGame game, ZLocation? before, string gameReply)
         {
             if (before == null)
             {
@@ -135,7 +135,7 @@ namespace ZorkML
             }
         }
 
-        private void TrySave(ZGame game)
+        private void TrySave(IGame game)
         {
             if (!IsSavedWithGame)
             {
@@ -153,7 +153,7 @@ namespace ZorkML
             }
         }
 
-        private bool TryLoad(ZGame game)
+        private bool TryLoad(IGame game)
         {
             if (!IsSavedWithGame)
             {
@@ -180,7 +180,7 @@ namespace ZorkML
         }
 
         /// <summary>The whole map, for keeping in a file.</summary>
-        /// <param name="story">See <see cref="ZGame.StoryId"/>.</param>
+        /// <param name="story">See <see cref="IGame.StoryId"/>.</param>
         public SavedMap ToSaved(string story)
         {
             lock (sync)

@@ -61,7 +61,7 @@ namespace ZorkML
         /// <param name="heard">What the recognizer made of it.</param>
         /// <param name="isOfferOpen">Whether the player has just been offered something, and could say yes.</param>
         /// <param name="words">The game's words, for names that were heard wrong.</param>
-        public static async Task<SpokenLine> FromAsync(string heard, bool isOfferOpen, ZGame game, GameMap map, ShadowGame shadow,
+        public static async Task<SpokenLine> FromAsync(string heard, bool isOfferOpen, IGame game, GameMap map, IShadowGame shadow,
             Shortcuts shortcuts, GameWords words)
         {
             string text = Sounds.Replace(heard, "").Trim().TrimStart('-', '–', '—', '.', ' ');

@@ -47,14 +47,14 @@ namespace ZorkML
         /// changed. Returns false, and adds nothing, if the map can't be read from this game.
         /// </summary>
         /// <param name="storyPath">The story file the game is running.</param>
-        public static async Task<bool> FillAsync(GameMap map, ZGame game, string storyPath)
+        public static async Task<bool> FillAsync(GameMap map, IGame game, string storyPath)
         {
-            if (game.Version != 3 || game.Location is not ZLocation start)
+            if (game is not ZGame { Version: 3 } infocom || infocom.Location is not ZLocation start)
             {
                 return false;
             }
 
-            StoryMap story = new(game);
+            StoryMap story = new(infocom);
             Dictionary<ushort, List<(string Direction, ushort To)>> exits = story.ReadRooms(start.Id);
 
             if (story.directions.Count == 0 || exits.Values.All(ways => ways.Count == 0))

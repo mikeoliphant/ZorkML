@@ -4,7 +4,7 @@ using UILayout;
 namespace ZorkML.UI
 {
     /// <summary>
-    /// Shows the game's upper window (ZGame.UpperWindow): lines of a fixed grid, in a monospaced font
+    /// Shows the game's upper window (IGame.UpperWindow): lines of a fixed grid, in a monospaced font
     /// so that the game's columns line up. As high as its lines, and nothing when there are none.
     /// </summary>
     /// <remarks>

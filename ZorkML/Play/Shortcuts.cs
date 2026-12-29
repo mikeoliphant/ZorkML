@@ -55,7 +55,7 @@ namespace ZorkML
         // between two commands
         private static readonly Regex AndThen = new(@",?\s+and\s+then,?\s+", RegexOptions.IgnoreCase);
 
-        private readonly GameDictionary dictionary;
+        private readonly IGameDictionary dictionary;
 
         /// <param name="Command">What to send to the game, or null if there's nothing to send.</param>
         /// <param name="Message">What to tell the player if there's nothing to send.</param>
@@ -64,7 +64,7 @@ namespace ZorkML
         /// <param name="IsAnswer">It's "yes" or "no", which may be meant for the model, if that was the last to speak.</param>
         public record Result(string? Command, string Message = "", bool IsOther = false, bool IsAnswer = false);
 
-        public Shortcuts(GameDictionary dictionary)
+        public Shortcuts(IGameDictionary dictionary)
         {
             this.dictionary = dictionary;
         }
