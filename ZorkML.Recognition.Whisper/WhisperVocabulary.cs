@@ -4,7 +4,7 @@ namespace ZorkML.Recognition.Whisper
 {
     /// <summary>
     /// The words that Whisper writes in one piece, from its model. Those are the usual ones: it puts others together from
-    /// pieces, such as the names that a game made up, and is more likely to get them wrong. If they can't be read, every word is usual.
+    /// pieces, such as made-up names, and is more likely to get them wrong. If they can't be read, every word is usual.
     /// </summary>
     public class WhisperVocabulary
     {

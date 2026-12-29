@@ -290,6 +290,12 @@ powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
 - [AudioIOSharp](https://github.com/mikeoliphant/AudioIOSharp) and [AudioDsp](https://github.com/mikeoliphant/AudioDsp) - sound in the window
 - [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) - the fonts
 
+# Trademarks
+
+ZorkML is an independent project. It is not affiliated with, endorsed by or sponsored by the owners of Zork, Infocom's other games or the Infocom name. "Zork", "Infocom" and the names of other games and products are trademarks of their respective owners.
+
+ZorkML does not include any games.
+
 # License
 
 ZorkML is licensed under the GNU General Public License, version 3 only (GPL-3.0-only). See [LICENSE](LICENSE). Dependencies keep their own licenses.
