@@ -10,8 +10,8 @@ namespace ZorkML
     /// </summary>
     /// <remarks>
     /// The object numbers say more than the game tells the player, which would give away a maze. So the drawn map has a single
-    /// place for rooms that look alike (the same name, and the same first line of description), without the ways between
-    /// them. It's marked the same as a room that leads back to itself while the game describes it anew, as if the player had
+    /// place for rooms that look alike (the same name, and the same first line of description, leaving out lines that the game
+    /// prints in other places too), without the ways between them. It's marked the same as a room that leads back to itself while the game describes it anew, as if the player had
     /// got somewhere: which of the two it is, is for the player to find out.
     /// </remarks>
     public class GameMap
@@ -62,7 +62,8 @@ namespace ZorkML
         // the first line of each room's description, as first seen
         private readonly Dictionary<ushort, string> openings = [];
 
-        // what the game printed whenever the player came into a room or looked at it, line by line
+        // what the game printed under a room's name whenever the player came into it or looked at it, line by line. It tells which
+        // lines are about more than one place (IsSaidElsewhere).
         private readonly Dictionary<ushort, HashSet<string>> knownLines = [];
 
         // the directions that the description of a room mentions and that led somewhere when they were tried out
@@ -339,6 +340,9 @@ namespace ZorkML
                 {
                     ExitsOf(exit.From)[exit.Way] = new Exit(exit.To, exit.Inferred, exit.Command);
                 }
+
+                // maps from older versions have rooms drawn as one that differ
+                SeparateLookalikes();
             }
         }
 
@@ -355,18 +359,30 @@ namespace ZorkML
                 NewWay = null;
 
                 RecordMove(before, command, after, gameReply, movedByCommand);
+
+                // what was printed can tell that the line two rooms have in common isn't about them
+                SeparateLookalikes();
             }
         }
 
-        private void NoteLines(ushort room, string gameReply)
+        private void NoteLines(ushort room, string name, string gameReply)
         {
+            string[] lines = gameReply.Split('\n');
+            int nameLine = HeadingLine(name, lines);
+
+            // what comes before can be about the room that the player was in
+            if (nameLine < 0)
+            {
+                return;
+            }
+
             if (!knownLines.TryGetValue(room, out HashSet<string>? known))
             {
                 known = [];
                 knownLines[room] = known;
             }
 
-            known.UnionWith(LinesOf(gameReply));
+            known.UnionWith(lines[(nameLine + 1)..].Select(line => line.Trim()).Where(line => line.Length > 0));
         }
 
         private static IEnumerable<string> LinesOf(string text) =>
@@ -399,6 +415,7 @@ namespace ZorkML
             // what it was like under the other name
             descriptions.Remove(room);
             openings.Remove(room);
+            knownLines.Remove(room);
 
             ushort drawn = DrawnAs(room);
             List<ushort> others = [.. drawnAs.Where(other => other.Value == drawn && other.Key != room).Select(other => other.Key)];
@@ -462,7 +479,7 @@ namespace ZorkML
 
             if (before?.Id != after.Id || IsLook(command))
             {
-                NoteLines(after.Id, gameReply);
+                NoteLines(after.Id, after.Name, gameReply);
             }
 
             // games often describe a room briefly on later visits, so only an explicit look replaces a description
@@ -928,16 +945,138 @@ namespace ZorkML
             // only as first seen: a room can change, but that doesn't make the player forget which it is
             if (opening.Length > 0 && openings.TryAdd(room, opening))
             {
-                FindLookalike(room, name, opening);
+                FindLookalike(room);
             }
         }
 
-        /// <summary>Has a room drawn as one found earlier, if there's one that looks the same.</summary>
-        private void FindLookalike(ushort room, string name, string opening)
+        /// <summary>Whether the player can't tell two rooms apart by what the game says there.</summary>
+        private bool LookAlike(ushort room, ushort other)
         {
-            foreach ((ushort other, string otherOpening) in openings)
+            if (names[room] != names[other] || !openings.TryGetValue(room, out string? opening) ||
+                !openings.TryGetValue(other, out string? otherOpening))
             {
-                if (other == room || otherOpening != opening || names[other] != name)
+                return false;
+            }
+
+            string? line = TellingLine(room);
+            string? otherLine = TellingLine(other);
+
+            // nothing of its own in either: then what they have in common is all that there is
+            return line == otherLine && (line != null || opening == otherOpening);
+        }
+
+        /// <summary>
+        /// The first line of a room's description that the game hasn't also printed in a room with another name: that's about the
+        /// weather, say, and not about the room. Null if there's none.
+        /// </summary>
+        private string? TellingLine(ushort room)
+        {
+            string name = names[room];
+
+            // as first seen, if that will do
+            IEnumerable<string> lines = LinesOf(descriptions.GetValueOrDefault(room, "")).Skip(1).Prepend(openings[room]);
+
+            return lines.FirstOrDefault(line => !IsSaidElsewhere(line, name));
+        }
+
+        private bool IsSaidElsewhere(string line, string name) =>
+            knownLines.Any(room => room.Value.Contains(line) && names[room.Key] != name);
+
+        /// <summary>
+        /// Gives rooms that are drawn as another one a place of their own, if it turns out that they don't look like it. The map is
+        /// laid out again then: what was found from there is in the wrong place too.
+        /// </summary>
+        private void SeparateLookalikes()
+        {
+            List<ushort> apart = [.. drawnAs.Where(pair => !LookAlike(pair.Key, pair.Value)).Select(pair => pair.Key)];
+
+            if (apart.Count == 0)
+            {
+                return;
+            }
+
+            List<ushort> stoodFor = [.. apart.Select(DrawnAs).Distinct()];
+
+            foreach (ushort room in apart)
+            {
+                drawnAs.Remove(room);
+            }
+
+            lookalikes.ExceptWith(stoodFor.Where(room => !drawnAs.ContainsValue(room)));
+
+            // they can still look like each other
+            foreach (ushort room in apart)
+            {
+                FindLookalike(room);
+            }
+
+            LayOutAgain();
+        }
+
+        /// <summary>
+        /// Places all rooms anew by the ways between them, but for the pinned ones and those that keep their distance from them.
+        /// </summary>
+        private void LayOutAgain()
+        {
+            grid.RemoveUnpinned();
+
+            List<MapPath> paths = FindPaths();
+            List<ushort> waiting = [.. names.Keys.Where(room => DrawnAs(room) == room && !grid.Contains(room))];
+
+            while (waiting.Count > 0)
+            {
+                // in the order they were found, but not before there's a way to them, if there will be one
+                int next = Math.Max(waiting.FindIndex(room => FindWayTo(room, paths) != null), 0);
+                ushort room = waiting[next];
+
+                if (FindWayTo(room, paths) is { } way)
+                {
+                    grid.Place(room, way.From, way.Side);
+                }
+                else
+                {
+                    grid.Place(room);
+                }
+
+                waiting.RemoveAt(next);
+
+                grid.Tidy(paths.Where(path => grid.Contains(path.From) && grid.Contains(path.To)));
+            }
+        }
+
+        /// <summary>A way to a room from one that has a place, with the compass direction if possible.</summary>
+        private (ushort From, MapStep? Side)? FindWayTo(ushort room, List<MapPath> paths)
+        {
+            (ushort From, MapStep? Side)? found = null;
+
+            foreach (MapPath path in paths)
+            {
+                ushort other = path.From == room ? path.To : path.From;
+
+                if ((path.From != room && path.To != room) || !grid.Contains(other))
+                {
+                    continue;
+                }
+
+                MapStep? side = path.To == room ? path.Heading() : path.Heading()?.Opposite();
+
+                if (side != null)
+                {
+                    return (other, side);
+                }
+
+                found ??= (other, null);
+            }
+
+            return found;
+        }
+
+        /// <summary>Has a room drawn as one found earlier, if there's one that looks the same.</summary>
+        private void FindLookalike(ushort room)
+        {
+            foreach (ushort other in openings.Keys)
+            {
+                if (other == room || !LookAlike(room, other))
                 {
                     continue;
                 }

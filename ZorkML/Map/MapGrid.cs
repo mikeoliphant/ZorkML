@@ -21,6 +21,8 @@ namespace ZorkML
 
         public (int X, int Y) this[ushort room] => places[room];
 
+        public bool Contains(ushort room) => places.ContainsKey(room);
+
         public bool IsPinned(ushort room) => pins.ContainsKey(room);
 
         /// <summary>The rooms that keep their distance from a pinned one. Null if it isn't pinned.</summary>
@@ -99,6 +101,17 @@ namespace ZorkML
             foreach (HashSet<ushort> neighbors in pins.Values)
             {
                 neighbors.Remove(room);
+            }
+        }
+
+        /// <summary>Takes all rooms off the grid but the pinned ones, and those that keep their distance from them.</summary>
+        public void RemoveUnpinned()
+        {
+            HashSet<ushort> staying = [.. pins.Keys, .. pins.Values.SelectMany(neighbors => neighbors)];
+
+            foreach (ushort room in places.Keys.Where(room => !staying.Contains(room)).ToList())
+            {
+                places.Remove(room);
             }
         }
 
