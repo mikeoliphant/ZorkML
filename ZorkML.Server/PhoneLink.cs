@@ -128,6 +128,8 @@ namespace ZorkML.Server
 
                     break;
                 }
+
+                await game.HelpAsync(inputs.Reader.WaitToReadAsync().AsTask(), () => segmenter.IsHearing);
             }
 
             connection.Dispose();
@@ -348,6 +350,10 @@ namespace ZorkML.Server
                             reader.StopSpeaking();
                         }
 
+                        break;
+
+                    case VoiceMessage.DropHelp:
+                        game.DropHelp();
                         break;
 
                     case VoiceMessage.SpeechDropped:

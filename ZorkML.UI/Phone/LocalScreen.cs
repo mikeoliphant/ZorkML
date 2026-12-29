@@ -113,6 +113,13 @@ namespace ZorkML.UI
             if (runner != null)
             {
                 runner.IsDevMode = isDevMode();
+                runner.IsPlayerSpeaking = voice is { IsHearing: true };
+
+                // also a line from before, or one that was pasted
+                if (Prompt is { IsEmpty: false })
+                {
+                    runner.DropHelp();
+                }
             }
 
             UpdateVoice(inputManager);
@@ -149,6 +156,7 @@ namespace ZorkML.UI
         public override bool HandleTextInput(char c)
         {
             voice?.NoteTyping();
+            runner?.DropHelp();
 
             return base.HandleTextInput(c);
         }

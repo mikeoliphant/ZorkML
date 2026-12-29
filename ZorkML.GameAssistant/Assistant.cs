@@ -509,28 +509,46 @@ namespace ZorkML.GameAssistant
             return ReplyAsync(question, note, playerCommand: null, question, "", replyOnlyOptions);
         }
 
-        public Task<string> HelpAsync(string line, ZText gameReply, bool isQuestion)
+        public async Task<string?> HelpAsync(string line, ZText gameReply, CancellationToken cancellationToken)
         {
-            if (isQuestion)
-            {
-                return AnswerAsync(line);
-            }
-
             string note = $"(This was sent to the game as the command \"{line}\" first. No game time passed, so the " +
                           $"game didn't act on it. It replied: \"{gameReply}\". If that already answers the player, answer " +
                           "with \"none\". Otherwise suggest a command the game understands, or reply if it was meant for " +
                           "you.)";
 
-            return ReplyAsync(line, note, line, DescribeCommand(line, gameReply), gameReply.Text.Trim(), anyStepOptions);
+            try
+            {
+                return await ReplyAsync(line, note, line, DescribeCommand(line, gameReply), gameReply.Text.Trim(), anyStepOptions,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                session.Log("HELP: dropped, the player went on");
+
+                return null;
+            }
+        }
+
+        public void TakeBackHelp()
+        {
+            session.Log("HELP: not shown, the player went on");
+
+            suggestion = null;
+            modelSpokeLast = false;
+
+            if (recentTalk.Count > 0)
+            {
+                recentTalk.RemoveAt(recentTalk.Count - 1);
+            }
         }
 
         /// <summary>Has the model reply to a line, and keeps that for a while.</summary>
         /// <param name="said">What's kept of the player's side: not the note, which is only of use for this request.</param>
         /// <param name="alreadySeen">What the player has just seen, and doesn't have to be told again.</param>
         private async Task<string> ReplyAsync(string line, string note, string? playerCommand, string said, string alreadySeen,
-            ChatOptions options)
+            ChatOptions options, CancellationToken cancellationToken = default)
         {
-            (string reply, string answer) = await AskModelAsync(line, note, playerCommand, options);
+            (string reply, string answer) = await AskModelAsync(line, note, playerCommand, options, cancellationToken);
 
             if (reply == alreadySeen)
             {
@@ -553,10 +571,12 @@ namespace ZorkML.GameAssistant
         /// <param name="note">What the model should know about the line, and what's wanted.</param>
         /// <param name="playerCommand">The player's command, which a suggestion would replace. Null if the line isn't
         /// one.</param>
+        /// <param name="cancellationToken">For help in the background. The player isn't waiting for that, so they aren't told that it
+        /// takes long.</param>
         /// <returns>What to tell the player, which may be nothing, and the model's final answer as it gave it, for the
         /// history.</returns>
         private async Task<(string Reply, string Answer)> AskModelAsync(string playerInput, string note,
-            string? playerCommand, ChatOptions options)
+            string? playerCommand, ChatOptions options, CancellationToken cancellationToken = default)
         {
             string state = $"The game's status line: {DescribeStatus()}\n\n{await DescribeStateAsync()}".Trim();
 
@@ -568,8 +588,12 @@ namespace ZorkML.GameAssistant
 
             session.Log($"STATE:\n{state}");
 
-            await memory.WaitForSummaryAsync();
-            AnnounceLoading();
+            await memory.WaitForSummaryAsync(cancellationToken);
+
+            if (!cancellationToken.CanBeCanceled)
+            {
+                AnnounceLoading();
+            }
 
             List<ChatMessage> turn = [new(ChatRole.User, $"{playerInput}\n\n{note}")];
             bool hasAsked = false;
@@ -582,10 +606,13 @@ namespace ZorkML.GameAssistant
 
                 try
                 {
-                    (action, text, raw) = await NextStepAsync(turn, state, options);
+                    (action, text, raw) = await NextStepAsync(turn, state, options, cancellationToken);
                 }
                 catch (LanguageModelException ex)
                 {
+                    // being cancelled can look like a failure
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     // the game's own complaint about a command has been shown, which will do once the player knows
                     if (options == replyOnlyOptions || ex.Message != lastProblem)
                     {
@@ -731,7 +758,7 @@ namespace ZorkML.GameAssistant
             string.Join(' ', AssistantRequest.WordsOf(command).Where(word => word is not ("the" or "a" or "an")));
 
         private async Task<(string Action, string Text, string Raw)> NextStepAsync(List<ChatMessage> turn,
-            string state, ChatOptions options)
+            string state, ChatOptions options, CancellationToken cancellationToken)
         {
             List<ChatMessage> messages = memory.Prompt();
 
@@ -746,13 +773,13 @@ namespace ZorkML.GameAssistant
             messages.Add(new ChatMessage(ChatRole.User, $"{state}\n\nThe player says:\n{turn[0].Text}"));
             messages.AddRange(turn.Skip(1));
 
-            return await GetStepAsync(messages, options);
+            return await GetStepAsync(messages, options, cancellationToken);
         }
 
         private async Task<(string Action, string Text, string Raw)> GetStepAsync(List<ChatMessage> messages,
-            ChatOptions options)
+            ChatOptions options, CancellationToken cancellationToken = default)
         {
-            ChatResponse response = await chatClient.GetResponseAsync(messages, options);
+            ChatResponse response = await chatClient.GetResponseAsync(messages, options, cancellationToken);
 
             string raw = response.Text.Trim();
 

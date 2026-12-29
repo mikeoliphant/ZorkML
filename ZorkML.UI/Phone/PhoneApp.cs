@@ -121,6 +121,20 @@ namespace ZorkML.UI
             Game.Leave(maxTime ?? MaxEndTime);
         }
 
+        /// <summary>The player has typed something of a line in the app's text box: they don't need help with their last one any
+        /// more.</summary>
+        public void DropHelp()
+        {
+            if (IsFromPC)
+            {
+                Client.DropHelp();
+
+                return;
+            }
+
+            Game.Runner?.DropHelp();
+        }
+
         /// <summary>Sends a line that the player typed.</summary>
         /// <returns>Whether the game took it.</returns>
         public bool SendLine(string line)

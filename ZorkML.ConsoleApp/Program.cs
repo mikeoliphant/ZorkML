@@ -125,6 +125,9 @@ namespace ZorkML.ConsoleApp
             Console.WriteLine($"{model} Type 'exit' to stop.");
             Console.WriteLine($"Transcript: {session.LogPath}\n");
 
+            void writeReply(string reply) =>
+                WriteColored($"Assistant: {reply}{(session.Assistant.IsOfferOpen ? GameSession.OfferHint : "")}\n", ConsoleColor.Yellow);
+
             while (!session.Game.IsFinished)
             {
                 if (session.Game.Status is ZStatusLine status)
@@ -137,6 +140,16 @@ namespace ZorkML.ConsoleApp
                 }
 
                 Console.Write("You: ");
+
+                if (await HelpAsync(session) is { Length: > 0 } help)
+                {
+                    Console.WriteLine("\n");
+
+                    writeReply(help);
+
+                    Console.Write("You: ");
+                }
+
                 string? input = Console.ReadLine()?.Trim();
 
                 if (input == null || input.Equals("exit", StringComparison.OrdinalIgnoreCase))
@@ -155,10 +168,29 @@ namespace ZorkML.ConsoleApp
 
                 if (!string.IsNullOrWhiteSpace(reply))
                 {
-                    string hint = session.Assistant.IsOfferOpen ? GameSession.OfferHint : "";
-
-                    WriteColored($"Assistant: {reply}{hint}\n", ConsoleColor.Yellow);
+                    writeReply(reply);
                 }
+            }
+        }
+
+        /// <summary>Has the model help with the last line, if it needs any, until the player types something.</summary>
+        static async Task<string> HelpAsync(GameSession session)
+        {
+            using CancellationTokenSource stop = new();
+
+            string help = await session.HelpAsync(WaitForKeyAsync(stop.Token));
+
+            stop.Cancel();
+
+            return help;
+        }
+
+        /// <summary>Waits until there's a key to read, or for ever if the input comes from a file.</summary>
+        static async Task WaitForKeyAsync(CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested && (Console.IsInputRedirected || !Console.KeyAvailable))
+            {
+                await Task.Delay(50, CancellationToken.None);
             }
         }
 

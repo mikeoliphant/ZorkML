@@ -92,6 +92,10 @@ namespace ZorkML.Remote
         /// <summary>From the PC, to a phone, at the start and after each line: 1 if the game waits for a single key, and 0 if it
         /// waits for a line. It also shows that the PC takes typed lines. Apps from before this ignore it.</summary>
         WantsKey = 23,
+
+        /// <summary>From the phone: the player has typed something of a line, so they don't need help with their last one any more.
+        /// Servers from before this ignore it.</summary>
+        DropHelp = 24,
     }
 
     /// <summary>What a client is for the game. The PC takes those with all of these, one at a time, and any number of those

@@ -27,6 +27,9 @@ namespace ZorkML.UI
 
         private bool isTyping;
 
+        // what was at the prompt the last time
+        private string? promptText;
+
         // the last thing shown, if it's the game's
         private ZText? lastGameText;
 
@@ -148,6 +151,16 @@ namespace ZorkML.UI
         public override void HandleInput(InputManager inputManager)
         {
             base.HandleInput(inputManager);
+
+            if (Prompt != null && Prompt.Text != promptText)
+            {
+                promptText = Prompt.Text;
+
+                if (!Prompt.IsEmpty)
+                {
+                    client.DropHelp();
+                }
+            }
 
             while (client.TryTakeText(out (VoiceText Kind, ZText? Text) text))
             {

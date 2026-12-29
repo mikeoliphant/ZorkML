@@ -176,6 +176,9 @@ namespace ZorkML.Remote
             return true;
         }
 
+        /// <summary>Tells the PC that the player is typing a line: they don't need help with their last one any more.</summary>
+        public void DropHelp() => _ = SendAsync(talking => talking.SendAsync(VoiceMessage.DropHelp, ""));
+
         /// <summary>Sends the key that the game waits for.</summary>
         /// <param name="key">A character, or empty for Enter.</param>
         public void SendKey(string key)

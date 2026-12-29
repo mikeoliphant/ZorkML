@@ -113,6 +113,12 @@ namespace ZorkML
         /// changed at any time.</summary>
         public bool IsDevMode { get; set; }
 
+        /// <summary>Whether the player is saying something now, until it's known what. Help with a command isn't given over that.</summary>
+        public bool IsPlayerSpeaking { get; set; }
+
+        /// <summary>The player has started typing: they don't need help with their last command any more.</summary>
+        public void DropHelp() => session?.DropHelp();
+
         /// <summary>What the speech recognizer should know of the game now.</summary>
         public RecognizerHints Hints => hints;
 
@@ -521,7 +527,20 @@ namespace ZorkML
                     hints = await interpreter.GetHintsAsync();
                 }
 
-                if (!await input.Reader.WaitToReadAsync())
+                Task<bool> nextInput = input.Reader.WaitToReadAsync().AsTask();
+                string help = await session.HelpAsync(nextInput, () => IsPlayerSpeaking);
+
+                if (help.Length > 0)
+                {
+                    PostReply(session, help);
+
+                    if (place != null)
+                    {
+                        await KeepAsync(place, game, playedMap);
+                    }
+                }
+
+                if (!await nextInput)
                 {
                     yield break;
                 }

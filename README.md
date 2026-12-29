@@ -31,7 +31,7 @@ Commands go to the game first, and you see the game's own text. If the game does
 Try "open mailbox"? (y for yes)
 ```
 
-It is only sent to the game if you say yes.
+It is only sent to the game if you say yes. You don't have to wait for it: if you start typing first, there is no suggestion.
 
 Questions are answered by the LLM. End them with a question mark, so that they never go to the game as a command.
 

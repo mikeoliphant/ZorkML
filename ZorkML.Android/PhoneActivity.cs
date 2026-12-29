@@ -83,7 +83,8 @@ namespace ZorkML.Android
             // it saves the battery, and a TV's GPU can be slow
             view.Host.RedrawOnlyWhenDirty = true;
 
-            lineBox = new LineBox(this, () => app.WantsKey, line => app.SendLine(line), key => app.SendKey(key), () => app.SetTyping(false));
+            lineBox = new LineBox(this, () => app.WantsKey, line => app.SendLine(line), key => app.SendKey(key), () => app.DropHelp(),
+                () => app.SetTyping(false));
 
             content = new KeyboardLayout(this, view, lineBox);
 

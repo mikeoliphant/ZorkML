@@ -17,6 +17,8 @@ namespace ZorkML
 
         private const int MaxUndo = 20;
 
+        private static readonly TimeSpan SpeakingCheckTime = TimeSpan.FromMilliseconds(50);
+
         private readonly Shortcuts shortcuts;
         private readonly StreamWriter? log;
 
@@ -31,6 +33,13 @@ namespace ZorkML
 
         // the last command sent to the game, for "again" and "oops"
         private string? lastCommand;
+
+        // a command that the game didn't act on, for the assistant to help with, and what stops that. The player's typing can end it
+        // from another thread.
+        private volatile FailedCommand? failedCommand;
+        private volatile CancellationTokenSource? helpStop;
+
+        private record FailedCommand(string Line, ZText Reply);
 
         /// <summary>What everything was like before a line from the player.</summary>
         /// <param name="Line">What was done after that, to tell the player.</param>
@@ -160,6 +169,8 @@ namespace ZorkML
             {
                 return "";
             }
+
+            DropHelp();
 
             if (IsUndo(line))
             {
@@ -294,11 +305,73 @@ namespace ZorkML
             return reply.Length > 0 ? reply : Assistant?.OfferRecap() ?? "";
         }
 
+        /// <summary>
+        /// Has the assistant help with the last line, if the game didn't act on it, while the player can do something else already. To be
+        /// called while waiting for that, and nothing else here meanwhile, but <see cref="DropHelp"/>.
+        /// </summary>
+        /// <param name="nextInput">Completes when the player does something. That ends the help. If nothing comes of what they did, such
+        /// as a noise that isn't speech, this can be called again.</param>
+        /// <param name="isPlayerSpeaking">Whether the player is saying something now: the help waits until it's known what.</param>
+        /// <returns>What to tell the player. Empty if there's nothing, or if they were faster.</returns>
+        public async Task<string> HelpAsync(Task nextInput, Func<bool>? isPlayerSpeaking = null)
+        {
+            CancellationTokenSource stop = new();
+
+            // in this order: DropHelp can come in between
+            helpStop = stop;
+
+            if (nextInput.IsCompleted || Assistant is not { IsThere: true } helper || failedCommand is not FailedCommand failed)
+            {
+                return "";
+            }
+
+            Task<string?> helping = helper.HelpAsync(failed.Line, failed.Reply, stop.Token);
+
+            await Task.WhenAny(helping, nextInput);
+
+            while (!nextInput.IsCompleted && !stop.IsCancellationRequested && isPlayerSpeaking?.Invoke() == true)
+            {
+                await Task.WhenAny(nextInput, Task.Delay(SpeakingCheckTime));
+            }
+
+            if (nextInput.IsCompleted)
+            {
+                stop.Cancel();
+            }
+
+            string? help = await helping;
+
+            if (stop.IsCancellationRequested)
+            {
+                if (help != null)
+                {
+                    helper.TakeBackHelp();
+                }
+
+                return "";
+            }
+
+            failedCommand = null;
+
+            return help ?? "";
+        }
+
+        /// <summary>
+        /// Forgets about helping with the last line: the player goes on by themselves. Can be called at any time, on any thread.
+        /// </summary>
+        public void DropHelp()
+        {
+            failedCommand = null;
+
+            helpStop?.Cancel();
+        }
+
         /// <summary>Walks to a room that the player chose on the map (<see cref="Walker"/>).</summary>
         public async Task GoToAsync(ZLocation room)
         {
             Log($"PLAYER: goto {room.Name} (chosen on the map)");
 
+            DropHelp();
             Assistant?.DropOffer();
 
             if (!await Shadow.IsAtCommandPromptAsync(Game))
@@ -402,7 +475,8 @@ namespace ZorkML
 
         /// <summary>
         /// Handles a line that isn't one of the usual commands, with the assistant's help. Anything but a clear question goes to the
-        /// game first. The assistant only gets it if the game didn't act on it.
+        /// game first. The assistant only gets it if the game didn't act on it. The player waits for an answer to a question, but not
+        /// for help with a command (<see cref="HelpAsync"/>).
         /// </summary>
         private async Task<string> HandleWithHelpAsync(string line, bool isForGame, IGameAssistant helper)
         {
@@ -439,7 +513,14 @@ namespace ZorkML
                 return "";
             }
 
-            return await helper.HelpAsync(line, reply, isQuestion);
+            if (isQuestion)
+            {
+                return await helper.AnswerAsync(line);
+            }
+
+            failedCommand = new FailedCommand(line, reply);
+
+            return "";
         }
 
         /// <summary>
@@ -451,6 +532,8 @@ namespace ZorkML
         public async Task<ZText> SendKeyAsync(string key)
         {
             ZLocation? before = Game.Location;
+
+            DropHelp();
 
             ZText reply = await Game.SendAsync(key);
 

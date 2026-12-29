@@ -139,6 +139,38 @@ namespace ZorkML.Server
         public Task HandleAsync(SpokenLine line) =>
             HandleAsync(line.Text, line.Kind is not (SpokenKind.Rejected or SpokenKind.Repeat), () => ActAsync(line));
 
+        /// <summary>Helps with the last line if the game didn't act on it, unless the player does something first (<see
+        /// cref="GameSession.HelpAsync"/>).</summary>
+        public async Task HelpAsync(Task nextInput, Func<bool> isPlayerSpeaking)
+        {
+            string help;
+
+            try
+            {
+                help = await session.HelpAsync(nextInput, isPlayerSpeaking);
+            }
+            catch (HttpRequestException ex)
+            {
+                Console.WriteLine($"The model failed: {ex.Message}");
+
+                return;
+            }
+
+            if (help.Length == 0)
+            {
+                return;
+            }
+
+            lastSaid = lastSaid.Append($"\n{help}").Trim();
+
+            await ShowAsync(VoiceText.Reply, ZText.Plain(help));
+
+            phone?.Read(speechText.Format(help));
+        }
+
+        /// <summary>The player has started typing. Can be called at any time, on any thread.</summary>
+        public void DropHelp() => session.DropHelp();
+
         /// <summary>Handles a line that was typed, exactly as it is, or a key.</summary>
         /// <param name="isKey">Whether it's a key, pressed when the game wanted one. If it doesn't any more, nothing happens.</param>
         public async Task HandleTypedAsync(string text, bool isKey)

@@ -158,14 +158,14 @@ namespace ZorkML.GameAssistant
         /// Waits for the summary being written, if any: the model can't answer meanwhile, and with the summary it has less
         /// to read.
         /// </summary>
-        public async Task WaitForSummaryAsync()
+        public async Task WaitForSummaryAsync(CancellationToken cancellationToken = default)
         {
             if (newSummary == null)
             {
                 return;
             }
 
-            await newSummary;
+            await newSummary.WaitAsync(cancellationToken);
 
             TakeNewSummary();
         }

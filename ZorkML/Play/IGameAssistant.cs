@@ -63,9 +63,15 @@ namespace ZorkML
         /// <summary>Answers a question that the game hasn't seen.</summary>
         Task<string> AnswerAsync(string question);
 
-        /// <summary>Helps with a line that the game didn't act on. Returns what to tell the player, which may be nothing.</summary>
-        /// <param name="gameReply">What the game said to it. For a question, the player hasn't seen it.</param>
-        Task<string> HelpAsync(string line, ZText gameReply, bool isQuestion);
+        /// <summary>
+        /// Helps with a line that the game didn't act on, while the player can go on. Returns what to tell them, which may be nothing,
+        /// or null if it was cancelled: then it's as if it had never been asked.
+        /// </summary>
+        /// <param name="gameReply">What the game said to it, which the player has seen.</param>
+        Task<string?> HelpAsync(string line, ZText gameReply, CancellationToken cancellationToken);
+
+        /// <summary>The player went on before they were shown the help that there was: forgets it.</summary>
+        void TakeBackHelp();
 
         /// <summary>The game has replied to a line. Not all of them are to be remembered: see <see cref="Remember"/>.</summary>
         /// <param name="hasMoved">Whether the player is in another room now.</param>

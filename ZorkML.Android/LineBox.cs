@@ -28,17 +28,21 @@ namespace ZorkML.Android
         private readonly Func<bool> wantsKey;
         private readonly Func<string, bool> sendLine;
         private readonly Action<string> sendKey;
+        private readonly Action noteTyping;
 
         /// <param name="wantsKey">Whether the game waits for a single key: the first one typed is sent at once.</param>
         /// <param name="sendLine">Sends a line. If it returns false, the line stays in the box.</param>
         /// <param name="sendKey">Sends a key: a character, or empty for Enter.</param>
+        /// <param name="noteTyping">Called when the player has typed something of a line.</param>
         /// <param name="talk">Changes to talking.</param>
-        public LineBox(Context context, Func<bool> wantsKey, Func<string, bool> sendLine, Action<string> sendKey, Action talk)
+        public LineBox(Context context, Func<bool> wantsKey, Func<string, bool> sendLine, Action<string> sendKey, Action noteTyping,
+            Action talk)
             : base(context)
         {
             this.wantsKey = wantsKey;
             this.sendLine = sendLine;
             this.sendKey = sendKey;
+            this.noteTyping = noteTyping;
 
             edit = new EditText(context)
             {
@@ -60,7 +64,7 @@ namespace ZorkML.Android
                 Enter();
             };
 
-            edit.AfterTextChanged += (_, _) => SendKeyIfWanted();
+            edit.AfterTextChanged += (_, _) => TakeTyped();
 
             talkButton = new Button(context) { Text = "Talk" };
 
@@ -151,12 +155,19 @@ namespace ZorkML.Android
             }
         }
 
-        private void SendKeyIfWanted()
+        private void TakeTyped()
         {
             string text = edit.Text ?? "";
 
-            if (text.Length == 0 || !wantsKey())
+            if (text.Length == 0)
             {
+                return;
+            }
+
+            if (!wantsKey())
+            {
+                noteTyping();
+
                 return;
             }
 
