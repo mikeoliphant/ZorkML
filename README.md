@@ -15,7 +15,7 @@ ZorkML has cross-platform support for Windows, Linux, and macOS.
 # Features
 
 - Plays Z-machine story files (.z1 to .z8, or a Blorb containing one)
-- Plays Glulx story files (.ulx, or a Blorb containing one), as larger newer games often are. In these, the LLM only answers questions with a "?" so far
+- Plays Glulx story files (.ulx, or a Blorb containing one), as larger newer games often are
 - Ask questions in plain English: "what am I carrying?", "what was the name of that wizard guy?"
 - When the game doesn't understand a command, the LLM suggests one that it would
 - Automatic mapping

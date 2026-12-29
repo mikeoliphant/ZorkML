@@ -144,17 +144,13 @@ namespace ZorkML
             return !IsFinished;
         }
 
-        /// <summary>
-        /// Whether the last thing that the game printed is a question: one of its own, such as whether to quit, or its parser's, such as
-        /// which door.
-        /// </summary>
-        internal bool HasAsked => TakeText(null).Text.TrimEnd().TrimEnd('>').TrimEnd().EndsWith('?');
-
         /// <summary>Makes a copy, for <see cref="SetTo"/>.</summary>
         internal GlrGame Copy() => new(this);
 
         /// <summary>What the game is like now, for any number of copies. The game must be waiting for input.</summary>
         internal MachineState Capture() => machine.Capture();
+
+        internal GlulxMachine Machine => machine;
 
         /// <summary>Sets a copy to what the game was like.</summary>
         /// <param name="known">What is known about the rooms.</param>
