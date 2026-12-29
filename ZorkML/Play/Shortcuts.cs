@@ -90,9 +90,10 @@ namespace ZorkML
                 return new Result($"{KnownForm(Examine, word)} {rest}".Trim());
             }
 
+            // without a dictionary, only the game can tell which word was wrong
             if (Oops.Contains(word))
             {
-                return Correct(lastCommand, rest);
+                return !dictionary.IsKnown ? null : Correct(lastCommand, rest);
             }
 
             if (rest.Equals("game", StringComparison.OrdinalIgnoreCase) && GameCommands.Contains(word))

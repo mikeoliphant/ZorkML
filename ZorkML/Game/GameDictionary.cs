@@ -87,6 +87,8 @@ namespace ZorkML
             return isInfocom ? (InfocomVerb, InfocomNoun) : (0, 0);
         }
 
+        public bool IsKnown => true;
+
         /// <summary>
         /// Whether the game knows a word. It only looks at the first letters (6, or 9 in later games), as the game does.
         /// </summary>

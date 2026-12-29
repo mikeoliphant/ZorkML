@@ -18,6 +18,7 @@ namespace ZorkML
         public const string MapSection = "ZMmp";
         public const string HistorySection = "ZMhi";
         public const string PlaceSection = "ZMpl";
+        public const string StateSection = "ZMst";
 
         private const int HeaderLength = 12;
         private const int SectionHeaderLength = 8;
@@ -65,6 +66,24 @@ namespace ZorkML
         }
 
         /// <summary>
+        /// Makes a file with only a section of ours, for a place in a game that its own SAVE isn't used for. Makes its folder if that isn't
+        /// there.
+        /// </summary>
+        public static void Create(string path, string name, byte[] data)
+        {
+            using MemoryStream file = new();
+
+            file.Write("FORM\0\0\0\0IFZS"u8);
+            WriteSection(file, name, data);
+
+            byte[] contents = file.ToArray();
+            BinaryPrimitives.WriteInt32BigEndian(contents.AsSpan(4), contents.Length - 8);
+
+            Prepare(path);
+            Write(path, contents);
+        }
+
+        /// <summary>
         /// Checks that a file can be written, before the game says that it's saved. Makes its folder if that isn't there.
         /// </summary>
         public static void Prepare(string path)
@@ -95,6 +114,10 @@ namespace ZorkML
                 throw;
             }
         }
+
+        /// <summary>Whether it's what can go wrong with a file. The last are for a path that can't be one.</summary>
+        internal static bool IsFileProblem(Exception ex) =>
+            ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 
         private static string NewPathFor(string path) => path + ".new";
 

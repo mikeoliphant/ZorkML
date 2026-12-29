@@ -83,6 +83,56 @@ namespace ZorkML
 
         public override string ToString() => Text;
 
+        /// <summary>
+        /// Normalizes line endings, and drops the trailing ">" prompt the game prints before reading a command,
+        /// keeping the styles of what's left.
+        /// </summary>
+        internal ZText WithoutPrompt()
+        {
+            string raw = Text;
+            ZTextStyle[] styles = CharStyles();
+            StringBuilder cleaned = new(raw.Length);
+            List<ZTextStyle> cleanedStyles = new(raw.Length);
+
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+
+                if (c == '\r')
+                {
+                    if (i + 1 < raw.Length && raw[i + 1] == '\n')
+                    {
+                        continue;
+                    }
+
+                    c = '\n';
+                }
+
+                cleaned.Append(c);
+                cleanedStyles.Add(styles[i]);
+            }
+
+            int length = TrimmedLength(cleaned, cleaned.Length);
+
+            if (length > 0 && cleaned[length - 1] == '>')
+            {
+                length = TrimmedLength(cleaned, length - 1);
+            }
+
+            return ZText.FromCharStyles(cleaned.ToString(0, length), cleanedStyles);
+        }
+
+        // the length without trailing white space
+        private static int TrimmedLength(StringBuilder text, int length)
+        {
+            while (length > 0 && char.IsWhiteSpace(text[length - 1]))
+            {
+                length--;
+            }
+
+            return length;
+        }
+
         /// <summary>The style of each character.</summary>
         internal ZTextStyle[] CharStyles()
         {

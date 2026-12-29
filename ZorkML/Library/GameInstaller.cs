@@ -176,7 +176,13 @@ namespace ZorkML
             return GameLibrary.HasStoryExtension(name) ? name : Path.GetFileNameWithoutExtension(name) + ExtensionFor(story);
         }
 
-        private static string ExtensionFor(byte[] story) => StoryFile.IsBlorb(story) ? ".zblorb" : $".z{StoryFile.FindVersion(story)}";
+        private static string ExtensionFor(byte[] story) => (StoryFile.IsBlorb(story), StoryFile.IsGlulx(story)) switch
+        {
+            (true, true) => ".gblorb",
+            (true, false) => ".zblorb",
+            (false, true) => ".ulx",
+            _ => $".z{StoryFile.FindVersion(story)}",
+        };
 
         /// <summary>The stories in a folder that can be played, or only the main one if it's known.</summary>
         /// <exception cref="IOException">There are none, for the reason in the message.</exception>
@@ -199,7 +205,7 @@ namespace ZorkML
                 {
                     stories.Add(path);
                 }
-                else if (StoryFile.IsBlorb(file) || StoryFile.HasSerialNumber(file))
+                else if (StoryFile.IsBlorb(file) || StoryFile.IsGlulx(file) || StoryFile.HasSerialNumber(file))
                 {
                     unnamed.Add((path, ExtensionFor(file)));
                 }

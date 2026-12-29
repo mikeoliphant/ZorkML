@@ -49,11 +49,12 @@ namespace ZorkML
         private const string SearchAddress = "https://ifdb.org/search?json&game&searchfor=";
         private const string GameAddress = "https://ifdb.org/viewgame?json&id=";
 
-        // IFDB's names for the formats, "Z-Code" and "Z-Code/Blorb", in a search
-        private const string FormatFilter = "format:z-code*";
+        // IFDB's names for the formats, "Z-Code" and "Z-Code/Blorb" and the same for Glulx, in a search. It has no "or", so each is a
+        // search of its own.
+        private static readonly string[] FormatFilters = ["format:z-code*", "format:glulx*"];
 
         // and in the details of a game
-        private static readonly string[] Formats = ["zcode", "blorb/zcode"];
+        private static readonly string[] Formats = ["zcode", "blorb/zcode", "glulx", "blorb/glulx"];
 
         // how many it sends at once; a game can be among them several times
         private const int PageSize = 100;
@@ -86,13 +87,36 @@ namespace ZorkML
             return client;
         }
 
-        /// <summary>Searches for games that the Z-machine can run.</summary>
+        /// <summary>Searches for games that ZorkML can play.</summary>
         /// <param name="words">As in IFDB's own search, so "genre:mystery" works too. Empty for all games, the best rated first.</param>
         /// <param name="page">From 1.</param>
         public async Task<IfdbPage> SearchAsync(string words, int page, CancellationToken cancellationToken)
         {
-            string query = $"{words.Trim()} {FormatFilter}".Trim();
+            words = words.Trim();
 
+            List<FoundGame>[] found = await Task.WhenAll(FormatFilters.Select(filter =>
+                SearchFormatAsync($"{words} {filter}".Trim(), page, cancellationToken)));
+
+            // IFDB sorts by rating if there are no words, and by what fits best if there are, but doesn't say how well that is
+            IEnumerable<FoundGame> sorted = words.Length == 0
+                ? found.SelectMany(games => games).OrderByDescending(each => each.Stars)
+                : found.SelectMany(games => games.Index())
+                       .OrderByDescending(each => each.Item.Game.Title.Contains(words, StringComparison.OrdinalIgnoreCase))
+                       .ThenBy(each => each.Index)
+                       .ThenByDescending(each => each.Item.Stars)
+                       .Select(each => each.Item);
+
+            // one that's there in both formats was found twice
+            List<IfdbGame> games = [.. sorted.Select(each => each.Game).Where(game => game.Id.Length > 0).DistinctBy(game => game.Id)];
+
+            return new IfdbPage(games, found.Any(games => games.Count >= PageSize));
+        }
+
+        /// <param name="Stars">What IFDB sorts by: the rating, less if there are only a few.</param>
+        private record FoundGame(IfdbGame Game, double Stars);
+
+        private async Task<List<FoundGame>> SearchFormatAsync(string query, int page, CancellationToken cancellationToken)
+        {
             using JsonDocument answer = await AskAsync($"{SearchAddress}{Uri.EscapeDataString(query)}&pg={page}", cancellationToken);
 
             if (!answer.RootElement.TryGetProperty("games", out JsonElement found) || found.ValueKind != JsonValueKind.Array)
@@ -100,9 +124,14 @@ namespace ZorkML
                 throw new IOException("IFDB sent an answer that can't be read.");
             }
 
-            List<IfdbGame> games = [.. found.EnumerateArray().Select(ReadGame).Where(game => game.Id.Length > 0).DistinctBy(game => game.Id)];
+            return [.. found.EnumerateArray().Select(game => new FoundGame(ReadGame(game), ReadStars(game)))];
+        }
 
-            return new IfdbPage(games, found.GetArrayLength() >= PageSize);
+        private static double ReadStars(JsonElement game)
+        {
+            JsonElement stars = Child(game, "starSort");
+
+            return stars.ValueKind == JsonValueKind.Number ? stars.GetDouble() : 0;
         }
 
         public async Task<IfdbDetails> GetDetailsAsync(IfdbGame game, CancellationToken cancellationToken)

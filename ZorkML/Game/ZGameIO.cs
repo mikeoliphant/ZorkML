@@ -307,7 +307,7 @@ namespace ZorkML
             {
                 SaveFile.Prepare(path);
             }
-            catch (Exception ex) when (IsFileProblem(ex))
+            catch (Exception ex) when (SaveFile.IsFileProblem(ex))
             {
                 FileProblem = $"The game couldn't be saved: {ex.Message}";
 
@@ -325,7 +325,7 @@ namespace ZorkML
 
                 SavedPath = path;
             }
-            catch (Exception ex) when (IsFileProblem(ex))
+            catch (Exception ex) when (SaveFile.IsFileProblem(ex))
             {
                 // the game thinks that it worked
                 FileProblem = $"The game couldn't be saved: {ex.Message}";
@@ -347,17 +347,13 @@ namespace ZorkML
 
                 return file;
             }
-            catch (Exception ex) when (IsFileProblem(ex))
+            catch (Exception ex) when (SaveFile.IsFileProblem(ex))
             {
                 FileProblem = $"The save couldn't be read: {ex.Message}";
 
                 return null;
             }
         }
-
-        // the last are for a path that can't be one
-        private static bool IsFileProblem(Exception ex) =>
-            ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 
         /// <summary>Keeps what the game writes, and passes all of it on when it's done.</summary>
         private class SaveStream : MemoryStream

@@ -1,6 +1,6 @@
 # ZorkML
 
-ZorkML is a cross-platform (Windows, Linux, Mac) application for playing Z-machine text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an (optional) LLM at your side and a map that draws itself as you explore.
+ZorkML is a cross-platform (Windows, Linux, Mac) application for playing Z-machine and Glulx text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an (optional) LLM at your side and a map that draws itself as you explore.
 
 It also has optional support for voice command input and audio narration with generated speech.
 
@@ -15,6 +15,7 @@ ZorkML has cross-platform support for Windows, Linux, and macOS.
 # Features
 
 - Plays Z-machine story files (.z1 to .z8, or a Blorb containing one)
+- Plays Glulx story files (.ulx, or a Blorb containing one), as larger newer games often are. The map and "goto" don't work in these yet, and the LLM only answers questions with a "?"
 - Ask questions in plain English: "what am I carrying?", "what was the name of that wizard guy?"
 - When the game doesn't understand a command, the LLM suggests one that it would
 - Automatic mapping
@@ -283,6 +284,7 @@ powershell -ExecutionPolicy Bypass -File Dependencies\build-audiocpp.ps1
 # Built with
 
 - [ZLR](https://github.com/taradinoc/zlr) - the Z-machine interpreter ([with small changes](https://github.com/mikeoliphant/zlr) for old Inform games)
+- [GLR](https://github.com/mikeoliphant/glr) - the Glulx interpreter
 - [UILayout](https://github.com/mikeoliphant/UILayout) - the user interface
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) - running the LLM
 - [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B) by the Qwen team (licensed under Apache 2.0), as prepared by [Unsloth](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) - the LLM

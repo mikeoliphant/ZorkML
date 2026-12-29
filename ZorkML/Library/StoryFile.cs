@@ -8,7 +8,7 @@ namespace ZorkML
         /// <summary>Why version 6 is refused: the interpreter has neither its pictures nor its windows.</summary>
         public const string NeedsGraphics = "This game needs graphics that ZorkML doesn't support.";
 
-        public const string NotAStory = "This isn't a Z-machine game.";
+        public const string NotAStory = "This isn't a Z-machine or Glulx game.";
 
         /// <summary>The version with graphics, which can't be played.</summary>
         public const int GraphicalVersion = 6;
@@ -26,10 +26,14 @@ namespace ZorkML
         public static bool IsBlorb(ReadOnlySpan<byte> file) =>
             file.Length >= BlorbHeaderSize && file.StartsWith("FORM"u8) && file[8..].StartsWith("IFRS"u8);
 
+        /// <summary>Whether it's a Glulx game, or a Blorb with one.</summary>
+        public static bool IsGlulx(ReadOnlySpan<byte> file) =>
+            (IsBlorb(file) ? FindStory(file, "GLUL"u8) : file).StartsWith("Glul"u8);
+
         /// <summary>The Z-machine version (1 to 8) of a story file, or of the story in a Blorb. Null if it isn't one.</summary>
         public static int? FindVersion(ReadOnlySpan<byte> file)
         {
-            ReadOnlySpan<byte> story = IsBlorb(file) ? FindStory(file) : file;
+            ReadOnlySpan<byte> story = IsBlorb(file) ? FindStory(file, "ZCOD"u8) : file;
 
             if (story.Length < HeaderSize || story[0] < 1 || story[0] > MaxVersion)
             {
@@ -60,20 +64,21 @@ namespace ZorkML
         /// <summary>Why a file can't be played, or null if it can.</summary>
         public static string? FindProblem(ReadOnlySpan<byte> file) => FindVersion(file) switch
         {
-            null => NotAStory,
+            null => IsGlulx(file) ? null : NotAStory,
             GraphicalVersion => NeedsGraphics,
             _ => null,
         };
 
         /// <summary>The story in a Blorb, or nothing if there's none, as when it's for another interpreter.</summary>
-        private static ReadOnlySpan<byte> FindStory(ReadOnlySpan<byte> blorb)
+        /// <param name="type">What a Blorb calls that kind of story.</param>
+        private static ReadOnlySpan<byte> FindStory(ReadOnlySpan<byte> blorb, ReadOnlySpan<byte> type)
         {
             ReadOnlySpan<byte> rest = blorb[BlorbHeaderSize..];
 
             while (rest.Length >= ChunkHeaderSize)
             {
                 uint size = BinaryPrimitives.ReadUInt32BigEndian(rest[4..]);
-                bool isStory = rest.StartsWith("ZCOD"u8);
+                bool isStory = rest.StartsWith(type);
 
                 rest = rest[ChunkHeaderSize..];
 

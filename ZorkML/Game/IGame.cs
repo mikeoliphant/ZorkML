@@ -98,6 +98,9 @@ namespace ZorkML
     /// <summary>The words a game's parser knows.</summary>
     public interface IGameDictionary
     {
+        /// <summary>Whether its words could be read. If not, there's no telling, and every word counts as one that the game knows.</summary>
+        bool IsKnown { get; }
+
         /// <summary>Whether the game knows a word.</summary>
         bool Knows(string word);
 

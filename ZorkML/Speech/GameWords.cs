@@ -71,7 +71,7 @@ namespace ZorkML
         {
             foreach (string word in WordSplitter.Split(text))
             {
-                if (word.Length < MinLength || !dictionary.Knows(word))
+                if (word.Length < MinLength || !dictionary.Knows(word) || (!dictionary.IsKnown && isUsual(word)))
                 {
                     continue;
                 }

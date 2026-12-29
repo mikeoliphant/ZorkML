@@ -63,7 +63,7 @@ namespace ZorkML
         /// The file extensions of story files, without the dot. Not "z6": those need graphics (<see cref="StoryFile.NeedsGraphics"/>).
         /// </summary>
         public static readonly IReadOnlyList<string> Extensions =
-            ["z1", "z2", "z3", "z4", "z5", "z7", "z8", "zblorb", "zlb", "blorb", "blb"];
+            ["z1", "z2", "z3", "z4", "z5", "z7", "z8", "zblorb", "zlb", "ulx", "gblorb", "glb", "blorb", "blb"];
 
         // these can be for another interpreter
         private static readonly string[] SharedExtensions = [".blorb", ".blb"];
@@ -180,7 +180,7 @@ namespace ZorkML
             !name.Equals(GameSaves.FolderName, StringComparison.OrdinalIgnoreCase));
 
         private static bool IsForOtherInterpreter(string path) =>
-            SharedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) && FindVersion(path) == null;
+            SharedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) && FindProblem(path) == StoryFile.NotAStory;
 
         /// <summary>
         /// The game meant by a path, or by the name of a game in the folder or of its file: all of it, or the start of it. More
@@ -223,7 +223,7 @@ namespace ZorkML
 
             if (found.Count == 1)
             {
-                if (FindVersion(found[0].Path) == StoryFile.GraphicalVersion)
+                if (FindProblem(found[0].Path) == StoryFile.NeedsGraphics)
                 {
                     message = StoryFile.NeedsGraphics;
 
@@ -248,16 +248,16 @@ namespace ZorkML
             return null;
         }
 
-        /// <summary>The Z-machine version of a story file. Null if it isn't one, or can't be read.</summary>
-        private static int? FindVersion(string path)
+        /// <summary>Why a file can't be played, as far as can be told. Null if it can.</summary>
+        private static string? FindProblem(string path)
         {
             try
             {
-                return StoryFile.FindVersion(File.ReadAllBytes(path));
+                return StoryFile.FindProblem(File.ReadAllBytes(path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return null;
+                return StoryFile.NotAStory;
             }
         }
     }

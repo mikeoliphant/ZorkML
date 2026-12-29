@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Dependencies/">
     <Project Path="Dependencies/AudioCpp/AudioCpp.csproj" />
+    <Project Path="Dependencies/glr/GLR/GLR.csproj" />
     <Project Path="Dependencies/zlr/ZLR.VM/ZLR.VM.csproj" />
     <Project Path="Dependencies/UILayout/UILayout/UILayout.shproj" Id="7da2b397-a39f-4e5b-96ed-f206329982c9" />
     <Project Path="Dependencies/UILayout/UILayout.DefaultTextures/UILayout.DefaultTextures.shproj" Id="9f1a46c4-bc4c-46f7-b10a-1719d53a5fd3" />
