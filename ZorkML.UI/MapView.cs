@@ -10,8 +10,8 @@ namespace ZorkML.UI
     /// there; a pinned room has a pin in its corner, and a click on that un-pins it. A right click has a menu for the same.
     /// </summary>
     /// <remarks>
-    /// A line leaves a room on the side the player left by, so it shows the direction even where the rooms' places on the
-    /// grid don't match it. Ways that aren't compass directions, such as up or "enter shack", have a dotted line between
+    /// A line leaves a room on the side the player left by, and goes straight that way at first, so it shows the direction even
+    /// where the rooms' places on the grid don't match it. Ways that aren't compass directions, such as up or "enter shack", have a dotted line between
     /// the middles of the rooms. Places that look alike share a box, drawn as a stack.
     /// A short line that ends in nothing is an exit that the player hasn't taken; a small arrow above or below a room is one that goes up or down.
     /// </remarks>
@@ -30,7 +30,7 @@ namespace ZorkML.UI
         private const float PathWidth = 2;
         private const float DotSpacing = 6;
 
-        // an exit that hasn't been taken: how far its line goes, across and down
+        // how far a line goes straight out of a room, across and down. For an exit that hasn't been taken, that's all of it
         private const float ExitLength = 12;
         private const float DiagonalExitLength = 9;
 
@@ -457,10 +457,10 @@ namespace ZorkML.UI
 
         private void DrawPath(MapPath path, Vector2 offset)
         {
-            Vector2 from = DrawnPosition(boxes[path.From].Room, offset) + SideOffset(path.FromSide);
-            Vector2 to = DrawnPosition(boxes[path.To].Room, offset) + SideOffset(path.ToSide);
-
             bool isDotted = path.FromSide == null && path.ToSide == null;
+
+            Vector2 from = DrawWayOut(boxes[path.From].Room, path.FromSide, offset);
+            Vector2 to = DrawWayOut(boxes[path.To].Room, path.ToSide, offset);
 
             DrawLine(from, to, isDotted ? DotSpacing : 1);
         }
@@ -473,18 +473,33 @@ namespace ZorkML.UI
                 return;
             }
 
-            MapRoom room = boxes[exit.Room].Room;
+            DrawWayOut(boxes[exit.Room].Room, side, offset);
+        }
 
+        /// <summary>Draws the first bit of a line, straight out of a room on one side.</summary>
+        /// <returns>Where it ends. Without a side, that's the middle of the room, and nothing is drawn.</returns>
+        private Vector2 DrawWayOut(MapRoom room, MapStep? side, Vector2 offset)
+        {
             Vector2 from = DrawnPosition(room, offset) + SideOffset(side);
-            float length = side.IsDiagonal() ? DiagonalExitLength : ExitLength;
+
+            if (side is not MapStep step)
+            {
+                return from;
+            }
+
+            float length = step.IsDiagonal() ? DiagonalExitLength : ExitLength;
 
             // the rest of a stack is in the way
-            if (room.HasLookalikes && side.X >= 0 && side.Y >= 0)
+            if (room.HasLookalikes && step.X >= 0 && step.Y >= 0)
             {
                 length += StackDepth * StackStep;
             }
 
-            DrawLine(from, from + new Vector2(side.X, side.Y) * length, 1);
+            Vector2 to = from + new Vector2(step.X, step.Y) * length;
+
+            DrawLine(from, to, 1);
+
+            return to;
         }
 
         /// <summary>From the middle of a box to where lines leave it on a side: the middle of an edge, or a corner.</summary>
