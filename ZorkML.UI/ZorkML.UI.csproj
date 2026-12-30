@@ -36,6 +36,21 @@
     <!-- UILayout's own font, for the map when it's zoomed out -->
     <ImageFont Include="..\Dependencies\UILayout\Inter\Inter_18pt-Bold.ttf" Name="SmallMapFont" Size="8" />
     <ImageSource Include="Icons\*.svg" NamePrefix="Icon" ForceWhite="true" Size="24" />
+    <!--
+      What marks rooms on the map (MapView): for the normal zoom and larger, and arrows for a small map. The pin and the box are
+      Material Symbols, as the icons are, without the space around them.
+    -->
+    <ImageSource Include="MapMarks\Dot.svg" Name="MapDot" ForceWhite="true" Size="4" />
+    <ImageSource Include="MapMarks\Pin.svg" Name="MapPin" ForceWhite="true" Size="6x10" />
+    <ImageSource Include="MapMarks\Pin.svg" Name="MapPinLarge" ForceWhite="true" Size="9x15" />
+    <ImageSource Include="MapMarks\Things.svg" Name="MapThings" ForceWhite="true" Size="10" />
+    <ImageSource Include="MapMarks\Things.svg" Name="MapThingsLarge" ForceWhite="true" Size="15" />
+    <ImageSource Include="MapMarks\Up.svg" Name="MapUpSmall" ForceWhite="true" Size="6x3" />
+    <ImageSource Include="MapMarks\Up.svg" Name="MapUp" ForceWhite="true" Size="10x5" />
+    <ImageSource Include="MapMarks\Up.svg" Name="MapUpLarge" ForceWhite="true" Size="15x8" />
+    <ImageSource Include="MapMarks\Down.svg" Name="MapDownSmall" ForceWhite="true" Size="6x3" />
+    <ImageSource Include="MapMarks\Down.svg" Name="MapDown" ForceWhite="true" Size="10x5" />
+    <ImageSource Include="MapMarks\Down.svg" Name="MapDownLarge" ForceWhite="true" Size="15x8" />
   </ItemGroup>
 
   <Import Project="..\Dependencies\UILayout\UILayout.ImageSheetProcessor\ImageSheets.targets" />

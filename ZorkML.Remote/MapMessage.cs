@@ -44,6 +44,21 @@ namespace ZorkML.Remote
                 writer.Write(exit.IsUp);
             }
 
+            List<MapRoom> roomsWithThings = [.. map.Rooms.Where(room => room.Things != null)];
+
+            writer.Write(roomsWithThings.Count);
+
+            foreach (MapRoom room in roomsWithThings)
+            {
+                writer.Write(room.Id);
+                writer.Write(room.Things!.Count);
+
+                foreach (string thing in room.Things)
+                {
+                    writer.Write(thing);
+                }
+            }
+
             writer.Flush();
 
             return content.ToArray();
@@ -81,6 +96,27 @@ namespace ZorkML.Remote
             for (int left = hasExits ? reader.ReadInt32() : 0; left > 0; left--)
             {
                 exits.Add(new MapExit(reader.ReadUInt16(), ReadSide(reader), reader.ReadBoolean()));
+            }
+
+            // nor any things
+            bool hasThings = reader.BaseStream.Position < reader.BaseStream.Length;
+
+            for (int left = hasThings ? reader.ReadInt32() : 0; left > 0; left--)
+            {
+                ushort id = reader.ReadUInt16();
+                List<string> things = [];
+
+                for (int more = reader.ReadInt32(); more > 0; more--)
+                {
+                    things.Add(reader.ReadString());
+                }
+
+                int index = rooms.FindIndex(room => room.Id == id);
+
+                if (index >= 0)
+                {
+                    rooms[index] = rooms[index] with { Things = things };
+                }
             }
 
             return new MapSnapshot(hasCurrent ? current : null, rooms, paths, exits);

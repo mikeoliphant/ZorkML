@@ -30,6 +30,12 @@ namespace ZorkML
         /// </summary>
         IReadOnlyList<PassedRoom> RoomsPassed { get; }
 
+        /// <summary>
+        /// The objects that the player carried before the last line sent and doesn't now, wherever they are. Also those that a player
+        /// knows nothing of. None if there's no telling.
+        /// </summary>
+        IReadOnlyList<ushort> ThingsLetGo { get; }
+
         /// <summary>What the game is waiting for, after the most recent output.</summary>
         ZInputMode InputMode { get; }
 
@@ -98,6 +104,9 @@ namespace ZorkML
         /// <param name="canSave">Whether <see cref="IShadowGame.SaveAsync"/> is going to be used.</param>
         IShadowGame CreateShadow(bool canSave = false);
 
+        /// <summary>Where an object is now.</summary>
+        ThingPlace FindThing(ushort thing);
+
         /// <summary>What was learned about where the game keeps the player, for <see cref="RestoreRooms"/>.</summary>
         KeptRooms KeepRooms();
 
@@ -113,6 +122,15 @@ namespace ZorkML
     /// <summary>A room that the player was in for less than a turn (<see cref="IGame.RoomsPassed"/>).</summary>
     /// <param name="IsWalkedInto">Whether the command led there from the room before, and what happened to the player came after.</param>
     public record PassedRoom(ZLocation Room, bool IsWalkedInto);
+
+    /// <summary>Where an object is (<see cref="IGame.FindThing"/>).</summary>
+    /// <param name="Name">What the object is called. Empty if that isn't known.</param>
+    /// <param name="Around">All that it's in, from the outside in: the room, or what holds the rooms, comes first.</param>
+    /// <param name="Holder">What it's in directly: a room, a container, or a person. 0 for nothing.</param>
+    public record ThingPlace(string Name, IReadOnlyList<ushort> Around, bool IsCarried, ushort Holder, string HolderName)
+    {
+        public bool IsIn(ushort place) => Around.Contains(place);
+    }
 
     /// <summary>A moment in a game, kept in memory (<see cref="IGame.KeepPlace"/>). What's in it is up to the kind of game.</summary>
     public abstract record GamePlace;
@@ -153,6 +171,8 @@ namespace ZorkML
         public virtual bool? MovedByCommand => null;
 
         public virtual IReadOnlyList<PassedRoom> RoomsPassed => [];
+
+        public IReadOnlyList<ushort> ThingsLetGo => Rooms.FindThingsLetGo();
 
         public ZInputMode InputMode { get; protected set; } = ZInputMode.Line;
 
@@ -221,6 +241,8 @@ namespace ZorkML
         public abstract Task<bool> GoBackAsync(GamePlace place);
 
         public abstract IShadowGame CreateShadow(bool canSave = false);
+
+        public ThingPlace FindThing(ushort thing) => Rooms.FindThing(thing);
 
         public KeptRooms KeepRooms() => Rooms.Keep();
 

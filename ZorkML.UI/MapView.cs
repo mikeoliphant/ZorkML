@@ -15,6 +15,7 @@ namespace ZorkML.UI
     /// where the rooms' places on the grid don't match it. Ways that aren't compass directions, such as up or "enter shack", have a dotted line between
     /// the middles of the rooms. Places that look alike share a box, drawn as a stack.
     /// A short line that ends in nothing is an exit that the player hasn't taken; a small arrow above or below a room is one that goes up or down.
+    /// A small box in a room's corner means that the player left things there; the tooltip says which, or on a touch screen the menu.
     /// </remarks>
     public class MapView : UIElement
     {
@@ -39,15 +40,16 @@ namespace ZorkML.UI
         private const float DiagonalExitLength = 9;
 
         // the arrow for one that goes up or down
-        private const int ArrowHeight = 5;
-        private const int MinArrowHeight = 3;
         private const float ArrowDistance = 4;
 
         // the pin's square in a box's top right corner
         private const float PinSize = 13;
 
-        // what shows a pinned room when there's no space for the pin
-        private const float PinMarkSize = 3;
+        // from the edges of a box to a mark in its corner
+        private const float MarkMargin = 3;
+
+        // what's in a room can be a lot for one line of a tooltip
+        private const int MaxThingsLineLength = 60;
 
         // how far the boxes of a stack are apart, and how many show behind the first
         private const float StackStep = 4;
@@ -66,6 +68,9 @@ namespace ZorkML.UI
         // a notch of the mouse wheel. A trackpad has smaller ones
         private const int WheelNotch = 120;
 
+        /// <summary>A picture that marks a room, for the normal zoom, for the largest, and for when there's no space for names.</summary>
+        private readonly record struct Mark(UIImage Normal, UIImage Large, UIImage Small);
+
         private readonly record struct Box(MapRoom Room, List<string> Lines);
 
         /// <param name="Font">For the names of the rooms. Null if they wouldn't be readable.</param>
@@ -77,6 +82,11 @@ namespace ZorkML.UI
 
         // for the name of the current room when the others have none
         private readonly UIFont labelFont;
+
+        private readonly Mark pinMark;
+        private readonly Mark thingsMark;
+        private readonly Mark upMark;
+        private readonly Mark downMark;
 
         private int wheel;
 
@@ -122,6 +132,11 @@ namespace ZorkML.UI
 
             labelFont = theme.SmallFont;
 
+            pinMark = FindMark("MapPin", "MapDot");
+            thingsMark = FindMark("MapThings", "MapDot");
+            upMark = FindMark("MapUp", "MapUpSmall");
+            downMark = FindMark("MapDown", "MapDownSmall");
+
             zoomSteps =
             [
                 new ZoomStep(0.25f, null),
@@ -163,6 +178,9 @@ namespace ZorkML.UI
 
         /// <summary>The player zoomed.</summary>
         public Action<float>? ZoomChanged { get; set; }
+
+        private static Mark FindMark(string name, string smallName) =>
+            new(Layout.Current.GetImage(name), Layout.Current.GetImage(name + "Large"), Layout.Current.GetImage(smallName));
 
         private ZoomStep StepAt(float wanted) => zoomSteps.MinBy(step => Math.Abs(step.Zoom - wanted));
 
@@ -338,9 +356,36 @@ namespace ZorkML.UI
 
             string name = room.HasLookalikes ? $"{room.Name}: there may be more than one like this" : room.Name;
 
-            return room.IsPinned
+            string text = room.IsPinned
                 ? $"{name} (double-click to go there, click the pin to un-pin)"
                 : $"{name} (double-click to go there, drag to move and pin)";
+
+            return string.Join('\n', ThingsLines(room).Prepend(text));
+        }
+
+        /// <summary>What the player left in a room, as lines of text. None if there's nothing.</summary>
+        private static List<string> ThingsLines(MapRoom room)
+        {
+            List<string> lines = [];
+
+            foreach (string thing in room.Things ?? [])
+            {
+                if (lines.Count == 0)
+                {
+                    lines.Add($"Left here: {thing}");
+                }
+                else if (lines[^1].Length + thing.Length < MaxThingsLineLength)
+                {
+                    lines[^1] += $", {thing}";
+                }
+                else
+                {
+                    lines[^1] += ",";
+                    lines.Add(thing);
+                }
+            }
+
+            return lines;
         }
 
         public override bool HandleMouseWheel(int delta)
@@ -641,10 +686,10 @@ namespace ZorkML.UI
             ZoomChanged?.Invoke(zoom.Zoom);
         }
 
-        /// <summary>Shows what can be done with a room, if it's anything.</summary>
+        /// <summary>Shows what can be done with a room, if it's anything. Without a mouse, also what's in it, as there are no tooltips.</summary>
         private void ShowMenu(MapRoom room, Vector2 position)
         {
-            List<MenuItem> items = [];
+            List<MenuItem> items = HoldsToMove ? [.. ThingsLines(room).Select(line => new ContextMenuItem { Text = line })] : [];
 
             // places that look alike can't be told apart
             if (RoomChosen != null && room.Id != map.Current && !room.HasLookalikes)
@@ -701,7 +746,9 @@ namespace ZorkML.UI
         {
             RectF box = BoundsOf(PlaceOf(room, offset));
 
-            return new RectF(box.Right - PinSize, box.Y, PinSize, PinSize);
+            float size = PinSize * Math.Max(zoom.Zoom, 1);
+
+            return new RectF(box.Right - size, box.Y, size, size);
         }
 
         /// <summary>The middle of a room's box on the screen, when it isn't dragged.</summary>
@@ -913,19 +960,14 @@ namespace ZorkML.UI
                 DrawArrow(bounds, exit.IsUp, box.Room.HasLookalikes);
             }
 
-            if (!box.Room.IsPinned)
+            if (box.Room.Things != null)
             {
-                return;
+                DrawCornerMark(thingsMark, bounds, isRight: false, theme.Text);
             }
 
-            if (zoom.Font != null)
+            if (box.Room.IsPinned)
             {
-                DrawPin(bounds);
-            }
-            else
-            {
-                graphics.DrawRectangle(new RectF(bounds.Right - border - 1 - PinMarkSize, bounds.Y + border + 1, PinMarkSize, PinMarkSize),
-                    theme.Warning);
+                DrawCornerMark(pinMark, bounds, isRight: true, theme.Warning);
             }
         }
 
@@ -957,40 +999,50 @@ namespace ZorkML.UI
             graphics.DrawText(room.Name, labelFont, label.X + marginX, label.Y + marginY, theme.Text);
         }
 
-        /// <summary>A small pin in a box's top right corner: a head, a rim and a needle.</summary>
-        private static void DrawPin(RectF box)
+        /// <summary>Draws a mark in the top left or top right corner of a box.</summary>
+        private void DrawCornerMark(Mark mark, RectF box, bool isRight, UIColor color)
         {
-            GraphicsContext2D graphics = Layout.Current.GraphicsContext;
-            UIColor color = Layout.Current.Theme.Warning;
+            (UIImage image, float scale) = ImageFor(mark);
 
-            float x = box.Right - PinSize / 2 - 1;
-            float y = box.Y + 3;
+            // names need the space
+            float margin = image == mark.Normal ? MarkMargin * scale : MarkMargin;
 
-            graphics.DrawRectangle(new RectF(x - 2, y, 4, 4), color);
-            graphics.DrawRectangle(new RectF(x - 4, y + 4, 8, 2), color);
-            graphics.DrawRectangle(new RectF(x - 0.5f, y + 6, 1, 4), color);
+            float x = isRight ? box.Right - margin - image.LogicalWidth * scale : box.X + margin;
+
+            DrawImage(image, x, box.Y + margin, scale, color);
+        }
+
+        /// <summary>A mark's picture for the zoom as it is, and how much smaller to draw it.</summary>
+        private (UIImage Image, float Scale) ImageFor(Mark mark)
+        {
+            if (zoom.Font == null)
+            {
+                return (mark.Small, 1);
+            }
+
+            return zoom.Zoom > 1 ? (mark.Large, zoom.Zoom / zoomSteps[^1].Zoom) : (mark.Normal, zoom.Zoom);
+        }
+
+        private static void DrawImage(UIImage image, float x, float y, float scale, UIColor color)
+        {
+            RectF bounds = new(MathF.Round(x), MathF.Round(y), MathF.Round(image.LogicalWidth * scale), MathF.Round(image.LogicalHeight * scale));
+
+            Layout.Current.GraphicsContext.DrawImage(image, new System.Drawing.Rectangle(0, 0, image.Width, image.Height), bounds, color);
         }
 
         /// <summary>A small arrow above a box or below it, between where the lines leave.</summary>
         private void DrawArrow(RectF box, bool isUp, bool isStack)
         {
-            int height = Math.Max(MinArrowHeight, (int)MathF.Round(ArrowHeight * zoom.Zoom));
+            (UIImage image, float scale) = ImageFor(isUp ? upMark : downMark);
+
+            float width = image.LogicalWidth * scale;
+            float height = image.LogicalHeight * scale;
             float distance = MathF.Round(ArrowDistance * zoom.Zoom);
             float stack = isStack ? StackDepth * MathF.Round(StackStep * zoom.Zoom) : 0;
 
-            GraphicsContext2D graphics = Layout.Current.GraphicsContext;
-            UIColor color = Layout.Current.Theme.MutedText;
+            float y = isUp ? box.Y - distance - height : box.Bottom + distance + stack;
 
-            float x = MathF.Round(box.X + box.Width / 4);
-            float top = MathF.Round(box.Y) - distance - height;
-            float bottom = MathF.Round(box.Bottom) + distance + height - 1 + stack;
-
-            for (int i = 0; i < height; i++)
-            {
-                float y = isUp ? top + i : bottom - i;
-
-                graphics.DrawRectangle(new RectF(x - i, y, i * 2 + 1, 1), color);
-            }
+            DrawImage(image, box.X + box.Width / 4 - width / 2, y, scale, Layout.Current.Theme.MutedText);
         }
 
         private static void DrawOutline(RectF bounds, UIColor color)

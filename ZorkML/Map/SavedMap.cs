@@ -11,7 +11,9 @@ namespace ZorkML
     /// <param name="Rooms">In the order they were found.</param>
     /// <param name="Exits">In the order they were found, room by room.</param>
     /// <param name="Layout">The version of the rules that the rooms were placed by. 0 in older files.</param>
-    public record SavedMap(int Format, string Story, List<SavedRoom> Rooms, List<SavedExit> Exits, int Layout = 0)
+    /// <param name="Things">What the player left somewhere. Null in older files.</param>
+    public record SavedMap(int Format, string Story, List<SavedRoom> Rooms, List<SavedExit> Exits, int Layout = 0,
+        List<SavedThing>? Things = null)
     {
         public const int CurrentFormat = 1;
 
@@ -54,4 +56,10 @@ namespace ZorkML
         Dictionary<string, string>? SameWays = null);
 
     public record SavedExit(ushort From, string Way, ushort To, bool Inferred, string Command);
+
+    /// <summary>A thing that the player had, and where they last saw it.</summary>
+    /// <param name="Id">Its object number.</param>
+    /// <param name="Holder">What it's in or on, or who has it. The room itself if it just lies there.</param>
+    /// <param name="HolderName">Empty for the room.</param>
+    public record SavedThing(ushort Id, string Name, ushort Room, ushort Holder, string HolderName);
 }

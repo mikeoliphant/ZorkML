@@ -35,6 +35,9 @@ namespace ZorkML
         // the last command sent to the game, for "again" and "oops"
         private string? lastCommand;
 
+        // what the game last listed as carried, for the map
+        private string? inventory;
+
         // a command that the game didn't act on, for the assistant to help with, and what stops that. The player's typing can end it
         // from another thread.
         private volatile FailedCommand? failedCommand;
@@ -678,6 +681,9 @@ namespace ZorkML
                 isUnderstood = check.Understood;
             }
 
+            // not at a question of the game's own, such as which ball to drop: then it's what it was before that
+            inventory = await Shadow.AskAsync(Game, "inventory") ?? inventory;
+
             ZText reply = await Game.SendAsync(command);
 
             typos.Add(reply.Text);
@@ -705,7 +711,7 @@ namespace ZorkML
 
             Assistant?.NoteCommand(command, reply, hasMoved);
 
-            Map.RecordTurn(Game, beforeRoom, command, reply.Text);
+            Map.RecordTurn(Game, beforeRoom, command, reply.Text, inventory);
 
             await Shadow.LinkBackAsync(Game, Map);
 

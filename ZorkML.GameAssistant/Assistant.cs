@@ -51,6 +51,9 @@ namespace ZorkML.GameAssistant
             - What's here, or what there is to take: the room. Leave out what's in the inventory.
             - What the player has: the inventory, every item in it.
             - What the player could do or use: both.
+            Before them there can be a list of things that the player had and left somewhere, by room, with what each is in or on,
+            or who has it, in parentheses. The player doesn't have those things now, and has to go there for them. Use it for
+            questions about where something is, and if one of those things is what the player needs, say where it is.
             - Where the player can go: only the ways that the room's text mentions, each with where it leads if the
               text says so.
 
@@ -950,6 +953,15 @@ namespace ZorkML.GameAssistant
             {
                 state += "\n\nWhat the player already has, as it is right now. These things are not in the room any " +
                          $"more:\n{inventory}";
+            }
+
+            string things = session.Map.DescribeThings(session.Game.Location);
+
+            // first, as what comes last is what the model takes "it" for
+            if (things.Length > 0)
+            {
+                state = "What the player had before and left somewhere, by room, where they last saw it. They don't have these " +
+                        $"things now:\n{things}\n\n{state}";
             }
 
             return state.Trim();

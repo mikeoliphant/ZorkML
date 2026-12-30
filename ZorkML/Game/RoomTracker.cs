@@ -50,6 +50,9 @@ namespace ZorkML
         private string? heading;
         private readonly Dictionary<ushort, string> headings = [];
 
+        // every object's parent before the last command. Null if that was in another time.
+        private ushort[]? lastParents;
+
         public RoomTracker(IObjectTree tree)
         {
             this.tree = tree;
@@ -88,6 +91,7 @@ namespace ZorkML
             heading = kept.Heading;
 
             RoomBefore = 0;
+            lastParents = null;
 
             headings.Clear();
 
@@ -107,6 +111,38 @@ namespace ZorkML
             {
                 votes.TryAdd(player, 1);
             }
+        }
+
+        /// <summary>The objects that were in the player before the last command, and aren't now.</summary>
+        public List<ushort> FindThingsLetGo()
+        {
+            List<ushort> found = [];
+
+            if (player == 0 || lastParents is not ushort[] before)
+            {
+                return found;
+            }
+
+            for (ushort obj = 1; obj <= ObjectCount; obj++)
+            {
+                if (obj != player && Chain(obj, o => before[o]).Contains(player) && !Chain(obj, Parent).Contains(player))
+                {
+                    found.Add(obj);
+                }
+            }
+
+            return found;
+        }
+
+        public ThingPlace FindThing(ushort thing)
+        {
+            List<ushort> chain = Chain(thing, Parent);
+
+            // the last one is the thing itself
+            List<ushort> around = chain[..Math.Max(chain.Count - 1, 0)];
+            ushort holder = Parent(thing);
+
+            return new ThingPlace(ObjectName(thing), around, player != 0 && around.Contains(player), holder, ObjectName(holder));
         }
 
         /// <summary>Every object's parent, indexed by object number (index 0 is unused).</summary>
@@ -129,6 +165,8 @@ namespace ZorkML
         /// <param name="upperWindow">The upper window's lines, where most games have a status line that starts with the room.</param>
         public void Update(ushort[]? before, ZText output, IReadOnlyList<string> upperWindow)
         {
+            lastParents = before;
+
             if (before == null)
             {
                 // the last heading was in another place and time

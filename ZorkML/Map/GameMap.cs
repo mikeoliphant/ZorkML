@@ -113,14 +113,23 @@ namespace ZorkML
         /// restored the game, the map goes back to what it was at the save. Without a saved map, it stays as it is. When the game
         /// was restarted, the map starts over too.
         /// </summary>
-        public void RecordTurn(IGame game, ZLocation? before, string command, string gameReply)
+        /// <param name="inventory">What the player carried before the command, as the game lists it. Null if that isn't known: then the
+        /// things they leave behind aren't noted.</param>
+        public void RecordTurn(IGame game, ZLocation? before, string command, string gameReply, string? inventory = null)
         {
-            if (game.WasRestored && TryLoad(game))
+            if (game.WasRestored)
             {
-                // the room from before the restore may not be on this map
-                Record(null, command, game.Location, gameReply);
+                if (TryLoad(game))
+                {
+                    // the room from before the restore may not be on this map
+                    Record(null, command, game.Location, gameReply);
+                    RecordThings(game, null, command, gameReply, null);
 
-                return;
+                    return;
+                }
+
+                // they're from another time
+                ForgetThings();
             }
 
             if (TryStartOver(game, gameReply))
@@ -135,6 +144,7 @@ namespace ZorkML
             }
 
             Record(before ?? game.LocationBefore, command, game.Location, gameReply, game.MovedByCommand);
+            RecordThings(game, before ?? game.LocationBefore, command, gameReply, inventory);
 
             if (game.WasSaved)
             {
@@ -157,6 +167,8 @@ namespace ZorkML
             {
                 Record(null, "look", game.Location, gameReply);
             }
+
+            RecordThings(game, before, "", gameReply, null);
         }
 
         /// <summary>
@@ -243,7 +255,7 @@ namespace ZorkML
                 List<SavedExit> ways = [.. exits.SelectMany(room => room.Value.Select(way => new SavedExit(room.Key, way.Key,
                     way.Value.Destination, way.Value.Inferred, way.Value.Command)))];
 
-                return new SavedMap(SavedMap.CurrentFormat, story, rooms, ways, SavedMap.CurrentLayout);
+                return new SavedMap(SavedMap.CurrentFormat, story, rooms, ways, SavedMap.CurrentLayout, [.. things.Values]);
             }
         }
 
@@ -265,6 +277,8 @@ namespace ZorkML
 
                 shownRoom = null;
                 NewWay = null;
+
+                ForgetThings();
             }
         }
 
@@ -356,6 +370,11 @@ namespace ZorkML
                 foreach (SavedExit exit in saved.Exits)
                 {
                     ExitsOf(exit.From)[exit.Way] = new Exit(exit.To, exit.Inferred, exit.Command);
+                }
+
+                foreach (SavedThing thing in saved.Things ?? [])
+                {
+                    things[thing.Id] = thing;
                 }
 
                 // maps from older versions have rooms drawn as one that differ
@@ -860,7 +879,7 @@ namespace ZorkML
 
                 (int x, int y) = grid[room];
 
-                rooms.Add(new MapRoom(room, name, x, y, grid.IsPinned(room), lookalikes.Contains(room)));
+                rooms.Add(new MapRoom(room, name, x, y, grid.IsPinned(room), lookalikes.Contains(room), ThingsIn(room)));
             }
 
             // a location the map hasn't seen yet isn't on it

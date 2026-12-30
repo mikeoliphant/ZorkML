@@ -12,7 +12,9 @@ namespace ZorkML
     /// <param name="IsPinned">The player has put it there (<c>GameMap.MoveRoom</c>).</param>
     /// <param name="HasLookalikes">It stands for every place that looks like this, or for one that seems to go on: the game
     /// doesn't tell the player which, so nor does the map.</param>
-    public record MapRoom(ushort Id, string Name, int X, int Y, bool IsPinned = false, bool HasLookalikes = false);
+    /// <param name="Things">What the player left there, as they last saw it. Null if there's nothing.</param>
+    public record MapRoom(ushort Id, string Name, int X, int Y, bool IsPinned = false, bool HasLookalikes = false,
+        IReadOnlyList<string>? Things = null);
 
     /// <summary>
     /// A way between two rooms that the player has taken, in one direction or both.
