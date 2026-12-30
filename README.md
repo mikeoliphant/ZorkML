@@ -102,7 +102,7 @@ Type `goto` or `go to` and the name of a place to walk back to it: "goto kitchen
 
 When you SAVE your game, the map is saved with it, along with the rooms you have pinned. RESTORE brings it back as it was when you saved. The same goes for what the LLM remembers, so you can still ask "what is my mission?" when you pick a game up again. After a RESTORE, or when you come back to a game after a few hours, the LLM offers to sum up the story so far. You can also ask for that at any time, with "summary".
 
-In a long game, the LLM only remembers the older parts as a summary, so it may have forgotten some details.
+In a long game, the LLM only remembers the older parts as a summary, so it may have forgotten some details. When you pick a long game up again, it takes about a minute to read what happened so far. You can ask it things in the meantime, but it only knows the latest part then.
 
 # Getting games
 

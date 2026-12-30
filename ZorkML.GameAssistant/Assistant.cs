@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using ZorkML.LanguageModel;
 
@@ -117,6 +118,33 @@ namespace ZorkML.GameAssistant
             }}
             """;
 
+        // For a question that comes before the model has read the history. The first field is for the model itself: having to say
+        // whether it has the answer, it doesn't take what it hasn't read for something that the game hasn't told.
+        private const string EarlySchema = """
+            {
+              "type": "object",
+              "properties": {
+                "answer_is_above": { "type": "boolean" },
+                "text": { "type": "string" }
+              },
+              "required": ["answer_is_above", "text"]
+            }
+            """;
+
+        private const string EarlyNote = """
+            (You haven't read all of the earlier messages yet, only the latest. Answer in this form, this time:
+              {"answer_is_above": <whether the whole answer is in what you have>, "text": "<your reply to the player>"}
+            If the whole answer isn't there, the text is only what you do know about it, or empty if that's nothing. Never say
+            that the game hasn't told something: you can't know that yet.)
+            """;
+
+        // after an answer from only the latest turns
+        private const string EarlyRemark = "I haven't read the whole story yet, so ask me again in a minute.";
+
+        // the model says this all the same, and it may well be wrong
+        private static readonly Regex HasNotTold = new(@"\b(hasn't|has not|didn't|did not) (yet )?(told|tell|said|say|mention|give|reveal|specif)",
+            RegexOptions.IgnoreCase);
+
         private static readonly HashSet<string> BlockedVerbs = new(StringComparer.OrdinalIgnoreCase)
         {
             "save", "restore", "quicksave", "quickrestore", "restart", "quit", "q", "script", "unscript",
@@ -126,6 +154,7 @@ namespace ZorkML.GameAssistant
         private readonly ChatOptions anyStepOptions;
         private readonly ChatOptions replyOnlyOptions;
         private readonly ChatOptions suggestOnlyOptions;
+        private readonly ChatOptions earlyOptions;
         private readonly GameSession session;
         private readonly Func<string?>? findModelName;
         private readonly Func<bool>? mustLoadModel;
@@ -170,6 +199,9 @@ namespace ZorkML.GameAssistant
             anyStepOptions = StepOptions("\"suggest\", \"reply\", \"none\"");
             replyOnlyOptions = StepOptions("\"reply\"");
             suggestOnlyOptions = StepOptions("\"suggest\", \"none\"");
+
+            earlyOptions = replyOnlyOptions.Clone();
+            earlyOptions.ResponseFormat = ChatResponseFormat.ForJsonSchema(JsonElement.Parse(EarlySchema), "step");
 
             ChatOptions readAheadOptions = replyOnlyOptions.Clone();
             readAheadOptions.MaxOutputTokens = 1;
@@ -434,9 +466,18 @@ namespace ZorkML.GameAssistant
         public async Task<string> TellStoryAsync()
         {
             await memory.WaitForSummaryAsync();
-            AnnounceLoading();
 
-            List<ChatMessage> messages = memory.Prompt();
+            bool isLoading = CheckLoading();
+
+            // it takes all of the story to tell it
+            if (memory.PauseReading() || isLoading)
+            {
+                Notice?.Invoke("I have to read the whole story first. This can take a minute.");
+            }
+
+            AssistantMemory.Part all = memory.Everything();
+
+            List<ChatMessage> messages = memory.Prompt(all);
             messages.Add(new ChatMessage(ChatRole.User, RecapRequest));
 
             string story;
@@ -445,6 +486,8 @@ namespace ZorkML.GameAssistant
             try
             {
                 (_, story, raw) = await GetStepAsync(messages, replyOnlyOptions);
+
+                memory.NoteRead(all);
             }
             catch (LanguageModelException ex)
             {
@@ -557,7 +600,11 @@ namespace ZorkML.GameAssistant
 
             session.Log($"REPLY: {reply}");
 
-            AddExchange(said, answer);
+            // not half an answer, which the model would give again when it knows more
+            if (answer.Length > 0)
+            {
+                AddExchange(said, answer);
+            }
 
             modelSpokeLast = reply.Length > 0;
 
@@ -574,7 +621,7 @@ namespace ZorkML.GameAssistant
         /// <param name="cancellationToken">For help in the background. The player isn't waiting for that, so they aren't told that it
         /// takes long.</param>
         /// <returns>What to tell the player, which may be nothing, and the model's final answer as it gave it, for the
-        /// history.</returns>
+        /// history; empty if it's better forgotten.</returns>
         private async Task<(string Reply, string Answer)> AskModelAsync(string playerInput, string note,
             string? playerCommand, ChatOptions options, CancellationToken cancellationToken = default)
         {
@@ -590,11 +637,28 @@ namespace ZorkML.GameAssistant
 
             await memory.WaitForSummaryAsync(cancellationToken);
 
-            if (!cancellationToken.CanBeCanceled)
+            if (CheckLoading() && !cancellationToken.CanBeCanceled)
             {
-                AnnounceLoading();
+                Notice?.Invoke("The model has to be loaded first. One moment.");
             }
 
+            bool isEarly = memory.PauseReading();
+
+            try
+            {
+                return await AskInStepsAsync(playerInput, note, playerCommand, state, options, isEarly, cancellationToken);
+            }
+            finally
+            {
+                memory.ReadAhead();
+            }
+        }
+
+        /// <summary>Asks as often as it takes, for <see cref="AskModelAsync"/>.</summary>
+        /// <param name="isEarly">The model hasn't read the history yet, and the player shouldn't have to wait for that.</param>
+        private async Task<(string Reply, string Answer)> AskInStepsAsync(string playerInput, string note, string? playerCommand,
+            string state, ChatOptions options, bool isEarly, CancellationToken cancellationToken)
+        {
             List<ChatMessage> turn = [new(ChatRole.User, $"{playerInput}\n\n{note}")];
             bool hasAsked = false;
 
@@ -606,7 +670,7 @@ namespace ZorkML.GameAssistant
 
                 try
                 {
-                    (action, text, raw) = await NextStepAsync(turn, state, options, cancellationToken);
+                    (action, text, raw) = await NextStepAsync(turn, state, options, isEarly, cancellationToken);
                 }
                 catch (LanguageModelException ex)
                 {
@@ -686,19 +750,21 @@ namespace ZorkML.GameAssistant
         }
 
         /// <summary>
-        /// Tells the player if the answer has to wait for the model to be loaded: at first, and when it's another one now. It
-        /// also has to read the whole history then.
+        /// Whether the answer has to wait for the model to be loaded: at first, and when it's another one now. It also has to read
+        /// the whole history then.
         /// </summary>
-        private void AnnounceLoading()
+        private bool CheckLoading()
         {
             if (mustLoadModel?.Invoke() != true)
             {
-                return;
+                return false;
             }
 
             session.Log("MODEL: not loaded");
 
-            Notice?.Invoke("The model has to be loaded first. In a long game, this can take a minute.");
+            memory.NoteLoading();
+
+            return true;
         }
 
         /// <summary>
@@ -758,10 +824,68 @@ namespace ZorkML.GameAssistant
             string.Join(' ', AssistantRequest.WordsOf(command).Where(word => word is not ("the" or "a" or "an")));
 
         private async Task<(string Action, string Text, string Raw)> NextStepAsync(List<ChatMessage> turn,
-            string state, ChatOptions options, CancellationToken cancellationToken)
+            string state, ChatOptions options, bool isEarly, CancellationToken cancellationToken)
         {
-            List<ChatMessage> messages = memory.Prompt();
+            if (isEarly)
+            {
+                // for a command, the latest turns will do
+                return options == replyOnlyOptions
+                    ? await AnswerEarlyAsync(turn, state, cancellationToken)
+                    : await GetStepAsync(CompletePrompt(memory.EarlyPrompt(), turn, state), options, cancellationToken);
+            }
 
+            AssistantMemory.Part all = memory.Everything();
+
+            (string Action, string Text, string Raw) step =
+                await GetStepAsync(CompletePrompt(memory.Prompt(all), turn, state), options, cancellationToken);
+
+            memory.NoteRead(all);
+
+            return step;
+        }
+
+        /// <summary>
+        /// Has the model answer a question from the latest turns, as well as it can. The player is told if there may be more to it.
+        /// </summary>
+        private async Task<(string Action, string Text, string Raw)> AnswerEarlyAsync(List<ChatMessage> turn, string state,
+            CancellationToken cancellationToken)
+        {
+            List<ChatMessage> messages = CompletePrompt(memory.EarlyPrompt(), turn, $"{state}\n\n{EarlyNote}");
+
+            string raw = await GetAnswerAsync(messages, earlyOptions, cancellationToken);
+
+            string text;
+            bool isWhole;
+
+            try
+            {
+                using JsonDocument json = JsonDocument.Parse(raw);
+
+                text = (json.RootElement.GetProperty("text").GetString() ?? "").Trim();
+                isWhole = json.RootElement.GetProperty("answer_is_above").GetBoolean() && text.Length > 0;
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+            {
+                // it was cut short, most likely
+                text = "";
+                isWhole = false;
+            }
+
+            if (!isWhole && HasNotTold.IsMatch(text))
+            {
+                text = "";
+            }
+
+            const string action = "reply";
+
+            return isWhole
+                ? (action, text, JsonSerializer.Serialize(new { action, text }))
+                : (action, $"{text} {EarlyRemark}".Trim(), "");
+        }
+
+        /// <summary>Puts what's only for the current request after the history.</summary>
+        private List<ChatMessage> CompletePrompt(List<ChatMessage> messages, List<ChatMessage> turn, string state)
+        {
             // after the history, so that its changing doesn't make the model read that again
             if (recentTalk.Count > 0)
             {
@@ -773,17 +897,13 @@ namespace ZorkML.GameAssistant
             messages.Add(new ChatMessage(ChatRole.User, $"{state}\n\nThe player says:\n{turn[0].Text}"));
             messages.AddRange(turn.Skip(1));
 
-            return await GetStepAsync(messages, options, cancellationToken);
+            return messages;
         }
 
         private async Task<(string Action, string Text, string Raw)> GetStepAsync(List<ChatMessage> messages,
             ChatOptions options, CancellationToken cancellationToken = default)
         {
-            ChatResponse response = await chatClient.GetResponseAsync(messages, options, cancellationToken);
-
-            string raw = response.Text.Trim();
-
-            session.Log($"MODEL: {raw}");
+            string raw = await GetAnswerAsync(messages, options, cancellationToken);
 
             try
             {
@@ -799,6 +919,17 @@ namespace ZorkML.GameAssistant
                 // not what the schema asked for: show it to the player as-is
                 return ("reply", raw, raw);
             }
+        }
+
+        private async Task<string> GetAnswerAsync(List<ChatMessage> messages, ChatOptions options, CancellationToken cancellationToken)
+        {
+            ChatResponse response = await chatClient.GetResponseAsync(messages, options, cancellationToken);
+
+            string raw = response.Text.Trim();
+
+            session.Log($"MODEL: {raw}");
+
+            return raw;
         }
 
         /// <summary>

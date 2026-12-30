@@ -9,6 +9,9 @@ namespace ZorkML.GameAssistant
     /// <remarks>
     /// The model only has to read what's new as long as the start of the prompt stays the same; changing anything there
     /// makes it read the rest again, which can take a minute. So half is taken at once, to make that rare.
+    /// A long history that it hasn't read yet, as when a game is picked up again, is read in the background, in pieces. Until that's
+    /// done, a question interrupts it (<see cref="PauseReading"/>), and can be asked with only the latest turns
+    /// (<see cref="EarlyPrompt"/>).
     /// </remarks>
     public class AssistantMemory
     {
@@ -32,6 +35,24 @@ namespace ZorkML.GameAssistant
 
         private const int MeasuredOtherTokens = 2000;
 
+        /// <summary>
+        /// How much of the history the model reads at once in the background, in characters: about 1000 tokens, which take 2 to 8
+        /// seconds on a graphics card. After each piece, it can go on from there.
+        /// </summary>
+        private const int PieceChars = 3500;
+
+        /// <summary>Less than this isn't worth reading ahead: the next question does it.</summary>
+        private const int MinUnreadChars = 1000;
+
+        /// <summary>With more than this unread, a question isn't kept waiting for it, also if nothing is being read.</summary>
+        private const int MaxUnreadChars = 12000;
+
+        /// <summary>How much of the latest turns an early question gets.</summary>
+        private const int EarlyChars = 4000;
+
+        /// <summary>The start of a prompt, up to some turn.</summary>
+        public record Part(string? Summary, IReadOnlyList<List<ChatMessage>> Turns);
+
         private readonly IChatClient chatClient;
         private readonly string systemPrompt;
         private readonly ChatOptions readAheadOptions;
@@ -53,8 +74,20 @@ namespace ZorkML.GameAssistant
         private readonly int summarizeAtChars;
         private int nextSummaryChars;
 
-        // stops what the model is doing in the background: summarizing, or reading ahead
+        // stops the summary being written
         private CancellationTokenSource? background;
+
+        // stops reading ahead
+        private CancellationTokenSource? reading;
+
+        // the longest prompt that the model has read, and can go on from. Null if it has read nothing
+        private Part? read;
+
+        // it was behind when it began to read, and hasn't finished yet
+        private bool isCatchingUp;
+
+        // held to look at or change what's remembered: help in the background can still be ending when the player has gone on
+        private readonly object gate = new();
 
         /// <param name="readAheadOptions">As for a question, so that the model can use what it has read, but for an answer that's
         /// as short as can be.</param>
@@ -97,11 +130,76 @@ namespace ZorkML.GameAssistant
         /// <summary>Whether there's more than the game's opening text.</summary>
         public bool HasStory => history.Count > 1 || summary != null;
 
+        /// <summary>All of it, for <see cref="Prompt"/>.</summary>
+        public Part Everything()
+        {
+            lock (gate)
+            {
+                return new Part(summary, [.. history]);
+            }
+        }
+
         /// <summary>The start of every prompt: what the model always gets, and the history.</summary>
-        public List<ChatMessage> Prompt() => PromptWith(summary, history);
+        public List<ChatMessage> Prompt(Part part) => PromptWith(part.Summary, part.Turns);
+
+        /// <summary>
+        /// The start of a prompt for a question that can't wait until the model has read everything: only the opening text, the
+        /// summary if there's one, and the latest turns.
+        /// </summary>
+        public List<ChatMessage> EarlyPrompt()
+        {
+            Part all = Everything();
+
+            int first = all.Turns.Count;
+            int size = 0;
+
+            while (first > 1 && size < EarlyChars)
+            {
+                first--;
+                size += TurnChars(all.Turns[first]);
+            }
+
+            List<ChatMessage> messages = PromptWith(all.Summary, all.Turns.Take(1));
+
+            if (first > 1)
+            {
+                messages.Add(new ChatMessage(ChatRole.User, "(Many messages are left out here. These are the latest:)"));
+            }
+
+            messages.AddRange(all.Turns.Skip(first).SelectMany(turn => turn));
+
+            return messages;
+        }
+
+        /// <summary>The model has just read this, for a question: it needn't read it again.</summary>
+        public void NoteRead(Part part)
+        {
+            lock (gate)
+            {
+                read = part;
+                isCatchingUp = false;
+            }
+        }
+
+        /// <summary>The model has to be loaded again, and has forgotten what it read.</summary>
+        public void NoteLoading()
+        {
+            lock (gate)
+            {
+                read = null;
+            }
+        }
 
         /// <summary>Adds something that happened in the game.</summary>
         public void Add(string text)
+        {
+            lock (gate)
+            {
+                AddTurn(text);
+            }
+        }
+
+        private void AddTurn(string text)
         {
             history.Add([new ChatMessage(ChatRole.User, text)]);
 
@@ -129,29 +227,40 @@ namespace ZorkML.GameAssistant
         }
 
         /// <summary>What's remembered, to be saved.</summary>
-        public SavedHistory Keep() =>
-            new(SavedHistory.CurrentFormat, "", SavedHistory.From(history), summary, SavedHistory.From(pastTurns));
+        public SavedHistory Keep()
+        {
+            lock (gate)
+            {
+                return new(SavedHistory.CurrentFormat, "", SavedHistory.From(history), summary, SavedHistory.From(pastTurns));
+            }
+        }
 
         /// <summary>Remembers what was saved, and nothing else.</summary>
         public void Use(SavedHistory saved)
         {
-            Forget();
+            lock (gate)
+            {
+                Forget();
 
-            history.AddRange(SavedHistory.ToTurns(saved.Turns));
-            pastTurns.AddRange(SavedHistory.ToTurns(saved.PastTurns ?? []));
-            summary = saved.Summary;
+                history.AddRange(SavedHistory.ToTurns(saved.Turns));
+                pastTurns.AddRange(SavedHistory.ToTurns(saved.PastTurns ?? []));
+                summary = saved.Summary;
+            }
         }
 
         /// <summary>Forgets everything. What's added next is the game's beginning.</summary>
         public void Forget()
         {
-            StopBackground();
+            lock (gate)
+            {
+                StopBackground();
 
-            history.Clear();
-            pastTurns.Clear();
+                history.Clear();
+                pastTurns.Clear();
 
-            summary = null;
-            nextSummaryChars = summarizeAtChars;
+                summary = null;
+                nextSummaryChars = summarizeAtChars;
+            }
         }
 
         /// <summary>
@@ -160,39 +269,147 @@ namespace ZorkML.GameAssistant
         /// </summary>
         public async Task WaitForSummaryAsync(CancellationToken cancellationToken = default)
         {
-            if (newSummary == null)
+            if (newSummary is not Task<string?> writing)
             {
                 return;
             }
 
-            await newSummary.WaitAsync(cancellationToken);
+            await writing.WaitAsync(cancellationToken);
 
-            TakeNewSummary();
+            lock (gate)
+            {
+                // unless it was taken or dropped meanwhile
+                if (newSummary == writing)
+                {
+                    TakeNewSummary();
+                }
+            }
         }
 
         /// <summary>
-        /// Has the model read the history now, in the background, while the player looks around. The server keeps what it has
-        /// read, and reading a long history can take a minute, which the first question would have to wait for.
+        /// Has the model read what it hasn't read of the history, in the background, while the player looks around. The server keeps
+        /// what it has read, and reading a long history can take a minute, which the first question would have to wait for.
         /// </summary>
         public void ReadAhead()
         {
-            StopBackground();
+            lock (gate)
+            {
+                // that's followed by reading, too
+                if (newSummary != null || history.Count == 0 || (CountRead() > 0 && UnreadChars() < MinUnreadChars))
+                {
+                    return;
+                }
 
-            background = new CancellationTokenSource();
-
-            _ = ReadAheadAsync(Prompt(), background.Token);
+                StartReading(Everything(), CountRead());
+            }
         }
 
-        private async Task ReadAheadAsync(List<ChatMessage> messages, CancellationToken cancellationToken)
+        /// <summary>
+        /// Stops reading ahead, for a question. Go on with <see cref="ReadAhead"/> after it. Returns whether there's so much left to
+        /// read that the question shouldn't wait for it.
+        /// </summary>
+        public bool PauseReading()
+        {
+            lock (gate)
+            {
+                reading?.Cancel();
+                reading = null;
+
+                return UnreadChars() > (isCatchingUp ? PieceChars : MaxUnreadChars);
+            }
+        }
+
+        private int UnreadChars() => history.Skip(CountRead()).Sum(TurnChars);
+
+        /// <summary>
+        /// How many turns of the history the model has read. It compares them, so it's also right after going back to an earlier
+        /// history, or to another one.
+        /// </summary>
+        private int CountRead()
+        {
+            if (read is not Part known || known.Summary != summary)
+            {
+                return 0;
+            }
+
+            return history.Zip(known.Turns)
+                          .TakeWhile(pair => pair.First.Select(message => message.Text)
+                                                 .SequenceEqual(pair.Second.Select(message => message.Text)))
+                          .Count();
+        }
+
+        private void StartReading(Part all, int start)
+        {
+            reading?.Cancel();
+
+            CancellationTokenSource stop = new();
+
+            reading = stop;
+            isCatchingUp = all.Turns.Skip(start).Sum(TurnChars) > PieceChars;
+
+            _ = ReadInPiecesAsync(all, start, stop);
+        }
+
+        /// <summary>Reads some more turns at a time, each time from the beginning, which the model knows by then.</summary>
+        /// <param name="start">How many turns it has read already.</param>
+        private async Task ReadInPiecesAsync(Part all, int start, CancellationTokenSource stop)
         {
             try
             {
-                await chatClient.GetResponseAsync(messages, readAheadOptions, cancellationToken);
+                for (int count = NextStop(all.Turns, start); count > start; count = NextStop(all.Turns, start))
+                {
+                    Part part = new(all.Summary, [.. all.Turns.Take(count)]);
+
+                    await chatClient.GetResponseAsync(Prompt(part), readAheadOptions, stop.Token);
+
+                    lock (gate)
+                    {
+                        if (reading != stop)
+                        {
+                            return;
+                        }
+
+                        read = part;
+                    }
+
+                    start = count;
+                }
+
+                lock (gate)
+                {
+                    if (reading == stop)
+                    {
+                        reading = null;
+                        isCatchingUp = false;
+                    }
+                }
             }
             catch (Exception)
             {
                 // only a head start: if something is wrong, the next question will show it
             }
+        }
+
+        /// <summary>
+        /// Up to which turn to read next. First only what an early question needs as well: the opening text, with the summary.
+        /// </summary>
+        private static int NextStop(IReadOnlyList<List<ChatMessage>> turns, int start)
+        {
+            if (start == 0)
+            {
+                return Math.Min(1, turns.Count);
+            }
+
+            int count = start;
+            int size = 0;
+
+            while (count < turns.Count && size < PieceChars)
+            {
+                size += TurnChars(turns[count]);
+                count++;
+            }
+
+            return count;
         }
 
         /// <summary>The start of every prompt: what the model always gets, and the history.</summary>
@@ -261,8 +478,14 @@ namespace ZorkML.GameAssistant
 
                     if (story != null)
                     {
-                        // what the player does meanwhile only comes after this
-                        _ = ReadAheadAsync(PromptWith(story, rest), cancellationToken);
+                        lock (gate)
+                        {
+                            // what the player does meanwhile only comes after this
+                            if (!cancellationToken.IsCancellationRequested)
+                            {
+                                StartReading(new Part(story, rest), 0);
+                            }
+                        }
                     }
 
                     return story;
@@ -306,6 +529,9 @@ namespace ZorkML.GameAssistant
         /// <summary>Stops the model's work in the background. A summary being written is forgotten.</summary>
         private void StopBackground()
         {
+            reading?.Cancel();
+            reading = null;
+
             background?.Cancel();
             background = null;
             newSummary = null;
