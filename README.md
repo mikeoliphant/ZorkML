@@ -1,6 +1,6 @@
 # ZorkML
 
-ZorkML is a cross-platform (Windows, Linux, Mac) application for playing Z-machine and Glulx text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an (optional) LLM at your side and a map that draws itself as you explore.
+ZorkML is a cross-platform (Windows, Linux, Mac, Android) application for playing Z-machine and Glulx text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an (optional) LLM at your side and a map that draws itself as you explore.
 
 It also has optional support for voice command input and audio narration with generated speech.
 
@@ -10,7 +10,7 @@ The LLM runs on your own computer, and nothing you type to a game leaves it. It 
 
 # Platforms
 
-ZorkML has cross-platform support for Windows, Linux, and macOS.
+ZorkML has cross-platform support for Windows, Linux, macOS, and Android.
 
 # Features
 
