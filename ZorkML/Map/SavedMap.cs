@@ -10,9 +10,13 @@ namespace ZorkML
     /// another.</param>
     /// <param name="Rooms">In the order they were found.</param>
     /// <param name="Exits">In the order they were found, room by room.</param>
-    public record SavedMap(int Format, string Story, List<SavedRoom> Rooms, List<SavedExit> Exits)
+    /// <param name="Layout">The version of the rules that the rooms were placed by. 0 in older files.</param>
+    public record SavedMap(int Format, string Story, List<SavedRoom> Rooms, List<SavedExit> Exits, int Layout = 0)
     {
         public const int CurrentFormat = 1;
+
+        /// <summary>1: what's down is below, and what's up is above.</summary>
+        public const int CurrentLayout = 1;
 
         /// <summary>
         /// Reads the map that goes with a save. Null if there's none, or if it's for another story or from a later version.
@@ -44,8 +48,10 @@ namespace ZorkML
     /// <param name="PinnedTo">For a pinned room, the rooms that keep their distance from it.</param>
     /// <param name="KnownLines">What the game has printed there, line by line. Null in older files.</param>
     /// <param name="MentionedExits">The directions that its description mentions and that lead somewhere. Null if they weren't tried out.</param>
+    /// <param name="SameWays">For a direction that leads to the same room as another one, the one that counts. Null in older files.</param>
     public record SavedRoom(ushort Id, string Name, string? Description, string? Opening, ushort? DrawnAs,
-        bool HasLookalikes, MapStep? Place, List<ushort>? PinnedTo, List<string>? KnownLines = null, List<string>? MentionedExits = null);
+        bool HasLookalikes, MapStep? Place, List<ushort>? PinnedTo, List<string>? KnownLines = null, List<string>? MentionedExits = null,
+        Dictionary<string, string>? SameWays = null);
 
     public record SavedExit(ushort From, string Way, ushort To, bool Inferred, string Command);
 }

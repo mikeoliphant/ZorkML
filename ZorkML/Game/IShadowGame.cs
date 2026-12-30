@@ -251,23 +251,84 @@ namespace ZorkML
         {
             KeptRooms known = game.KeepRooms();
             HashSet<string> mentioned = ExitWords.FindIn(description);
-            List<string> working = [];
+
+            // each direction that was tried, and the room it leads to, if any
+            Dictionary<string, ushort?> tried = [];
 
             foreach (string direction in mentioned)
             {
-                if (await TryMoveAsync(game, GameMap.Abbreviate(direction), known) is not IGame moved)
+                if (!await TryAsync(direction))
                 {
                     return;
                 }
+            }
 
-                // not one that ends the game
-                if (moved.InputMode == ZInputMode.Line && moved.Location is ZLocation other && other.Id != room.Id)
+            List<string> working = [.. mentioned.Where(direction => tried[direction] != null)];
+
+            // "up" can be another word for a direction that isn't mentioned. Not for the others: in a large game it takes a while
+            bool hasLevel = working.Any(direction => direction is "up" or "down");
+
+            foreach (string direction in ExitWords.Compass.Where(direction => hasLevel && !tried.ContainsKey(direction)))
+            {
+                if (!await TryAsync(direction))
                 {
-                    working.Add(direction);
+                    return;
                 }
             }
 
-            map.NoteExits(room, mentioned, working);
+            // where the player has been from here is known without trying
+            foreach ((string direction, ushort destination) in map.DirectionsTaken(room))
+            {
+                tried.TryAdd(direction, destination);
+            }
+
+            map.NoteExits(room, mentioned, working, FindSameWays(mentioned, tried));
+
+            // false if the copy can't be used
+            async Task<bool> TryAsync(string direction)
+            {
+                if (await TryMoveAsync(game, GameMap.Abbreviate(direction), known) is not IGame moved)
+                {
+                    return false;
+                }
+
+                // not one that ends the game
+                bool works = moved.InputMode == ZInputMode.Line && moved.Location != null && moved.Location.Id != room.Id;
+
+                tried[direction] = works ? moved.Location!.Id : null;
+
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// For directions that lead to the same room as another one, the one that counts: a compass direction, mentioned if possible, and
+        /// rather a diagonal, which says more. Only for rooms that a mentioned one leads to.
+        /// </summary>
+        /// <param name="tried">Where each direction leads, if anywhere, as far as is known.</param>
+        private static Dictionary<string, string> FindSameWays(HashSet<string> mentioned, Dictionary<string, ushort?> tried)
+        {
+            Dictionary<string, string> same = [];
+
+            foreach (IGrouping<ushort?, string> ways in tried.Where(way => way.Value != null).GroupBy(way => way.Value, way => way.Key))
+            {
+                if (!ways.Any(mentioned.Contains))
+                {
+                    continue;
+                }
+
+                string best = ways.OrderByDescending(ExitWords.Compass.Contains)
+                                  .ThenByDescending(mentioned.Contains)
+                                  .ThenByDescending(ExitWords.IsDiagonal)
+                                  .First();
+
+                foreach (string way in ways.Where(way => way != best))
+                {
+                    same[way] = best;
+                }
+            }
+
+            return same;
         }
 
         /// <summary>Does something with the copy. Null if the game isn't waiting for an ordinary command, or if it failed.</summary>

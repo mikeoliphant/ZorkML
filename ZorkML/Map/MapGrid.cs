@@ -170,7 +170,9 @@ namespace ZorkML
         /// </summary>
         /// <param name="side">The compass direction taken, or null if it wasn't one: the room then goes to the nearest free
         /// place.</param>
-        public void Place(ushort room, ushort from, MapStep? side)
+        /// <param name="level">Without a compass direction, 1 if the way went down, and -1 if it went up: the free place is then below
+        /// or above. Otherwise 0.</param>
+        public void Place(ushort room, ushort from, MapStep? side, int level = 0)
         {
             if (places.ContainsKey(room))
             {
@@ -181,7 +183,7 @@ namespace ZorkML
 
             if (side is not MapStep step)
             {
-                places[room] = NearestFree(x, y);
+                places[room] = NearestFree(x, y, level);
 
                 return;
             }
@@ -226,7 +228,8 @@ namespace ZorkML
         /// <summary>Closes the gaps that making room leaves, and brings parts together that turned out to connect.</summary>
         public void Tidy(IEnumerable<MapPath> paths) => MapTidier.Tidy(places, paths, CanMove);
 
-        private (int X, int Y) NearestFree(int x, int y)
+        /// <param name="level">1 for a place below, -1 for one above, and 0 for any.</param>
+        private (int X, int Y) NearestFree(int x, int y, int level = 0)
         {
             HashSet<(int, int)> taken = [.. places.Values];
 
@@ -241,7 +244,7 @@ namespace ZorkML
                     {
                         int length = dx * dx + dy * dy;
 
-                        if (length < bestLength && !taken.Contains((x + dx, y + dy)))
+                        if (length < bestLength && (level == 0 || Math.Sign(dy) == level) && !taken.Contains((x + dx, y + dy)))
                         {
                             best = (x + dx, y + dy);
                             bestLength = length;

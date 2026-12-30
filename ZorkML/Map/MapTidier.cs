@@ -10,7 +10,7 @@ namespace ZorkML
     /// <remarks>
     /// A move never puts two rooms on one place, or turns a path that runs in the direction the player took into one that
     /// doesn't. Better means, in this order: fewer faults (lines that pass behind rooms or cross each other, and paths that
-    /// run the wrong way), shorter paths, a smaller map, and rooms closer to the top left (which is what brings separate
+    /// run the wrong way, or up to a room that isn't above), shorter paths, a smaller map, and rooms closer to the top left (which is what brings separate
     /// parts together). Rooms the player has pinned limit which groups can move.
     /// </remarks>
     public class MapTidier
@@ -23,6 +23,7 @@ namespace ZorkML
         // how bad each fault is. A line behind a room looks like a way into it, so that's the worst
         private const int BehindCost = 4;
         private const int WrongWayCost = 2;
+        private const int WrongLevelCost = 1;
         private const int CrossingCost = 1;
 
         // a step across takes more room on the screen than one down
@@ -45,7 +46,11 @@ namespace ZorkML
         private readonly Dictionary<ushort, int> indexes = [];
         private readonly Func<Func<ushort, bool>, bool> canMove;
         private readonly (int X, int Y)[] places;
-        private readonly (int From, int To, MapPath Path, MapStep? Heading)[] paths;
+        private readonly (int From, int To, MapPath Path, Heading? Heading)[] paths;
+
+        /// <summary>On which side of the first room of a path the second one should be.</summary>
+        /// <param name="IsLevel">For up and down: only above or below counts, and not how far to the side.</param>
+        private readonly record struct Heading(int X, int Y, bool IsLevel);
 
         private readonly record struct Cost(int Faults, int Length, int Size, int Spread) : IComparable<Cost>
         {
@@ -67,7 +72,17 @@ namespace ZorkML
             }
 
             paths = [.. layoutPaths.Select(path => (indexes[path.From], indexes[path.To], path,
-                path.Heading()))];
+                HeadingOf(path)))];
+        }
+
+        private static Heading? HeadingOf(MapPath path)
+        {
+            if (path.Level != 0)
+            {
+                return new Heading(0, path.Level, IsLevel: true);
+            }
+
+            return path.Heading() is MapStep side ? new Heading(side.X, side.Y, IsLevel: false) : null;
         }
 
         /// <summary>Tidies a layout: the rooms' places are changed in the dictionary.</summary>
@@ -138,7 +153,7 @@ namespace ZorkML
             // a branch, straight to where its path wants it or as near to that as it fits, or a step closer
             for (int i = 0; i < paths.Length; i++)
             {
-                (int from, int to, _, MapStep? heading) = paths[i];
+                (int from, int to, _, Heading? heading) = paths[i];
 
                 bool[] branch = Connected(to, i);
 
@@ -153,10 +168,12 @@ namespace ZorkML
 
                 bool isLong = Math.Max(Math.Abs(dx), Math.Abs(dy)) > 1;
 
-                // without a compass direction, any place next to the other room will do
-                MapStep side = heading ?? default;
+                // without a direction, any place next to the other room will do
+                Heading side = heading ?? default;
 
-                if (isLong || (heading != null && !Runs(dx, dy, side)))
+                bool isAside = side.IsLevel && dx != 0;
+
+                if (isLong || isAside || (heading != null && !Runs(dx, dy, side)))
                 {
                     foreach ((int x, int y) in Nearby)
                     {
@@ -206,18 +223,18 @@ namespace ZorkML
         /// </summary>
         private IEnumerable<(bool[] Group, int Dx, int Dy)> Pushes()
         {
-            foreach ((int from, int to, _, MapStep? heading) in paths)
+            foreach ((int from, int to, _, Heading? heading) in paths)
             {
                 int x = places[to].X - places[from].X;
                 int y = places[to].Y - places[from].Y;
 
-                if (heading is not MapStep side || Runs(x, y, side))
+                if (heading is not Heading side || Runs(x, y, side))
                 {
                     continue;
                 }
 
                 // no more than it takes to be on the right side
-                int dx = Math.Sign(x) == side.X ? 0 : side.X - x;
+                int dx = side.IsLevel || Math.Sign(x) == side.X ? 0 : side.X - x;
                 int dy = Math.Sign(y) == side.Y ? 0 : side.Y - y;
 
                 (int, int)[] steps = dx != 0 && dy != 0 ? [(dx, dy), (dx, 0), (0, dy)] : [(dx, dy)];
@@ -272,11 +289,11 @@ namespace ZorkML
                     queue.Enqueue(inTheWay);
                 }
 
-                foreach ((int from, int to, _, MapStep? heading) in paths)
+                foreach ((int from, int to, _, Heading? heading) in paths)
                 {
                     int other = from == moved ? to : from;
 
-                    if ((from != moved && to != moved) || group[other] || heading is not MapStep side)
+                    if ((from != moved && to != moved) || group[other] || heading is not Heading side)
                     {
                         continue;
                     }
@@ -350,12 +367,13 @@ namespace ZorkML
             return true;
         }
 
-        /// <summary>Whether a move would have a path that runs the right way run another.</summary>
+        /// <summary>Whether a move would have a path that runs the right way run another. Up and down may, if that's better for the
+        /// rest.</summary>
         private bool TurnsPath(bool[] group, int dx, int dy)
         {
-            foreach ((int from, int to, _, MapStep? heading) in paths)
+            foreach ((int from, int to, _, Heading? heading) in paths)
             {
-                if (group[from] == group[to] || heading is not MapStep side)
+                if (group[from] == group[to] || heading is not { IsLevel: false } side)
                 {
                     continue;
                 }
@@ -373,23 +391,24 @@ namespace ZorkML
             return false;
         }
 
-        private static bool Runs(int x, int y, MapStep side) => Math.Sign(x) == side.X && Math.Sign(y) == side.Y;
+        private static bool Runs(int x, int y, Heading side) =>
+            Math.Sign(y) == side.Y && (side.IsLevel || Math.Sign(x) == side.X);
 
         private Cost CostNow()
         {
             int faults = Overlaps();
             int length = 0;
 
-            foreach ((int from, int to, _, MapStep? heading) in paths)
+            foreach ((int from, int to, _, Heading? heading) in paths)
             {
                 int x = places[to].X - places[from].X;
                 int y = places[to].Y - places[from].Y;
 
                 length += Math.Abs(x) * StepCostX + Math.Abs(y) * StepCostY;
 
-                if (heading is MapStep side && !Runs(x, y, side))
+                if (heading is Heading side && !Runs(x, y, side))
                 {
-                    faults += WrongWayCost;
+                    faults += side.IsLevel ? WrongLevelCost : WrongWayCost;
                 }
             }
 

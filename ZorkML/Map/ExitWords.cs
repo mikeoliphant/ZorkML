@@ -8,8 +8,10 @@ namespace ZorkML
     /// </summary>
     public static partial class ExitWords
     {
-        private static readonly string[] Compass =
+        public static readonly string[] Compass =
             ["north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest"];
+
+        public static bool IsDiagonal(string direction) => direction.Length > "north".Length;
 
         /// <summary>The directions as whole words, such as "northeast", and "up" and "down".</summary>
         public static HashSet<string> FindIn(string description)

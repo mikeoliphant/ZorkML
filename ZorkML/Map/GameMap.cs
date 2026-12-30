@@ -69,6 +69,9 @@ namespace ZorkML
         // the directions that the description of a room mentions and that led somewhere when they were tried out
         private readonly Dictionary<ushort, HashSet<string>> mentionedExits = [];
 
+        // where several directions lead to the same room: for each of the others, the one that counts instead
+        private readonly Dictionary<ushort, Dictionary<string, string>> sameWays = [];
+
         // the room whose description the game has shown since its exits were last tried out
         private ushort? shownRoom;
 
@@ -226,13 +229,14 @@ namespace ZorkML
 
                     rooms.Add(new SavedRoom(room, name, descriptions.GetValueOrDefault(room), openings.GetValueOrDefault(room),
                         isDrawn ? null : DrawnAs(room), lookalikes.Contains(room), place, grid.PinnedTo(room)?.ToList(), knownLines.GetValueOrDefault(room)?.ToList(),
-                        mentionedExits.GetValueOrDefault(room)?.ToList()));
+                        mentionedExits.GetValueOrDefault(room)?.ToList(),
+                        sameWays.TryGetValue(room, out Dictionary<string, string>? same) ? new(same) : null));
                 }
 
                 List<SavedExit> ways = [.. exits.SelectMany(room => room.Value.Select(way => new SavedExit(room.Key, way.Key,
                     way.Value.Destination, way.Value.Inferred, way.Value.Command)))];
 
-                return new SavedMap(SavedMap.CurrentFormat, story, rooms, ways);
+                return new SavedMap(SavedMap.CurrentFormat, story, rooms, ways, SavedMap.CurrentLayout);
             }
         }
 
@@ -245,6 +249,7 @@ namespace ZorkML
                 descriptions.Clear();
                 openings.Clear();
                 mentionedExits.Clear();
+                sameWays.Clear();
                 knownLines.Clear();
                 drawnAs.Clear();
                 lookalikes.Clear();
@@ -318,6 +323,11 @@ namespace ZorkML
                         mentionedExits[room.Id] = [.. room.MentionedExits];
                     }
 
+                    if (room.SameWays != null)
+                    {
+                        sameWays[room.Id] = new(room.SameWays);
+                    }
+
                     // older maps have only the description
                     knownLines[room.Id] = [.. room.KnownLines ?? LinesOf(room.Description ?? "")];
 
@@ -343,6 +353,11 @@ namespace ZorkML
 
                 // maps from older versions have rooms drawn as one that differ
                 SeparateLookalikes();
+
+                if (saved.Layout < SavedMap.CurrentLayout)
+                {
+                    LayOutAgain();
+                }
             }
         }
 
@@ -502,7 +517,7 @@ namespace ZorkML
 
             grid.Place(drawnBefore);
 
-            string? direction = ParseDirection(command);
+            string? direction = ParseDirection(command) is string side ? CountingWay(before.Id, side) : null;
 
             if (before.Id == after.Id)
             {
@@ -533,15 +548,14 @@ namespace ZorkML
                 return;
             }
 
-            grid.Place(drawnAfter, drawnBefore, SideOf(direction));
+            grid.Place(drawnAfter, drawnBefore, SideOf(direction), LevelOf(direction));
 
             // It's a way between the two rooms. It's keyed by direction when it is one, but replayed exactly as typed: games
             // differ in which direction words they accept (Enchanter knows "sw" but not "southwest").
             string typed = command.Trim().ToLowerInvariant();
             string way = direction ?? typed;
 
-            bool isNewWay = drawnBefore != drawnAfter &&
-                            !SidesTaken(drawnBefore, drawnAfter).Contains(SideOf(direction));
+            bool isNewWay = drawnBefore != drawnAfter && !WaysTaken(drawnBefore, drawnAfter).Contains(way);
 
             bool isFirstTime = !ExitsOf(before.Id).TryGetValue(way, out Exit? known) || known.Inferred || known.Destination != after.Id;
 
@@ -591,7 +605,7 @@ namespace ZorkML
 
                 if (command != null)
                 {
-                    ways[ParseDirection(command) ?? command] = new Exit(way.Back, Inferred: false, Command: command);
+                    ways[CountingWay(way.Room, ParseDirection(command) ?? command)] = new Exit(way.Back, Inferred: false, Command: command);
 
                     grid.Tidy(FindPaths());
                 }
@@ -610,10 +624,24 @@ namespace ZorkML
             }
         }
 
+        /// <summary>The directions that the player has taken from a room, and where they led.</summary>
+        public IReadOnlyDictionary<string, ushort> DirectionsTaken(ZLocation room)
+        {
+            lock (sync)
+            {
+                return exits.GetValueOrDefault(room.Id, [])
+                            .Where(way => !way.Value.Inferred && (SideOf(way.Key) != null || LevelOf(way.Key) != 0))
+                            .ToDictionary(way => way.Key, way => way.Value.Destination);
+            }
+        }
+
         /// <summary>Notes what came of trying out the exits of a room.</summary>
         /// <param name="mentioned">The directions that its description mentions now.</param>
         /// <param name="working">Those of them that lead somewhere.</param>
-        public void NoteExits(ZLocation room, IReadOnlyCollection<string> mentioned, IReadOnlyCollection<string> working)
+        /// <param name="same">For directions that lead to the same room as another one, mentioned or not: the one that counts. The map
+        /// then has only that one, but not among rooms that look alike: it would show which exits lead to the same one.</param>
+        public void NoteExits(ZLocation room, IReadOnlyCollection<string> mentioned, IReadOnlyCollection<string> working,
+            IReadOnlyDictionary<string, string> same)
         {
             lock (sync)
             {
@@ -627,7 +655,73 @@ namespace ZorkML
 
                 // the player still knows of those that aren't mentioned any more, as in the dark
                 known.ExceptWith(mentioned);
-                known.UnionWith(working);
+
+                if (lookalikes.Contains(DrawnAs(room.Id)))
+                {
+                    known.UnionWith(working);
+                    sameWays.Remove(room.Id);
+
+                    return;
+                }
+
+                // also those that were mentioned before
+                known.ExceptWith(same.Keys);
+                known.UnionWith(working.Select(way => same.GetValueOrDefault(way, way)));
+
+                // without any, as in the dark, there's no telling
+                if (working.Count > 0)
+                {
+                    NoteSameWays(room.Id, mentioned, same);
+                }
+            }
+        }
+
+        private void NoteSameWays(ushort room, IReadOnlyCollection<string> mentioned, IReadOnlyDictionary<string, string> same)
+        {
+            Dictionary<string, string> known = new(same);
+
+            // what isn't mentioned this time, such as where the sun is, is still as it was
+            foreach ((string way, string direction) in sameWays.GetValueOrDefault(room, []))
+            {
+                string counting = same.GetValueOrDefault(direction, direction);
+
+                if (!mentioned.Contains(way) && way != counting)
+                {
+                    known.TryAdd(way, counting);
+                }
+            }
+
+            sameWays[room] = known;
+
+            Dictionary<string, Exit> ways = ExitsOf(room);
+            bool hasChanged = false;
+
+            // the player may have gone one of the other ways before this was known
+            foreach ((string way, string direction) in known)
+            {
+                if (!ways.TryGetValue(way, out Exit? exit))
+                {
+                    continue;
+                }
+
+                if (!ways.TryGetValue(direction, out Exit? other) || (other.Inferred && !exit.Inferred))
+                {
+                    ways[direction] = exit;
+                }
+                else if (other.Destination != exit.Destination)
+                {
+                    // it has led somewhere else before
+                    continue;
+                }
+
+                ways.Remove(way);
+
+                hasChanged |= !exit.Inferred;
+            }
+
+            if (hasChanged)
+            {
+                grid.Tidy(FindPaths());
             }
         }
 
@@ -740,8 +834,8 @@ namespace ZorkML
 
                 foreach (ushort other in others)
                 {
-                    List<MapStep?> there = SidesTaken(room, other);
-                    List<MapStep?> back = SidesTaken(other, room);
+                    List<string> there = WaysTaken(room, other);
+                    List<string> back = WaysTaken(other, room);
 
                     // seen from the other room, unless nothing leads back
                     if (there.Count == 0 || (room > other && back.Count > 0))
@@ -749,40 +843,69 @@ namespace ZorkML
                         continue;
                     }
 
-                    // the way back that mirrors the way there, if it was taken
-                    MapStep? from = there[0];
+                    // a compass direction says more than another way between the same rooms, such as "down"
+                    MapStep? from = SidesOf(there).FirstOrDefault();
                     MapStep? to = from?.Opposite();
 
-                    if (back.Count > 0 && !back.Contains(to))
+                    // the way back that mirrors the way there, if it was taken
+                    if (back.Count > 0 && !SidesOf(back).Contains(to))
                     {
-                        to = back[0];
+                        to = SidesOf(back).FirstOrDefault();
                     }
 
-                    paths.Add(new MapPath(room, from, other, to));
+                    MapPath path = new(room, from, other, to);
+
+                    paths.Add(path with { Level = LevelBetween(path, there, back) });
                 }
             }
 
             return paths;
         }
 
-        /// <summary>
-        /// The compass directions the player has taken from one drawn room to another, with null for a way that isn't one.
-        /// </summary>
-        private List<MapStep?> SidesTaken(ushort from, ushort to)
+        /// <summary>The ways the player has taken from one drawn room to another: directions, or commands.</summary>
+        private List<string> WaysTaken(ushort from, ushort to)
         {
             return exits.Where(room => DrawnAs(room.Key) == from)
                         .SelectMany(room => room.Value)
                         .Where(way => DrawnAs(way.Value.Destination) == to && !way.Value.Inferred)
-                        .Select(way => SideOf(way.Key))
+                        .Select(way => way.Key)
                         .Distinct()
                         .ToList();
         }
 
+        /// <summary>Whether a path is stairs, and which way they go (<see cref="MapPath.Level"/>).</summary>
+        /// <param name="there">The ways from the first room to the second.</param>
+        /// <param name="back">The ways back.</param>
+        private static int LevelBetween(MapPath path, List<string> there, List<string> back)
+        {
+            int level = there.Select(LevelOf).Concat(back.Select(way => -LevelOf(way))).FirstOrDefault(level => level != 0);
+
+            // "south" can be another word for "down". Then only "up" leads back, and north can be somewhere else (Enchanter's Dungeon)
+            bool isOtherWord = path.Heading() == new MapStep(0, level) && (path.FromSide == null || path.ToSide == null);
+
+            return path.Heading() == null || isOtherWord ? level : 0;
+        }
+
+        /// <summary>The compass directions among some ways.</summary>
+        private static List<MapStep?> SidesOf(List<string> ways) => [.. ways.Select(SideOf).Where(side => side != null)];
+
         /// <summary>The room that's drawn for a room: itself, or the first one found that looks like it.</summary>
         private ushort DrawnAs(ushort room) => drawnAs.GetValueOrDefault(room, room);
 
+        /// <summary>The way that counts for one out of a room, if several lead to the same place.</summary>
+        private string CountingWay(ushort room, string way) =>
+            sameWays.TryGetValue(room, out Dictionary<string, string>? same) ? same.GetValueOrDefault(way, way) : way;
+
         private static MapStep? SideOf(string? direction) =>
             direction != null && Compass.TryGetValue(direction, out MapStep side) ? side : null;
+
+        /// <summary>1 for down, -1 for up, and 0 for anything else.</summary>
+        private static int LevelOf(string? direction) => direction switch
+        {
+            "down" => 1,
+            "up" => -1,
+            _ => 0,
+        };
 
         /// <summary>
         /// Describes the current room, for the model. Other known rooms aren't listed: given their names, the model
@@ -1031,7 +1154,7 @@ namespace ZorkML
 
                 if (FindWayTo(room, paths) is { } way)
                 {
-                    grid.Place(room, way.From, way.Side);
+                    grid.Place(room, way.From, way.Side, way.Level);
                 }
                 else
                 {
@@ -1044,10 +1167,10 @@ namespace ZorkML
             }
         }
 
-        /// <summary>A way to a room from one that has a place, with the compass direction if possible.</summary>
-        private (ushort From, MapStep? Side)? FindWayTo(ushort room, List<MapPath> paths)
+        /// <summary>A way to a room from one that has a place: by a compass direction if possible, or else up or down.</summary>
+        private (ushort From, MapStep? Side, int Level)? FindWayTo(ushort room, List<MapPath> paths)
         {
-            (ushort From, MapStep? Side)? found = null;
+            (ushort From, MapStep? Side, int Level)? found = null;
 
             foreach (MapPath path in paths)
             {
@@ -1060,12 +1183,15 @@ namespace ZorkML
 
                 MapStep? side = path.To == room ? path.Heading() : path.Heading()?.Opposite();
 
-                if (side != null)
+                if (side != null && path.Level == 0)
                 {
-                    return (other, side);
+                    return (other, side, 0);
                 }
 
-                found ??= (other, null);
+                if (found is null or { Level: 0 })
+                {
+                    found = (other, null, path.To == room ? path.Level : -path.Level);
+                }
             }
 
             return found;

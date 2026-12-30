@@ -21,7 +21,9 @@ namespace ZorkML
     /// "enter shack".</param>
     /// <param name="ToSide">The same for the other room, going back. If the player hasn't gone back, the opposite of
     /// <paramref name="FromSide"/>.</param>
-    public record MapPath(ushort From, MapStep? FromSide, ushort To, MapStep? ToSide)
+    /// <param name="Level">For stairs: 1 if they go down to the second room, and -1 if they go up. 0 if it's something else, or if a
+    /// compass direction says where the room is. Only for the layout, so a map from another PC doesn't have it.</param>
+    public record MapPath(ushort From, MapStep? FromSide, ushort To, MapStep? ToSide, int Level = 0)
     {
         /// <summary>
         /// Which way the second room lies from the first. Null if there's no telling. The way there and the way back can
