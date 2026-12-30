@@ -6,7 +6,7 @@ It also has optional support for voice command input and audio narration with ge
 
 The LLM runs on your own computer, and nothing you type to a game leaves it. It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
 
-<!-- TODO: screenshot -->
+<img width="1002" height="813" alt="zorkml" src="https://github.com/user-attachments/assets/33b7b9ba-0986-4f8b-8542-b2956866bd4f" />
 
 # Platforms
 
