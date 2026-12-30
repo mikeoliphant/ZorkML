@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace ZorkML
 {
@@ -14,7 +15,7 @@ namespace ZorkML
     /// prints in other places too), without the ways between them. It's marked the same as a room that leads back to itself while the game describes it anew, as if the player had
     /// got somewhere: which of the two it is, is for the player to find out.
     /// </remarks>
-    public class GameMap
+    public partial class GameMap
     {
         private static readonly Dictionary<string, string> Directions = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -354,12 +355,55 @@ namespace ZorkML
                 // maps from older versions have rooms drawn as one that differ
                 SeparateLookalikes();
 
-                if (saved.Layout < SavedMap.CurrentLayout)
+                bool hadDeaths = RemoveDeaths();
+
+                if (hadDeaths || saved.Layout < SavedMap.CurrentLayout)
                 {
                     LayOutAgain();
                 }
             }
         }
+
+        /// <summary>
+        /// Removes the ways that older versions made of a death: from where the player died to where they were revived. That room still
+        /// has the line about it, and there's no way back from there.
+        /// </summary>
+        /// <returns>Whether there were any.</returns>
+        private bool RemoveDeaths()
+        {
+            bool found = false;
+
+            foreach ((ushort revivedIn, HashSet<string> lines) in knownLines)
+            {
+                if (lines.RemoveWhere(IsDeath) == 0)
+                {
+                    continue;
+                }
+
+                foreach ((ushort room, Dictionary<string, Exit> ways) in exits)
+                {
+                    if (exits.TryGetValue(revivedIn, out Dictionary<string, Exit>? back) && back.Values.Any(exit => exit.Destination == room))
+                    {
+                        continue;
+                    }
+
+                    foreach (string way in ways.Where(way => way.Value.Destination == revivedIn).Select(way => way.Key).ToList())
+                    {
+                        ways.Remove(way);
+
+                        found = true;
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>Whether a line says that the player has died, as most games do: "*** You have died ***".</summary>
+        private static bool IsDeath(string line) => Death().IsMatch(line);
+
+        [GeneratedRegex(@"^\s*\*{3,}.*\b(died|dead|killed)\b.*\*{3,}\s*$", RegexOptions.IgnoreCase)]
+        private static partial Regex Death();
 
         /// <summary>
         /// Updates the map after a command, given the player's room before and after it, and the game's reply.
@@ -397,7 +441,7 @@ namespace ZorkML
                 knownLines[room] = known;
             }
 
-            known.UnionWith(lines[(nameLine + 1)..].Select(line => line.Trim()).Where(line => line.Length > 0));
+            known.UnionWith(lines[(nameLine + 1)..].Select(line => line.Trim()).Where(line => line.Length > 0 && !IsDeath(line)));
         }
 
         private static IEnumerable<string> LinesOf(string text) =>
@@ -539,8 +583,9 @@ namespace ZorkML
                 return;
             }
 
-            // with several commands on one line, there's no telling which of them led where
-            if (HasSeveralCommands(command) || !(movedByCommand ?? MeansMoving(command)))
+            // with several commands on one line, there's no telling which of them led where. And a player who dies can be revived
+            // somewhere else
+            if (HasSeveralCommands(command) || !(movedByCommand ?? MeansMoving(command)) || gameReply.Split('\n').Any(IsDeath))
             {
                 grid.Place(drawnAfter);
                 grid.Tidy(FindPaths());
