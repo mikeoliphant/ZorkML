@@ -88,7 +88,7 @@ A short line that ends in nothing is an exit you haven't taken yet, and a small 
 - Drag the background to look around, and double-click it to go back to the current room
 - Drag a room to move it. This pins it, and automatic layout will leave it where you put it
 - Double-click a room to walk there, as `goto` does
-- Turn the mouse wheel to zoom. Zoomed far out, only the room you're in has its name; point at another to see it
+- Turn the mouse wheel to zoom, or pinch with two fingers on a phone. Zoomed far out, only the room you're in has its name; point at another to see it
 - Right-click the background for "Show Whole Map"
 - Click the pin of a pinned room to un-pin it
 - Right-click a room for a menu with both

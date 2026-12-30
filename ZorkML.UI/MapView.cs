@@ -8,7 +8,7 @@ namespace ZorkML.UI
     /// for each way they've taken. It keeps the current room, which is highlighted, in the middle. Dragging the background
     /// looks around, until the player moves or double-clicks it. A double click on a room goes there. Dragging one moves it, and pins it
     /// there; a pinned room has a pin in its corner, and a click on that un-pins it. A right click has a menu for the same.
-    /// The mouse wheel zooms, in steps; zoomed far out, only the current room has its name on the map.
+    /// The mouse wheel zooms, in steps, and so do two fingers; zoomed far out, only the current room has its name on the map.
     /// </summary>
     /// <remarks>
     /// A line leaves a room on the side the player left by, and goes straight that way at first, so it shows the direction even
@@ -79,6 +79,15 @@ namespace ZorkML.UI
         private readonly UIFont labelFont;
 
         private int wheel;
+
+        // closer together than this, two fingers don't zoom any further
+        private const float MinPinchDistance = 30;
+
+        // what's pressing on the map, by its touch ID, and where: the mouse, or up to two fingers
+        private readonly Dictionary<int, Vector2> fingers = [];
+
+        // from the second finger until all are lifted: no tap, and no room is moved
+        private bool isPinch;
 
         private MapSnapshot map = MapSnapshot.Empty;
         private Dictionary<ushort, Box> boxes = [];
@@ -154,6 +163,14 @@ namespace ZorkML.UI
 
         private ZoomStep StepAt(float wanted) => zoomSteps.MinBy(step => Math.Abs(step.Zoom - wanted));
 
+        /// <summary>Any zoom between the steps, while the fingers move. The names are those of the step below, so they fit.</summary>
+        private ZoomStep Between(float wanted)
+        {
+            float allowed = Math.Clamp(wanted, zoomSteps[0].Zoom, zoomSteps[^1].Zoom);
+
+            return new ZoomStep(allowed, zoomSteps.Last(step => step.Zoom <= allowed).Font);
+        }
+
         private void SetZoom(ZoomStep step)
         {
             zoom = step;
@@ -174,12 +191,49 @@ namespace ZorkML.UI
                 return;
             }
 
-            Vector2 fromMiddle = position - ContentBounds.Center;
-            Vector2 there = center + fromMiddle / zoom.Zoom;
+            ZoomAround(zoomSteps[next], position, position);
 
-            SetZoom(zoomSteps[next]);
+            ZoomChanged?.Invoke(zoom.Zoom);
+        }
 
-            center = there - fromMiddle / zoom.Zoom;
+        /// <summary>Zooms, and brings what's at one place on the screen to another.</summary>
+        private void ZoomAround(ZoomStep step, Vector2 from, Vector2 to)
+        {
+            Vector2 there = center + (from - ContentBounds.Center) / zoom.Zoom;
+
+            SetZoom(step);
+
+            center = there - (to - ContentBounds.Center) / zoom.Zoom;
+        }
+
+        /// <summary>One of two fingers moved: what's between them stays there.</summary>
+        private void Pinch(int finger, Vector2 position)
+        {
+            (Vector2 middleBefore, float distanceBefore) = MeasureFingers();
+
+            fingers[finger] = position;
+
+            (Vector2 middle, float distance) = MeasureFingers();
+
+            ZoomAround(Between(zoom.Zoom * distance / distanceBefore), middleBefore, middle);
+        }
+
+        private (Vector2 Middle, float Distance) MeasureFingers()
+        {
+            Vector2[] places = [.. fingers.Values];
+
+            return ((places[0] + places[1]) / 2, Math.Max(MinPinchDistance, Vector2.Distance(places[0], places[1])));
+        }
+
+        /// <summary>One of two fingers is lifted: goes to the nearest step. The other can go on looking around.</summary>
+        private void EndPinch(int finger)
+        {
+            (Vector2 middle, _) = MeasureFingers();
+
+            ZoomAround(StepAt(zoom.Zoom), middle, middle);
+
+            fingers.Remove(finger);
+            lastDragPosition = fingers.Values.Single();
 
             ZoomChanged?.Invoke(zoom.Zoom);
         }
@@ -289,7 +343,7 @@ namespace ZorkML.UI
         public override bool HandleMouseWheel(int delta)
         {
             // what's being dragged stays under the mouse
-            if (HaveTouchCapture)
+            if (fingers.Count > 0)
             {
                 return true;
             }
@@ -316,6 +370,29 @@ namespace ZorkML.UI
 
         public override bool HandleTouch(in Touch touch)
         {
+            if (touch.TouchState == ETouchState.Pressed && fingers.Count > 0)
+            {
+                // a third finger does nothing
+                if (fingers.Count == 1)
+                {
+                    CaptureTouch(touch);
+
+                    fingers[touch.TouchID] = touch.Position;
+                    isPinch = true;
+
+                    StopDragging();
+                }
+
+                return true;
+            }
+
+            if (isPinch)
+            {
+                HandlePinchTouch(touch);
+
+                return true;
+            }
+
             // seen for every touch state, so it can count the taps
             bool isDoubleTap = IsDoubleTap(touch, this);
 
@@ -323,6 +400,8 @@ namespace ZorkML.UI
             {
                 case ETouchState.Pressed:
                     CaptureTouch(touch);
+
+                    fingers[touch.TouchID] = touch.Position;
 
                     MapRoom? room = RoomMoved != null ? RoomAt(touch.Position) : null;
 
@@ -334,16 +413,18 @@ namespace ZorkML.UI
                     break;
 
                 case ETouchState.Moved:
-                    if (HaveTouchCapture)
+                    if (fingers.ContainsKey(touch.TouchID))
                     {
+                        fingers[touch.TouchID] = touch.Position;
+
                         Drag(touch.Position);
                     }
                     break;
 
                 case ETouchState.Released:
-                    if (HaveTouchCapture)
+                    if (fingers.Remove(touch.TouchID))
                     {
-                        ReleaseTouch();
+                        ReleaseTouch(touch.TouchID);
 
                         Release(isDoubleTap);
                     }
@@ -351,9 +432,9 @@ namespace ZorkML.UI
 
                 case ETouchState.Invalid:
                     // the press was lost: nothing is moved
-                    if (HaveTouchCapture)
+                    if (fingers.Remove(touch.TouchID))
                     {
-                        ReleaseTouch();
+                        ReleaseTouch(touch.TouchID);
                     }
 
                     StopDragging();
@@ -361,6 +442,46 @@ namespace ZorkML.UI
             }
 
             return true;
+        }
+
+        /// <summary>Handles what the fingers do once there have been two, until all are lifted.</summary>
+        private void HandlePinchTouch(in Touch touch)
+        {
+            if (!fingers.ContainsKey(touch.TouchID))
+            {
+                return;
+            }
+
+            switch (touch.TouchState)
+            {
+                case ETouchState.Moved:
+                    if (fingers.Count == 2)
+                    {
+                        Pinch(touch.TouchID, touch.Position);
+                    }
+                    else
+                    {
+                        fingers[touch.TouchID] = touch.Position;
+
+                        Drag(touch.Position);
+                    }
+                    break;
+
+                case ETouchState.Released:
+                case ETouchState.Invalid:
+                    ReleaseTouch(touch.TouchID);
+
+                    if (fingers.Count == 2)
+                    {
+                        EndPinch(touch.TouchID);
+                    }
+                    else
+                    {
+                        fingers.Remove(touch.TouchID);
+                        isPinch = false;
+                    }
+                    break;
+            }
         }
 
         private void Drag(Vector2 position)
