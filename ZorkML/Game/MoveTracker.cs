@@ -14,7 +14,8 @@ namespace ZorkML
     /// </remarks>
     public class MoveTracker
     {
-        private record Move(int Call, short[] Routines);
+        /// <param name="Room">Where it led.</param>
+        private record Move(int Call, short[] Routines, ushort Room);
 
         private readonly ZGame game;
 
@@ -23,6 +24,9 @@ namespace ZorkML
 
         private readonly List<Move> moves = [];
         private readonly Dictionary<short, int> clockVotes;
+
+        // the routines that were running when a command moved the player, and nothing else did: that's how the game walks
+        private readonly HashSet<string> usualMoves;
 
         // The routines called by the main loop, which is the outermost routine to have called anything this turn. It has a
         // loop of its own around it, which starts it again for the next turn: that's the last call.
@@ -39,6 +43,7 @@ namespace ZorkML
             this.game = game;
 
             clockVotes = earlier?.clockVotes ?? [];
+            usualMoves = earlier?.usualMoves ?? [];
 
             events.EnteringFunction += (_, call) => OnCall(call.PackedAddress, call.CallDepth);
 
@@ -50,6 +55,18 @@ namespace ZorkML
         /// line with several commands that moved the player more than once.
         /// </summary>
         public bool MovedByCommand { get; private set; }
+
+        /// <summary>
+        /// The rooms that the player went to during the last turn, in order, up to the one they're in now. None if the game went to
+        /// another time.
+        /// </summary>
+        public IEnumerable<ushort> RoomsEntered => restarted || game.WasRestored ? [] : moves.Select(move => move.Room);
+
+        /// <summary>
+        /// Whether the player walked into the first of <see cref="RoomsEntered"/> by themselves, before something moved them on. Being
+        /// carried off can happen in place of a command too, so it has to be in the way that commands usually do it.
+        /// </summary>
+        public bool WalkedIntoFirst { get; private set; }
 
         private int Time => game.ReadGlobal(2);
 
@@ -85,7 +102,16 @@ namespace ZorkML
             // being moved again by a later call of the main loop isn't the command's doing either
             MovedByCommand = moves.Count > 0 && !restarted && !game.WasRestored &&
                              moves.All(move => move.Call == moves[0].Call && !move.Routines.Contains(clock));
+
+            if (MovedByCommand && moves.Count == 1)
+            {
+                usualMoves.Add(KeyOf(moves[0]));
+            }
+
+            WalkedIntoFirst = RoomsEntered.Any() && usualMoves.Contains(KeyOf(moves[0]));
         }
+
+        private static string KeyOf(Move move) => string.Join(' ', move.Routines);
 
         private void OnCall(short routine, int depth)
         {
@@ -127,7 +153,7 @@ namespace ZorkML
             // back in the main loop, it was the call that has just ended
             int end = Math.Max(depth, Math.Min(mainLoopDepth, running.Count - 1) + 1);
 
-            moves.Add(new Move(mainLoopCalls.Count, [.. running.Take(end).Skip(mainLoopDepth)]));
+            moves.Add(new Move(mainLoopCalls.Count, [.. running.Take(end).Skip(mainLoopDepth)], now));
         }
     }
 }

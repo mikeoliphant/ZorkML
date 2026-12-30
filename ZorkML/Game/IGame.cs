@@ -24,6 +24,12 @@ namespace ZorkML
         /// </summary>
         bool? MovedByCommand { get; }
 
+        /// <summary>
+        /// The rooms that the player only passed through during the last line sent, if the game printed their names, such as one they were
+        /// carried off from at once. None if there's no telling.
+        /// </summary>
+        IReadOnlyList<PassedRoom> RoomsPassed { get; }
+
         /// <summary>What the game is waiting for, after the most recent output.</summary>
         ZInputMode InputMode { get; }
 
@@ -104,6 +110,10 @@ namespace ZorkML
         void RestoreUpperWindow(IReadOnlyList<string> lines);
     }
 
+    /// <summary>A room that the player was in for less than a turn (<see cref="IGame.RoomsPassed"/>).</summary>
+    /// <param name="IsWalkedInto">Whether the command led there from the room before, and what happened to the player came after.</param>
+    public record PassedRoom(ZLocation Room, bool IsWalkedInto);
+
     /// <summary>A moment in a game, kept in memory (<see cref="IGame.KeepPlace"/>). What's in it is up to the kind of game.</summary>
     public abstract record GamePlace;
 
@@ -141,6 +151,8 @@ namespace ZorkML
         public virtual ZLocation? LocationBefore => LocationOf(Rooms.RoomBefore);
 
         public virtual bool? MovedByCommand => null;
+
+        public virtual IReadOnlyList<PassedRoom> RoomsPassed => [];
 
         public ZInputMode InputMode { get; protected set; } = ZInputMode.Line;
 

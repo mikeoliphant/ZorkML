@@ -75,6 +75,7 @@ namespace ZorkML
         private byte[] memory;
         private Func<ushort, string> getObjectName;
         private MoveTracker? moves;
+        private IReadOnlyList<PassedRoom> roomsPassed = [];
         private Task? runTask;
 
         private GameDictionary? dictionary;
@@ -165,6 +166,12 @@ namespace ZorkML
         public override bool? MovedByCommand => moves?.MovedByCommand;
 
         /// <summary>
+        /// The rooms that the player only passed through during the last line sent, if the game printed their names. None for V4+
+        /// games, where there's no telling.
+        /// </summary>
+        public override IReadOnlyList<PassedRoom> RoomsPassed => roomsPassed;
+
+        /// <summary>
         /// The room that the player was in before the last line sent. In V4+ games, that can be known now when it wasn't then, as
         /// a move is what shows where the game keeps the player. Null if it isn't known, always in V1-3 games.
         /// </summary>
@@ -221,6 +228,8 @@ namespace ZorkML
             ZShadowGame.RestoreUndoStates(this, earlier.UndoStates);
 
             RestoreRooms(earlier.Rooms);
+
+            roomsPassed = [];
 
             io.StatusLine = earlier.StatusLine;
 
@@ -389,7 +398,7 @@ namespace ZorkML
 
             if (Version <= 3)
             {
-                text = MarkRoomHeading(text);
+                text = MarkRoomHeadings(text);
             }
 
             return WithFileProblem(text);
@@ -402,13 +411,49 @@ namespace ZorkML
         private void NoteRestart() => WasRestarted |= ((ICollection)CallStackField.GetValue(machine)!).Count == 0;
 
         /// <summary>
-        /// Shows the room heading in bold, as later games print it. V1-3 games can't style text, so the heading is
-        /// recognized from the game's state instead: a line that is the current location's name, alone or followed
-        /// by a comma (as in "Reservoir, in the magic boat").
+        /// Shows the room headings in bold, as later games print them, and notes which rooms were only passed through. V1-3 games
+        /// can't style text, so a heading is recognized from the game's state instead: by the name of the room the player is in, or
+        /// was in during the turn.
         /// </summary>
-        private ZText MarkRoomHeading(ZText text)
+        private ZText MarkRoomHeadings(ZText text)
         {
-            string name = GetObjectName(ReadGlobal(0));
+            ushort current = ReadGlobal(0);
+
+            text = MarkRoomHeading(text, GetObjectName(current), out _);
+
+            ushort[] entered = [.. moves!.RoomsEntered];
+            List<PassedRoom> passed = [];
+
+            foreach (ushort room in entered.Distinct())
+            {
+                if (room == 0 || room == current)
+                {
+                    continue;
+                }
+
+                string name = GetObjectName(room);
+
+                text = MarkRoomHeading(text, name, out bool isNamed);
+
+                // without its name, the player can't know that they were there
+                if (isNamed)
+                {
+                    passed.Add(new PassedRoom(new ZLocation(room, name), moves.WalkedIntoFirst && room == entered[0]));
+                }
+            }
+
+            roomsPassed = passed;
+
+            return text;
+        }
+
+        /// <summary>
+        /// Shows a room's heading in bold: a line that is its name, alone or followed by a comma (as in "Reservoir, in the magic boat").
+        /// </summary>
+        /// <param name="isNamed">Whether there was one.</param>
+        private static ZText MarkRoomHeading(ZText text, string name, out bool isNamed)
+        {
+            isNamed = false;
 
             if (name.Length == 0)
             {
@@ -434,6 +479,7 @@ namespace ZorkML
                 if (isHeading)
                 {
                     text = text.WithStyle(lineStart, line.Length, ZTextStyle.Bold);
+                    isNamed = true;
                 }
 
                 lineStart = lineEnd + 1;

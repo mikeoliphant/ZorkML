@@ -354,6 +354,11 @@ namespace ZorkML.Server
             {
                 speechText.AddHeading(room.Name);
             }
+
+            foreach (PassedRoom passed in session.Game.RoomsPassed)
+            {
+                speechText.AddHeading(passed.Room.Name);
+            }
         }
 
         public async ValueTask DisposeAsync()

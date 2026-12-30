@@ -128,6 +128,12 @@ namespace ZorkML
                 return;
             }
 
+            // of several commands, any could be what led there
+            if (!HasSeveralCommands(command))
+            {
+                RecordPassed(before, command, game.RoomsPassed);
+            }
+
             Record(before ?? game.LocationBefore, command, game.Location, gameReply, game.MovedByCommand);
 
             if (game.WasSaved)
@@ -421,6 +427,36 @@ namespace ZorkML
 
                 // what was printed can tell that the line two rooms have in common isn't about them
                 SeparateLookalikes();
+            }
+        }
+
+        /// <summary>
+        /// Puts rooms on the map that the player was in only for a moment, before something moved them on. There's a way to one only if
+        /// they walked into it. None has a description: what's printed is about what happened.
+        /// </summary>
+        private void RecordPassed(ZLocation? before, string command, IReadOnlyList<PassedRoom> passed)
+        {
+            lock (sync)
+            {
+                foreach ((ZLocation room, bool isWalkedInto) in passed)
+                {
+                    // one with the same name as another could be that one, as far as the player knows
+                    if (names.Any(other => other.Key != room.Id && other.Value == room.Name))
+                    {
+                        continue;
+                    }
+
+                    if (isWalkedInto && before != null)
+                    {
+                        RecordMove(before, command, room, "", movedByCommand: true);
+
+                        continue;
+                    }
+
+                    NoteName(room);
+                    grid.Place(room.Id);
+                    grid.Tidy(FindPaths());
+                }
             }
         }
 

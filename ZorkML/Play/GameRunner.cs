@@ -710,6 +710,11 @@ namespace ZorkML
                 speechText.AddHeading(room.Name);
             }
 
+            foreach (PassedRoom passed in game.RoomsPassed)
+            {
+                speechText.AddHeading(passed.Room.Name);
+            }
+
             printed.Add(text.Text);
 
             PostSpoken(OutputKind.Game, text);
