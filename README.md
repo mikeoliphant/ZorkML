@@ -8,8 +8,6 @@ At its core, it a fast, modern, thoughtfully designed adventure game player that
 
 It also includes some (entirely optional) advanced experimental features - an LLM "assistant" at your side, a map that draws itself as you explore, voice command input and audio narration with generated speech.
 
-The LLM runs on your own computer, and nothing you type to a game leaves it. It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
-
 <img width="1002" height="813" alt="zorkml" src="https://github.com/user-attachments/assets/33b7b9ba-0986-4f8b-8542-b2956866bd4f" />
 
 # Platforms
@@ -28,6 +26,8 @@ ZorkML has cross-platform support for Windows, Linux, macOS, and Android.
 - Play by voice, at the PC or from the couch with an Android phone (experimental), and the map on your Android TV
 
 # How the LLM is used
+
+The LLM runs on your own computer, and nothing you type to a game leaves it. It answers your questions and helps when the game doesn't understand you, but you are the one playing: it never sends anything to the game itself.
 
 Commands go to the game first, and you see the game's own text. If the game doesn't act on what you typed, the LLM may suggest a command:
 
