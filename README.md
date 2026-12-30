@@ -57,6 +57,7 @@ The usual text adventure commands go straight to the game, never to the LLM. The
 - `g`: repeat the last command
 - `o`: "oops" - replace the word that the game didn't know in the last command ("o lantern")
 - `goto` and a place on the map: walk back there ("goto kitchen", see [The map](#the-map))
+- `exits`: list the exits of the room. In games that have no such command, you get the obvious ones: those that the game mentions and those you have taken
 - `undo`: take back what you did last (see [Undo](#undo))
 - `q`: quit
 
@@ -87,7 +88,7 @@ Saves are in a folder named after the story file, in `Saves` next to it. They ar
 
 The map shows the rooms you have been in and the ways you have taken between them. When you find a new way, ZorkML also looks for the way back, as paths can bend: if you went northeast, it may be west. Dotted lines are ways that aren't compass directions, such as up, down, or "enter shack".
 
-A short line that ends in nothing is an exit you haven't taken yet, and a small arrow above or below a room is one that goes up or down. The map only shows exits that the game's own description mentions, and only if you can go there now, so secret ways stay secret and a dark room shows none. It doesn't say where they lead. Some games describe their exits badly: there can be more than the map shows.
+A short line that ends in nothing is an exit you haven't taken yet, and a small arrow above or below a room is one that goes up or down. The map only shows exits that the game mentions, in its description or when asked for the `exits`, and only if you can go there now, so secret ways stay secret. It doesn't say where they lead. Some games describe their exits badly: there can be more than the map shows.
 
 - Drag the background to look around, and double-click it to go back to the current room
 - Drag a room to move it. This pins it, and automatic layout will leave it where you put it

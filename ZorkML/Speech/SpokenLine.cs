@@ -105,8 +105,8 @@ namespace ZorkML
                 return new SpokenLine(SpokenKind.Question, line + "?");
             }
 
-            // the game doesn't know the places on the map, and would complain
-            if (Walker.PlaceIn(line, map) != null)
+            // the game doesn't know the places on the map, and would complain. It may not know "exits" either.
+            if (Walker.PlaceIn(line, map) != null || ExitList.IsRequest(line))
             {
                 return new SpokenLine(SpokenKind.Command, line);
             }

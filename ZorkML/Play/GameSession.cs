@@ -464,6 +464,23 @@ namespace ZorkML
                     return await WalkAsync(walker => walker.WalkAsync(place, SendStepAsync));
                 }
 
+                // without a room there's nothing to tell, so then it's for the game too
+                if (ExitList.IsRequest(line))
+                {
+                    LineRead?.Invoke(new Shortcuts.Result(line));
+
+                    if (Game.Location == null || await Shadow.ListsExitsAsync(Game))
+                    {
+                        await SendAsync(line, isTyped: !isCorrected);
+                    }
+                    else
+                    {
+                        Tell(await new ExitList(Game, Map, Shadow).DescribeAsync());
+                    }
+
+                    return "";
+                }
+
                 if (shortcuts.Find(line, lastCommand) is Shortcuts.Result shortcut)
                 {
                     if (shortcut.Command is not string command)
@@ -513,7 +530,7 @@ namespace ZorkML
                 : shortcuts.UseKnownWords(line);
 
             if (command == null || !typos.HasUnknown(command) || AssistantRequest.IsQuestion(line) || AssistantRequest.IsSummary(line) ||
-                Walker.PlaceIn(line, Map) != null)
+                Walker.PlaceIn(line, Map) != null || ExitList.IsRequest(line))
             {
                 return null;
             }

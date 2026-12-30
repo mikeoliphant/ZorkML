@@ -713,14 +713,19 @@ namespace ZorkML
         }
 
         /// <summary>
-        /// Whether the exits of a room should be tried out (<see cref="NoteExits"/>): they haven't been yet, or the game has described the
+        /// Whether the exits of a room should be tried out (<see cref="NoteExits"/>): none are known yet, or the game has described the
         /// room again, and they can have changed.
         /// </summary>
+        /// <remarks>
+        /// Finding none isn't final: a question of the game's own can pass for an ordinary prompt, as in the opening of Counterfeit Monkey,
+        /// and then there's no description to find them in.
+        /// </remarks>
         public bool NeedsExits(ZLocation room)
         {
             lock (sync)
             {
-                return names.ContainsKey(room.Id) && (shownRoom == room.Id || !mentionedExits.ContainsKey(room.Id));
+                return names.ContainsKey(room.Id) &&
+                    (shownRoom == room.Id || mentionedExits.GetValueOrDefault(room.Id) is not { Count: > 0 });
             }
         }
 
@@ -735,8 +740,41 @@ namespace ZorkML
             }
         }
 
+        /// <summary>
+        /// The directions out of a room that the player can know of: those that the game mentioned, and those they've taken, "in" and
+        /// "out" too.
+        /// </summary>
+        /// <param name="hasLookalikes">Whether other rooms look the same. Then it's the exits of all of them.</param>
+        public IReadOnlyCollection<string> KnownExits(ZLocation room, out bool hasLookalikes)
+        {
+            lock (sync)
+            {
+                ushort drawnAs = DrawnAs(room.Id);
+
+                hasLookalikes = lookalikes.Contains(drawnAs);
+
+                List<ushort> members = hasLookalikes
+                    ? [.. mentionedExits.Keys.Union(exits.Keys).Where(other => DrawnAs(other) == drawnAs)]
+                    : [room.Id];
+
+                HashSet<string> known = [];
+
+                foreach (ushort member in members)
+                {
+                    known.UnionWith(mentionedExits.GetValueOrDefault(member, []));
+
+                    known.UnionWith(exits.GetValueOrDefault(member, [])
+                                         .Where(way => !way.Value.Inferred &&
+                                             (SideOf(way.Key) != null || LevelOf(way.Key) != 0 || way.Key is "in" or "out"))
+                                         .Select(way => way.Key));
+                }
+
+                return known;
+            }
+        }
+
         /// <summary>Notes what came of trying out the exits of a room.</summary>
-        /// <param name="mentioned">The directions that its description mentions now.</param>
+        /// <param name="mentioned">The directions that the game mentions now, in its description or when asked for the exits.</param>
         /// <param name="working">Those of them that lead somewhere.</param>
         /// <param name="same">For directions that lead to the same room as another one, mentioned or not: the one that counts. The map
         /// then has only that one, but not among rooms that look alike: it would show which exits lead to the same one.</param>

@@ -41,10 +41,16 @@ namespace ZorkML
         Task LinkBackAsync(IGame game, GameMap map);
 
         /// <summary>
-        /// Finds the ways out of the player's room, for the map: those that the game's own description mentions, if they lead somewhere
-        /// now. So a secret way stays one, and there are none in the dark.
+        /// Finds the ways out of the player's room, for the map: those that the game mentions, in its description or when asked for the
+        /// exits, if they lead somewhere now. So a secret way stays one.
         /// </summary>
         Task FindExitsAsync(IGame game, GameMap map);
+
+        /// <summary>Which of these directions lead somewhere now. All of them if they can't be tried.</summary>
+        Task<IReadOnlyCollection<string>> FindWorkingAsync(IGame game, IReadOnlyCollection<string> directions);
+
+        /// <summary>Whether the game has a command of its own that lists the exits (<see cref="ExitList"/>).</summary>
+        Task<bool> ListsExitsAsync(IGame game);
     }
 
     /// <summary>What's the same for all kinds of games: telling prompts apart, and finding rooms and ways with moves in the copy.</summary>
@@ -59,12 +65,17 @@ namespace ZorkML
         /// <summary>No game knows it. A question answers it as it does "look", but a parser doesn't.</summary>
         private const string Nonsense = "qwzxv";
 
+        private const string ExitsCommand = "exits";
+
         // Where the game waits for an ordinary command, as far as is known. At any other prompt (a yes/no question, or what to do
         // after dying), "look" would be taken as the answer.
         private readonly HashSet<string> commandPrompts = [];
 
         // how often the player's room was looked for in vain
         private int searches;
+
+        // whether the game has been seen to list its exits when asked
+        private bool listsExits;
 
         /// <summary>What a command printed itself, without what happens next.</summary>
         /// <param name="Depth">How many of the routines that waited for the command were still running when it printed.</param>
@@ -231,7 +242,7 @@ namespace ZorkML
 
         public async Task FindExitsAsync(IGame game, GameMap map)
         {
-            if (game.Location is not ZLocation room || !map.NeedsExits(room) || await AskAsync(game, "look") is not string description)
+            if (game.Location is not ZLocation room || await AskAsync(game, "look") is not string description)
             {
                 return;
             }
@@ -250,7 +261,8 @@ namespace ZorkML
         private async Task FindExitsAsync(IGame game, GameMap map, ZLocation room, string description)
         {
             KeptRooms known = game.KeepRooms();
-            HashSet<string> mentioned = ExitWords.FindIn(description);
+            HashSet<string> listed = await AskForExitsAsync(game, room, known);
+            HashSet<string> mentioned = [.. ExitWords.FindIn(description), .. listed];
 
             // each direction that was tried, and the room it leads to, if any
             Dictionary<string, ushort?> tried = [];
@@ -264,6 +276,8 @@ namespace ZorkML
             }
 
             List<string> working = [.. mentioned.Where(direction => tried[direction] != null)];
+
+            listsExits |= working.Any(listed.Contains);
 
             // "up" can be another word for a direction that isn't mentioned. Not for the others: in a large game it takes a while
             bool hasLevel = working.Any(direction => direction is "up" or "down");
@@ -292,13 +306,90 @@ namespace ZorkML
                     return false;
                 }
 
-                // not one that ends the game
-                bool works = moved.InputMode == ZInputMode.Line && moved.Location != null && moved.Location.Id != room.Id;
-
-                tried[direction] = works ? moved.Location!.Id : null;
+                tried[direction] = LeadsAway(moved, room) ? moved.Location!.Id : null;
 
                 return true;
             }
+        }
+
+        /// <summary>Whether a move led to another room, and didn't end the game.</summary>
+        private static bool LeadsAway(IGame moved, ZLocation room) =>
+            moved.InputMode == ZInputMode.Line && moved.Location != null && moved.Location.Id != room.Id;
+
+        /// <summary>The directions that the game names when asked for the exits. None if it has no such command.</summary>
+        private async Task<HashSet<string>> AskForExitsAsync(IGame game, ZLocation room, KeptRooms known)
+        {
+            HashSet<string> listed = ExitWords.FindIn(await AskAsync(game, ExitsCommand) ?? "");
+
+            if (listed.Count == 0)
+            {
+                return listed;
+            }
+
+            // a game could take it for "exit", and then it's the next room that it describes
+            bool isStill = await TryMoveAsync(game, ExitsCommand, known) is { InputMode: ZInputMode.Line } moved &&
+                moved.Location?.Id == room.Id;
+
+            return isStill ? listed : [];
+        }
+
+        public async Task<IReadOnlyCollection<string>> FindWorkingAsync(IGame game, IReadOnlyCollection<string> directions)
+        {
+            if (game.Location is not ZLocation room || !await IsAtCommandPromptAsync(game))
+            {
+                return directions;
+            }
+
+            try
+            {
+                KeptRooms known = game.KeepRooms();
+                List<string> working = [];
+
+                foreach (string direction in directions)
+                {
+                    if (await TryMoveAsync(game, GameMap.Abbreviate(direction), known) is not IGame moved)
+                    {
+                        return directions;
+                    }
+
+                    if (LeadsAway(moved, room))
+                    {
+                        working.Add(direction);
+                    }
+                }
+
+                return working;
+            }
+            catch (Exception)
+            {
+                await DiscardCopyAsync();
+
+                return directions;
+            }
+        }
+
+        /// <remarks>
+        /// It does if it understands the command and names directions, even if none of them leads anywhere now. A complaint about a command
+        /// can have a direction in it too.
+        /// </remarks>
+        public async Task<bool> ListsExitsAsync(IGame game)
+        {
+            if (listsExits || game.Location is not ZLocation room)
+            {
+                return listsExits;
+            }
+
+            try
+            {
+                listsExits = (await AskForExitsAsync(game, room, game.KeepRooms())).Count > 0 &&
+                    await CheckAsync(game, ExitsCommand) is { Understood: true };
+            }
+            catch (Exception)
+            {
+                await DiscardCopyAsync();
+            }
+
+            return listsExits;
         }
 
         /// <summary>
