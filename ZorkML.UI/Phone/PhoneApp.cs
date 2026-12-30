@@ -421,7 +421,7 @@ namespace ZorkML.UI
             new(CreateBar(Game.StoryPath), Game, ShowTextBox, Colors, Options, platform.GameVoice, platform.AskForSave,
                 () => settings.IsDevMode, platform.ShowListening);
 
-        private StoryOptions Options => new(platform.IsForTouch, !platform.HasTextBox, GetMapShare, SetMapShare);
+        private StoryOptions Options => new(platform.IsForTouch, !platform.HasTextBox, GetMapShare, SetMapShare, settings.MapZoom, SetMapZoom);
 
         private GameBar CreateBar(string? shownGame)
         {
@@ -595,6 +595,14 @@ namespace ZorkML.UI
             isMapShareSaved = false;
         }
 
+        private void SetMapZoom(float zoom)
+        {
+            settings.MapZoom = zoom;
+
+            isMapShareSaved = false;
+        }
+
+        /// <summary>Saves how the player has the map, if that has changed.</summary>
         private void SaveMapShare()
         {
             if (isMapShareSaved)

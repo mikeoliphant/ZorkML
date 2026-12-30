@@ -8,6 +8,7 @@ namespace ZorkML.UI
     /// for each way they've taken. It keeps the current room, which is highlighted, in the middle. Dragging the background
     /// looks around, until the player moves or double-clicks it. A double click on a room goes there. Dragging one moves it, and pins it
     /// there; a pinned room has a pin in its corner, and a click on that un-pins it. A right click has a menu for the same.
+    /// The mouse wheel zooms, in steps; zoomed far out, only the current room has its name on the map.
     /// </summary>
     /// <remarks>
     /// A line leaves a room on the side the player left by, and goes straight that way at first, so it shows the direction even
@@ -17,6 +18,8 @@ namespace ZorkML.UI
     /// </remarks>
     public class MapView : UIElement
     {
+        // All sizes are for the normal zoom, but for those of a drag.
+
         private const float BoxWidth = 104;
         private const float BoxHeight = 40;
 
@@ -29,6 +32,7 @@ namespace ZorkML.UI
 
         private const float PathWidth = 2;
         private const float DotSpacing = 6;
+        private const float MinDotSpacing = 4;
 
         // how far a line goes straight out of a room, across and down. For an exit that hasn't been taken, that's all of it
         private const float ExitLength = 12;
@@ -36,10 +40,14 @@ namespace ZorkML.UI
 
         // the arrow for one that goes up or down
         private const int ArrowHeight = 5;
+        private const int MinArrowHeight = 3;
         private const float ArrowDistance = 4;
 
         // the pin's square in a box's top right corner
         private const float PinSize = 13;
+
+        // what shows a pinned room when there's no space for the pin
+        private const float PinMarkSize = 3;
 
         // how far the boxes of a stack are apart, and how many show behind the first
         private const float StackStep = 4;
@@ -52,9 +60,25 @@ namespace ZorkML.UI
         // how long a finger holds a room before it can move it
         private const int HoldTime = 400;
 
+        // around the map when all of it is shown
+        private const float WholeMapMargin = 12;
+
+        // a notch of the mouse wheel. A trackpad has smaller ones
+        private const int WheelNotch = 120;
+
         private readonly record struct Box(MapRoom Room, List<string> Lines);
 
-        private readonly UIFont font;
+        /// <param name="Font">For the names of the rooms. Null if they wouldn't be readable.</param>
+        private readonly record struct ZoomStep(float Zoom, UIFont? Font);
+
+        // from small to large. The fonts are pictures of a set size, so the zoom only has steps that go with one
+        private readonly ZoomStep[] zoomSteps;
+        private ZoomStep zoom;
+
+        // for the name of the current room when the others have none
+        private readonly UIFont labelFont;
+
+        private int wheel;
 
         private MapSnapshot map = MapSnapshot.Empty;
         private Dictionary<ushort, Box> boxes = [];
@@ -74,6 +98,7 @@ namespace ZorkML.UI
         private ushort? unpinnedRoom;
 
         private bool wasRightDown;
+        private bool isRightPressed;
         private ushort? rightPressedRoom;
 
         private HashSet<ushort> dragged = [];
@@ -83,7 +108,19 @@ namespace ZorkML.UI
         {
             UITheme theme = Layout.Current.Theme;
 
-            font = theme.SmallFont;
+            labelFont = theme.SmallFont;
+
+            zoomSteps =
+            [
+                new ZoomStep(0.25f, null),
+                new ZoomStep(0.35f, null),
+                new ZoomStep(0.5f, null),
+                new ZoomStep(0.75f, Layout.Current.GetFont("SmallMapFont")),
+                new ZoomStep(1, theme.SmallFont),
+                new ZoomStep(1.5f, theme.Font),
+            ];
+
+            zoom = StepAt(1);
 
             HorizontalAlignment = EHorizontalAlignment.Stretch;
             VerticalAlignment = EVerticalAlignment.Stretch;
@@ -105,6 +142,75 @@ namespace ZorkML.UI
         /// <summary>The player un-pinned a room.</summary>
         public Action<ushort>? RoomUnpinned { get; set; }
 
+        /// <summary>How large the map is drawn: 1 is the normal size. Set to anything, it's the nearest of a few steps.</summary>
+        public float Zoom
+        {
+            get => zoom.Zoom;
+            set => SetZoom(StepAt(value));
+        }
+
+        /// <summary>The player zoomed.</summary>
+        public Action<float>? ZoomChanged { get; set; }
+
+        private ZoomStep StepAt(float wanted) => zoomSteps.MinBy(step => Math.Abs(step.Zoom - wanted));
+
+        private void SetZoom(ZoomStep step)
+        {
+            zoom = step;
+
+            FillBoxes();
+            InvalidateVisual();
+        }
+
+        /// <summary>Zooms by one step, or not if there's none left.</summary>
+        /// <param name="direction">1 for larger, and -1 for smaller.</param>
+        /// <param name="position">What stays where it is on the screen.</param>
+        private void ZoomBy(int direction, Vector2 position)
+        {
+            int next = Array.IndexOf(zoomSteps, zoom) + direction;
+
+            if (next < 0 || next >= zoomSteps.Length)
+            {
+                return;
+            }
+
+            Vector2 fromMiddle = position - ContentBounds.Center;
+            Vector2 there = center + fromMiddle / zoom.Zoom;
+
+            SetZoom(zoomSteps[next]);
+
+            center = there - fromMiddle / zoom.Zoom;
+
+            ZoomChanged?.Invoke(zoom.Zoom);
+        }
+
+        /// <summary>
+        /// Shows all rooms, as large as they fit, but not larger than normal. If they don't fit at all, the middle of the map is shown.
+        /// </summary>
+        private void ShowWholeMap()
+        {
+            if (map.Rooms.Count == 0)
+            {
+                return;
+            }
+
+            Vector2 first = new(map.Rooms.Min(room => room.X) * StepX, map.Rooms.Min(room => room.Y) * StepY);
+            Vector2 last = new(map.Rooms.Max(room => room.X) * StepX, map.Rooms.Max(room => room.Y) * StepY);
+
+            Vector2 size = last - first + new Vector2(BoxWidth, BoxHeight);
+
+            bool fits(ZoomStep step) => size.X * step.Zoom + WholeMapMargin * 2 <= ContentBounds.Width &&
+                                        size.Y * step.Zoom + WholeMapMargin * 2 <= ContentBounds.Height;
+
+            center = (first + last) / 2;
+
+            SetZoom(zoomSteps.LastOrDefault(step => step.Zoom <= 1 && fits(step), zoomSteps[0]));
+
+            ZoomChanged?.Invoke(zoom.Zoom);
+        }
+
+        private void FillBoxes() => boxes = map.Rooms.ToDictionary(room => room.Id, room => new Box(room, WrapName(room.Name)));
+
         /// <summary>
         /// Shows a new state of the map. If the player has moved, it goes to the current room; if only the current room's
         /// place has changed, the view follows, so that the room stays where it is on the screen.
@@ -120,7 +226,8 @@ namespace ZorkML.UI
             ushort? roomBefore = map.Current;
 
             map = newMap;
-            boxes = map.Rooms.ToDictionary(room => room.Id, room => new Box(room, WrapName(room.Name)));
+
+            FillBoxes();
 
             // the room may turn out to look like another, and share its box
             if (pressedRoom is ushort pressed && !boxes.ContainsKey(pressed))
@@ -179,6 +286,34 @@ namespace ZorkML.UI
                 : $"{name} (double-click to go there, drag to move and pin)";
         }
 
+        public override bool HandleMouseWheel(int delta)
+        {
+            // what's being dragged stays under the mouse
+            if (HaveTouchCapture)
+            {
+                return true;
+            }
+
+            // the other way: what's left of a notch doesn't count any more
+            if (Math.Sign(delta) != Math.Sign(wheel))
+            {
+                wheel = 0;
+            }
+
+            wheel += delta;
+
+            while (Math.Abs(wheel) >= WheelNotch)
+            {
+                int direction = Math.Sign(wheel);
+
+                wheel -= direction * WheelNotch;
+
+                ZoomBy(direction, Layout.Current.InputManager.MousePosition);
+            }
+
+            return true;
+        }
+
         public override bool HandleTouch(in Touch touch)
         {
             // seen for every touch state, so it can count the taps
@@ -192,7 +327,7 @@ namespace ZorkML.UI
                     MapRoom? room = RoomMoved != null ? RoomAt(touch.Position) : null;
 
                     pressedRoom = room?.Id;
-                    isPinPressed = !HoldsToMove && room is { IsPinned: true } && PinBounds(room, Offset).Contains(touch.Position);
+                    isPinPressed = !HoldsToMove && zoom.Font != null && room is { IsPinned: true } && PinBounds(room, Offset).Contains(touch.Position);
                     pressPosition = touch.Position;
                     pressTime = Environment.TickCount64;
                     lastDragPosition = touch.Position;
@@ -232,7 +367,7 @@ namespace ZorkML.UI
         {
             if (pressedRoom is not ushort room)
             {
-                center -= position - lastDragPosition;
+                center -= (position - lastDragPosition) / zoom.Zoom;
                 lastDragPosition = position;
 
                 InvalidateVisual();
@@ -328,17 +463,52 @@ namespace ZorkML.UI
 
             wasRightDown = isDown;
 
-            // not a room that something else is in front of
-            MapRoom? room = IsMouseOver ? RoomAt(inputManager.MousePosition) : null;
+            // not where something else is in front
+            bool isOver = IsMouseOver && ContentBounds.Contains(inputManager.MousePosition);
+            MapRoom? room = isOver ? RoomAt(inputManager.MousePosition) : null;
 
             if (isDown)
             {
                 rightPressedRoom = room?.Id;
+                isRightPressed = isOver;
+
+                return;
             }
-            else if (room != null && room.Id == rightPressedRoom && pressedRoom == null)
+
+            if (!isRightPressed || !isOver || room?.Id != rightPressedRoom || pressedRoom != null)
+            {
+                return;
+            }
+
+            if (room != null)
             {
                 ShowMenu(room, inputManager.MousePosition);
             }
+            else if (map.Rooms.Count > 0)
+            {
+                ShowMapMenu(inputManager.MousePosition);
+            }
+        }
+
+        /// <summary>Shows what can be done with the map itself.</summary>
+        private void ShowMapMenu(Vector2 position)
+        {
+            List<MenuItem> items = [new ContextMenuItem { Text = "Show Whole Map", AfterCloseAction = ShowWholeMap }];
+
+            if (zoom.Zoom != 1)
+            {
+                items.Add(new ContextMenuItem { Text = "Normal Size", AfterCloseAction = ShowNormalSize });
+            }
+
+            Layout.Current.ShowPopup(new Menu(items), position);
+        }
+
+        private void ShowNormalSize()
+        {
+            SetZoom(StepAt(1));
+            CenterOnCurrent();
+
+            ZoomChanged?.Invoke(zoom.Zoom);
         }
 
         /// <summary>Shows what can be done with a room, if it's anything.</summary>
@@ -373,7 +543,8 @@ namespace ZorkML.UI
         }
 
         /// <summary>How many places the dragged rooms would move, dropped now.</summary>
-        private (int X, int Y) DropSteps => ((int)MathF.Round(dragOffset.X / StepX), (int)MathF.Round(dragOffset.Y / StepY));
+        private (int X, int Y) DropSteps =>
+            ((int)MathF.Round(dragOffset.X / (StepX * zoom.Zoom)), (int)MathF.Round(dragOffset.Y / (StepY * zoom.Zoom)));
 
         private MapRoom? RoomAt(Vector2 position)
         {
@@ -384,25 +555,34 @@ namespace ZorkML.UI
 
             Vector2 offset = Offset;
 
-            return map.Rooms.FirstOrDefault(room => BoundsOf(PositionOf(room) + offset).Contains(position));
+            return map.Rooms.FirstOrDefault(room => BoundsOf(PlaceOf(room, offset)).Contains(position));
         }
 
-        private static RectF BoundsOf(Vector2 middle) =>
-            new(middle.X - BoxWidth / 2, middle.Y - BoxHeight / 2, BoxWidth, BoxHeight);
-
-        private static RectF PinBounds(MapRoom room, Vector2 offset)
+        /// <summary>A room's box, in whole units: they're not blurred, and all of one size.</summary>
+        private RectF BoundsOf(Vector2 middle)
         {
-            RectF box = BoundsOf(PositionOf(room) + offset);
+            float width = MathF.Round(BoxWidth * zoom.Zoom);
+            float height = MathF.Round(BoxHeight * zoom.Zoom);
+
+            return new RectF(MathF.Round(middle.X - width / 2), MathF.Round(middle.Y - height / 2), width, height);
+        }
+
+        private RectF PinBounds(MapRoom room, Vector2 offset)
+        {
+            RectF box = BoundsOf(PlaceOf(room, offset));
 
             return new RectF(box.Right - PinSize, box.Y, PinSize, PinSize);
         }
+
+        /// <summary>The middle of a room's box on the screen, when it isn't dragged.</summary>
+        private Vector2 PlaceOf(MapRoom room, Vector2 offset) => PositionOf(room) * zoom.Zoom + offset;
 
         /// <summary>From the grid's origin to where it's drawn: in whole units, so that text stays sharp while dragging.</summary>
         private Vector2 Offset
         {
             get
             {
-                Vector2 offset = ContentBounds.Center - center;
+                Vector2 offset = ContentBounds.Center - center * zoom.Zoom;
 
                 return new Vector2(MathF.Round(offset.X), MathF.Round(offset.Y));
             }
@@ -411,7 +591,7 @@ namespace ZorkML.UI
         /// <summary>The middle of a room's box as it's drawn: under the mouse while it's dragged.</summary>
         private Vector2 DrawnPosition(MapRoom room, Vector2 offset)
         {
-            Vector2 position = PositionOf(room) + offset;
+            Vector2 position = PlaceOf(room, offset);
 
             return dragged.Contains(room.Id) ? position + dragOffset : position;
         }
@@ -438,6 +618,12 @@ namespace ZorkML.UI
                 DrawBox(box, offset);
             }
 
+            // over the boxes around it
+            if (zoom.Font == null && map.Current is ushort current && boxes.TryGetValue(current, out Box currentBox))
+            {
+                DrawLabel(currentBox.Room, offset);
+            }
+
             if (dragged.Count == 0)
             {
                 return;
@@ -446,7 +632,7 @@ namespace ZorkML.UI
             // where the room would land, and what's dragged over everything else
             (int dx, int dy) = DropSteps;
 
-            DrawOutline(BoundsOf(PositionOf(boxes[pressedRoom!.Value].Room) + new Vector2(dx * StepX, dy * StepY) + offset),
+            DrawOutline(BoundsOf(PlaceOf(boxes[pressedRoom!.Value].Room, offset) + new Vector2(dx * StepX, dy * StepY) * zoom.Zoom),
                 Layout.Current.Theme.Accent);
 
             foreach (Box box in boxes.Values.Where(box => dragged.Contains(box.Room.Id)))
@@ -462,7 +648,7 @@ namespace ZorkML.UI
             Vector2 from = DrawWayOut(boxes[path.From].Room, path.FromSide, offset);
             Vector2 to = DrawWayOut(boxes[path.To].Room, path.ToSide, offset);
 
-            DrawLine(from, to, isDotted ? DotSpacing : 1);
+            DrawLine(from, to, isDotted ? Math.Max(DotSpacing * zoom.Zoom, MinDotSpacing) : 1);
         }
 
         /// <summary>Draws the start of a way that the player hasn't taken.</summary>
@@ -495,7 +681,7 @@ namespace ZorkML.UI
                 length += StackDepth * StackStep;
             }
 
-            Vector2 to = from + new Vector2(step.X, step.Y) * length;
+            Vector2 to = from + new Vector2(step.X, step.Y) * length * zoom.Zoom;
 
             DrawLine(from, to, 1);
 
@@ -503,14 +689,16 @@ namespace ZorkML.UI
         }
 
         /// <summary>From the middle of a box to where lines leave it on a side: the middle of an edge, or a corner.</summary>
-        private static Vector2 SideOffset(MapStep? side) =>
-            side is MapStep step ? new Vector2(step.X * BoxWidth / 2, step.Y * BoxHeight / 2) : Vector2.Zero;
+        private Vector2 SideOffset(MapStep? side) =>
+            side is MapStep step ? new Vector2(step.X * BoxWidth / 2, step.Y * BoxHeight / 2) * zoom.Zoom : Vector2.Zero;
 
         // UILayout has no lines at an angle that respect clipping, so they're drawn as dots, touching or apart
         private void DrawLine(Vector2 from, Vector2 to, float spacing)
         {
-            RectF area = new(Math.Min(from.X, to.X) - PathWidth, Math.Min(from.Y, to.Y) - PathWidth,
-                Math.Abs(from.X - to.X) + PathWidth * 2, Math.Abs(from.Y - to.Y) + PathWidth * 2);
+            float width = Math.Max(1, MathF.Round(PathWidth * zoom.Zoom));
+
+            RectF area = new(Math.Min(from.X, to.X) - width, Math.Min(from.Y, to.Y) - width,
+                Math.Abs(from.X - to.X) + width * 2, Math.Abs(from.Y - to.Y) + width * 2);
 
             if (!area.Intersects(ContentBounds))
             {
@@ -519,13 +707,29 @@ namespace ZorkML.UI
 
             GraphicsContext2D graphics = Layout.Current.GraphicsContext;
             UIColor pathColor = Layout.Current.Theme.MutedText;
+
+            // the dots of a thin line are moved to whole pixels, which must leave no gaps in a solid one
+            if (width == 1 && spacing <= 1)
+            {
+                spacing = 0.5f;
+            }
+
             int count = Math.Max(1, (int)(Vector2.Distance(from, to) / spacing));
 
             for (int i = 0; i <= count; i++)
             {
                 Vector2 at = Vector2.Lerp(from, to, (float)i / count);
 
-                graphics.DrawRectangle(new RectF(at.X - PathWidth / 2, at.Y - PathWidth / 2, PathWidth, PathWidth), pathColor);
+                Vector2 corner = at - new Vector2(width / 2);
+
+                // so thin, it could fall between two pixels, and not show
+                if (width == 1)
+                {
+                    // halfway between two, always to the same one
+                    corner = new Vector2(MathF.Floor(corner.X + 0.4f), MathF.Floor(corner.Y + 0.4f));
+                }
+
+                graphics.DrawRectangle(new RectF(corner.X, corner.Y, width, width), pathColor);
             }
         }
 
@@ -544,10 +748,11 @@ namespace ZorkML.UI
 
             bool isCurrent = box.Room.Id == map.Current;
             float border = isCurrent ? 2 : 1;
+            float stackStep = MathF.Round(StackStep * zoom.Zoom);
 
             for (int i = box.Room.HasLookalikes ? StackDepth : 0; i > 0; i--)
             {
-                RectF behind = new(bounds.X + i * StackStep, bounds.Y + i * StackStep, bounds.Width, bounds.Height);
+                RectF behind = new(bounds.X + i * stackStep, bounds.Y + i * stackStep, bounds.Width, bounds.Height);
 
                 graphics.DrawRectangle(behind, theme.Surface);
                 DrawOutline(behind, theme.MutedText);
@@ -557,17 +762,20 @@ namespace ZorkML.UI
             graphics.DrawRectangle(new RectF(bounds.X + border, bounds.Y + border, bounds.Width - border * 2,
                 bounds.Height - border * 2), isCurrent ? theme.Active : theme.Surface);
 
-            font.MeasureString("Ag", out _, out float lineHeight);
-
-            float y = middle.Y - box.Lines.Count * lineHeight / 2;
-
-            foreach (string line in box.Lines)
+            if (zoom.Font is UIFont font)
             {
-                font.MeasureString(line, out float width, out _);
+                font.MeasureString("Ag", out _, out float lineHeight);
 
-                graphics.DrawText(line, font, MathF.Round(middle.X - width / 2), MathF.Round(y), theme.Text);
+                float y = middle.Y - box.Lines.Count * lineHeight / 2;
 
-                y += lineHeight;
+                foreach (string line in box.Lines)
+                {
+                    font.MeasureString(line, out float width, out _);
+
+                    graphics.DrawText(line, font, MathF.Round(middle.X - width / 2), MathF.Round(y), theme.Text);
+
+                    y += lineHeight;
+                }
             }
 
             foreach (MapExit exit in map.Exits.Where(exit => exit.Room == box.Room.Id && exit.Side == null))
@@ -575,10 +783,48 @@ namespace ZorkML.UI
                 DrawArrow(bounds, exit.IsUp, box.Room.HasLookalikes);
             }
 
-            if (box.Room.IsPinned)
+            if (!box.Room.IsPinned)
+            {
+                return;
+            }
+
+            if (zoom.Font != null)
             {
                 DrawPin(bounds);
             }
+            else
+            {
+                graphics.DrawRectangle(new RectF(bounds.Right - border - 1 - PinMarkSize, bounds.Y + border + 1, PinMarkSize, PinMarkSize),
+                    theme.Warning);
+            }
+        }
+
+        /// <summary>A room's name above its box, for when there's no space in it.</summary>
+        private void DrawLabel(MapRoom room, Vector2 offset)
+        {
+            const float marginX = 4;
+            const float marginY = 1;
+            const float distance = 3;
+
+            GraphicsContext2D graphics = Layout.Current.GraphicsContext;
+            UITheme theme = Layout.Current.Theme;
+
+            RectF box = BoundsOf(DrawnPosition(room, offset));
+
+            if (!box.Intersects(ContentBounds))
+            {
+                return;
+            }
+
+            labelFont.MeasureString(room.Name, out float width, out float height);
+
+            RectF label = new(MathF.Round(box.Center.X - width / 2) - marginX, MathF.Round(box.Y - distance - height) - marginY * 2,
+                MathF.Ceiling(width) + marginX * 2, MathF.Ceiling(height) + marginY * 2);
+
+            graphics.DrawRectangle(label, theme.Background);
+            DrawOutline(label, theme.Accent);
+
+            graphics.DrawText(room.Name, labelFont, label.X + marginX, label.Y + marginY, theme.Text);
         }
 
         /// <summary>A small pin in a box's top right corner: a head, a rim and a needle.</summary>
@@ -596,16 +842,20 @@ namespace ZorkML.UI
         }
 
         /// <summary>A small arrow above a box or below it, between where the lines leave.</summary>
-        private static void DrawArrow(RectF box, bool isUp, bool isStack)
+        private void DrawArrow(RectF box, bool isUp, bool isStack)
         {
+            int height = Math.Max(MinArrowHeight, (int)MathF.Round(ArrowHeight * zoom.Zoom));
+            float distance = MathF.Round(ArrowDistance * zoom.Zoom);
+            float stack = isStack ? StackDepth * MathF.Round(StackStep * zoom.Zoom) : 0;
+
             GraphicsContext2D graphics = Layout.Current.GraphicsContext;
             UIColor color = Layout.Current.Theme.MutedText;
 
             float x = MathF.Round(box.X + box.Width / 4);
-            float top = MathF.Round(box.Y) - ArrowDistance - ArrowHeight;
-            float bottom = MathF.Round(box.Bottom) + ArrowDistance + ArrowHeight - 1 + (isStack ? StackDepth * StackStep : 0);
+            float top = MathF.Round(box.Y) - distance - height;
+            float bottom = MathF.Round(box.Bottom) + distance + height - 1 + stack;
 
-            for (int i = 0; i < ArrowHeight; i++)
+            for (int i = 0; i < height; i++)
             {
                 float y = isUp ? top + i : bottom - i;
 
@@ -623,10 +873,15 @@ namespace ZorkML.UI
             graphics.DrawRectangle(new RectF(bounds.Right - 1, bounds.Y, 1, bounds.Height), color);
         }
 
-        /// <summary>A room's name as lines that fit its box, with "..." if there's more.</summary>
+        /// <summary>A room's name as lines that fit its box, with "..." if there's more. None if it isn't shown at this zoom.</summary>
         private List<string> WrapName(string name)
         {
             List<string> lines = [];
+
+            if (zoom.Font == null)
+            {
+                return lines;
+            }
 
             foreach (string word in name.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -668,9 +923,9 @@ namespace ZorkML.UI
 
         private bool Fits(string line)
         {
-            font.MeasureString(line, out float width, out _);
+            zoom.Font!.MeasureString(line, out float width, out _);
 
-            return width <= BoxWidth - TextMargin * 2;
+            return width <= (BoxWidth - TextMargin * 2) * zoom.Zoom;
         }
     }
 }

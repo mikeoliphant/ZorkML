@@ -95,6 +95,9 @@ namespace ZorkML
         /// <summary>On a screen that's wider than high: the map's part of the width, or null if the player left it.</summary>
         public float? MapShareBeside { get; set; }
 
+        /// <summary>How large the map is drawn; 1 is the normal size.</summary>
+        public float MapZoom { get; set; } = 1;
+
         /// <summary>The folder for what the player may want to get at: games, saves and downloaded models.</summary>
         public static string DocumentsFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ZorkML");

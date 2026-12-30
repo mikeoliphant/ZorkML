@@ -83,7 +83,12 @@ namespace ZorkML.UI
                 StoryConsole.PauseText = "Tap or swipe to continue";
             }
 
-            Map = new MapView { HoldsToMove = options.IsForTouch };
+            Map = new MapView
+            {
+                HoldsToMove = options.IsForTouch,
+                Zoom = options.MapZoom,
+                ZoomChanged = options.SetMapZoom,
+            };
 
             Build(bar);
         }

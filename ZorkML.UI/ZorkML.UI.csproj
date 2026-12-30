@@ -33,6 +33,8 @@
     <ImageFont Include="Fonts\Inter-Italic.ttf" Name="GameFontItalic" Size="14" />
     <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="MonoFont" Size="13" />
     <ImageFont Include="Fonts\JetBrainsMono-Bold.ttf" Name="SmallMonoFont" Size="10" />
+    <!-- UILayout's own font, for the map when it's zoomed out -->
+    <ImageFont Include="..\Dependencies\UILayout\Inter\Inter_18pt-Bold.ttf" Name="SmallMapFont" Size="8" />
     <ImageSource Include="Icons\*.svg" NamePrefix="Icon" ForceWhite="true" Size="24" />
   </ItemGroup>
 

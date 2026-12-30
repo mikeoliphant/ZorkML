@@ -6,5 +6,8 @@ namespace ZorkML.UI
     /// <param name="GetMapShare">How much of the room the player gave the map, or null if they left it: beside the story (true), or
     /// above it.</param>
     /// <param name="SetMapShare">Remembers that. Called all the time while the player drags.</param>
-    public record StoryOptions(bool IsForTouch, bool IsTypedInto, Func<bool, float?> GetMapShare, Action<bool, float?> SetMapShare);
+    /// <param name="MapZoom">How large the map is drawn (<see cref="MapView.Zoom"/>).</param>
+    /// <param name="SetMapZoom">Remembers that.</param>
+    public record StoryOptions(bool IsForTouch, bool IsTypedInto, Func<bool, float?> GetMapShare, Action<bool, float?> SetMapShare,
+        float MapZoom, Action<float> SetMapZoom);
 }
