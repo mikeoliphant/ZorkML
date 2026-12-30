@@ -103,6 +103,9 @@ namespace ZorkML.UI
         private long pressTime;
         private bool isPinPressed;
 
+        // the map was dragged, by more than a finger trembles: letting go opens no menu
+        private bool hasLookedAround;
+
         // a second click on a pin is still about the pin
         private ushort? unpinnedRoom;
 
@@ -142,7 +145,7 @@ namespace ZorkML.UI
         public Action<ushort, int, int>? RoomMoved { get; set; }
 
         /// <summary>For a finger: a room is only moved when it was held for a moment first. Otherwise dragging looks around, also from a
-        /// room: a small map is full of them. Holding it and letting go opens the menu that a right click does.</summary>
+        /// room: a small map is full of them. Holding it, or the background, and letting go opens the menu that a right click does.</summary>
         public bool HoldsToMove { get; set; }
 
         /// <summary>The player double-clicked a room, to go there. Not the one they're in.</summary>
@@ -409,6 +412,7 @@ namespace ZorkML.UI
                     isPinPressed = !HoldsToMove && zoom.Font != null && room is { IsPinned: true } && PinBounds(room, Offset).Contains(touch.Position);
                     pressPosition = touch.Position;
                     pressTime = Environment.TickCount64;
+                    hasLookedAround = false;
                     lastDragPosition = touch.Position;
                     break;
 
@@ -490,6 +494,7 @@ namespace ZorkML.UI
             {
                 center -= (position - lastDragPosition) / zoom.Zoom;
                 lastDragPosition = position;
+                hasLookedAround |= Vector2.Distance(position, pressPosition) >= TouchDragStart;
 
                 InvalidateVisual();
 
@@ -523,7 +528,11 @@ namespace ZorkML.UI
         {
             if (pressedRoom is not ushort room)
             {
-                if (isDoubleTap)
+                if (HoldsToMove && !hasLookedAround && map.Rooms.Count > 0 && Environment.TickCount64 - pressTime >= HoldTime)
+                {
+                    ShowMapMenu(pressPosition);
+                }
+                else if (isDoubleTap)
                 {
                     CenterOnCurrent();
                 }
