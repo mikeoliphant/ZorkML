@@ -65,6 +65,10 @@ namespace ZorkML
             typeof(ZMachine).GetMethod("GetObjectName", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(ushort)])
             ?? throw new MissingMethodException(nameof(ZMachine), "GetObjectName");
 
+        private static readonly MethodInfo DecodeStringMethod =
+            typeof(ZMachine).GetMethod("DecodeString", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(int)])
+            ?? throw new MissingMethodException(nameof(ZMachine), "DecodeString");
+
         private readonly string storyPath;
         private readonly bool canSave;
         private readonly RoomTracker rooms;
@@ -74,6 +78,7 @@ namespace ZorkML
         private ZGameIO io;
         private byte[] memory;
         private Func<ushort, string> getObjectName;
+        private Func<int, string> decodeString;
         private MoveTracker? moves;
         private IReadOnlyList<PassedRoom> roomsPassed = [];
         private Task? runTask;
@@ -104,6 +109,7 @@ namespace ZorkML
 
             memory = (byte[])MemoryField.GetValue(machine)!;
             getObjectName = GetObjectNameMethod.CreateDelegate<Func<ushort, string>>(machine);
+            decodeString = DecodeStringMethod.CreateDelegate<Func<int, string>>(machine);
 
             rooms = new RoomTracker(new ZObjectTree(this));
 
@@ -251,6 +257,7 @@ namespace ZorkML
             io = other.io;
             memory = other.memory;
             getObjectName = other.getObjectName;
+            decodeString = other.decodeString;
             runTask = other.runTask;
 
             FollowMachine();
@@ -356,6 +363,8 @@ namespace ZorkML
         // These read the VM's memory without synchronization, so they're only meaningful between commands, while
         // the game is waiting for input (that is, outside StartAsync and SendAsync).
 
+        public int MemorySize => memory.Length;
+
         public byte ReadByte(int address) => memory[address];
 
         public ushort ReadWord(int address) => (ushort)((memory[address] << 8) | memory[address + 1]);
@@ -373,6 +382,21 @@ namespace ZorkML
         /// The short name of an object, such as a room's name. Empty for object 0.
         /// </summary>
         public string GetObjectName(ushort obj) => getObjectName(obj);
+
+        /// <summary>
+        /// The text at an address. Null if it runs out of memory. Anything else there is read as if it was one, which makes no sense then.
+        /// </summary>
+        public string? ReadText(int address)
+        {
+            try
+            {
+                return address > 0 && address < memory.Length ? decodeString(address) : null;
+            }
+            catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException)
+            {
+                return null;
+            }
+        }
 
         #endregion
 

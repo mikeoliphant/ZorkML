@@ -12,6 +12,11 @@ namespace ZorkML
 
         /// <summary>An object's short name, which isn't always meant for the player. Empty if it has none.</summary>
         string NameOf(ushort obj);
+
+        /// <summary>
+        /// The name that a game made with Inform 7 has for an object without a short name. Empty if there's no telling.
+        /// </summary>
+        string InformNameOf(ushort obj);
     }
 
     /// <summary>The object table of a Z-machine game.</summary>
@@ -20,6 +25,7 @@ namespace ZorkML
         private readonly ZGame game;
         private readonly int entriesAddress;
         private readonly int entrySize;
+        private readonly ZInformNames informNames;
 
         public ZObjectTree(ZGame game)
         {
@@ -33,6 +39,8 @@ namespace ZorkML
             entrySize = small ? 9 : 14;
 
             Count = CountObjects();
+
+            informNames = new ZInformNames(game, entriesAddress, entrySize, Count);
         }
 
         public int Count { get; }
@@ -50,6 +58,8 @@ namespace ZorkML
         }
 
         public string NameOf(ushort obj) => game.GetObjectName(obj);
+
+        public string InformNameOf(ushort obj) => informNames.NameOf(obj);
 
         /// <summary>
         /// The number of objects: the table has no count, but entries end where the first property table starts.
@@ -74,6 +84,8 @@ namespace ZorkML
     /// <summary>The objects of a Glulx game, as Inform makes them. Without any, if it was made with something else.</summary>
     internal class GlrObjectTree(GLR.GlulxMachine machine, InformObjects? objects) : IObjectTree
     {
+        private GlrInformNames? informNames;
+
         public int Count { get; } = Math.Min(objects?.Count ?? 0, ushort.MaxValue - 1);
 
         public ushort Parent(ushort obj)
@@ -89,5 +101,17 @@ namespace ZorkML
         }
 
         public string NameOf(ushort obj) => obj == 0 || obj > Count ? "" : objects!.GetName(machine, obj);
+
+        public string InformNameOf(ushort obj)
+        {
+            if (objects == null)
+            {
+                return "";
+            }
+
+            informNames ??= new GlrInformNames(machine, objects, Count);
+
+            return informNames.NameOf(obj);
+        }
     }
 }

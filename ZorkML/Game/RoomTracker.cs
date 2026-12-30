@@ -142,8 +142,11 @@ namespace ZorkML
             List<ushort> around = chain[..Math.Max(chain.Count - 1, 0)];
             ushort holder = Parent(thing);
 
-            return new ThingPlace(ObjectName(thing), around, player != 0 && around.Contains(player), holder, ObjectName(holder));
+            return new ThingPlace(ThingName(thing), around, player != 0 && around.Contains(player), holder, ThingName(holder));
         }
+
+        /// <summary>What a thing is called. For rooms, <see cref="NameOf"/> goes by what the game prints instead.</summary>
+        private string ThingName(ushort thing) => ObjectName(thing) is { Length: > 0 } name ? name : tree.InformNameOf(thing);
 
         /// <summary>Every object's parent, indexed by object number (index 0 is unused).</summary>
         public ushort[] Snapshot()

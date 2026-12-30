@@ -27,6 +27,7 @@ namespace ZorkML
         // the words after the attributes
         private const int WordCount = 6;
         private const int NameWord = 1;
+        private const int PropertiesWord = 2;
         private const int ParentWord = 3;
 
         // the four classes that every game has, and at least a room and a player
@@ -90,6 +91,10 @@ namespace ZorkML
 
             return names.GetOrAdd(address, _ => machine.ReadString(address) ?? "");
         }
+
+        /// <summary>The address of an object's list of properties.</summary>
+        public uint GetProperties(GlulxMachine machine, int number) =>
+            machine.ReadWord(AddressOf(number) + size - 4 * (WordCount - PropertiesWord));
 
         private uint AddressOf(int number)
         {
