@@ -62,7 +62,8 @@ namespace ZorkML
         /// <param name="IsOther">The command isn't what the player typed in another form, but another command, which they
         /// should see.</param>
         /// <param name="IsAnswer">It's "yes" or "no", which may be meant for the model, if that was the last to speak.</param>
-        public record Result(string? Command, string Message = "", bool IsOther = false, bool IsAnswer = false);
+        /// <param name="HasThing">The rest of the line is about a thing, in the player's own words.</param>
+        public record Result(string? Command, string Message = "", bool IsOther = false, bool IsAnswer = false, bool HasThing = false);
 
         public Shortcuts(IGameDictionary dictionary)
         {
@@ -87,7 +88,7 @@ namespace ZorkML
             // "examine" in full is left to the usual way, where the model can help when it fails
             if (word != Examine[0] && Examine.Contains(word))
             {
-                return new Result($"{KnownForm(Examine, word)} {rest}".Trim());
+                return new Result($"{KnownForm(Examine, word)} {rest}".Trim(), HasThing: true);
             }
 
             // without a dictionary, only the game can tell which word was wrong

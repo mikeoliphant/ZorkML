@@ -95,6 +95,9 @@ namespace ZorkML
         // spoken.
         private (string Note, string Line)? spoken;
 
+        // whether the line being handled was spoken
+        private bool isSpoken;
+
         // the room to walk to, if that's what the line being handled is about
         private ZLocation? destination;
 
@@ -382,7 +385,7 @@ namespace ZorkML
                         continue;
                     }
 
-                    PostReply(session, await session.RespondAsync(line));
+                    PostReply(session, await session.RespondAsync(line, isSpoken));
                 }
             }
             catch (Exception ex)
@@ -574,6 +577,7 @@ namespace ZorkML
                 }
 
                 destination = next.Destination;
+                isSpoken = next.Understood != null;
 
                 yield return line;
 

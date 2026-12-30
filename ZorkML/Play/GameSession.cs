@@ -20,6 +20,7 @@ namespace ZorkML
         private static readonly TimeSpan SpeakingCheckTime = TimeSpan.FromMilliseconds(50);
 
         private readonly Shortcuts shortcuts;
+        private readonly TypoCorrector typos;
         private readonly StreamWriter? log;
 
         // what "undo" goes back to, the latest last
@@ -55,6 +56,7 @@ namespace ZorkML
             Map = map;
             Shadow = game.CreateShadow();
             shortcuts = new Shortcuts(game.Dictionary);
+            typos = new TypoCorrector(game.Dictionary);
 
             if (createAssistant == null)
             {
@@ -105,6 +107,10 @@ namespace ZorkML
         /// <summary>Raised with a message for the player that isn't from the game or the assistant, such as why "goto" stopped.</summary>
         public event Action<string>? Notice;
 
+        /// <summary>Raised with the new line when a typed one is corrected, before anything is sent. <see cref="CommandExecuted"/> has
+        /// the command too.</summary>
+        public event Action<string>? LineCorrected;
+
         /// <summary>Raised when it's known what a line stands for, before anything is sent. Not for what the assistant takes.</summary>
         public event Action<Shortcuts.Result>? LineRead;
 
@@ -129,7 +135,12 @@ namespace ZorkML
                 {
                     GameSession continued = new(storyPath, game, map, createAssistant, logFolder) { EarlierTexts = kept.Texts };
 
-                    IEnumerable<string> printed = kept.Texts.Where(text => text.Kind == nameof(OutputKind.Game)).Select(text => text.Text);
+                    string[] printed = [.. kept.Texts.Where(text => text.Kind == nameof(OutputKind.Game)).Select(text => text.Text)];
+
+                    foreach (string text in printed)
+                    {
+                        continued.typos.Add(text);
+                    }
 
                     continued.Assistant?.Continue(kept.Memory, string.Join('\n', printed.TakeLast(MaxLastTexts)), kept.Age >= MinRecapAge);
 
@@ -139,6 +150,8 @@ namespace ZorkML
                 ZText introText = await game.StartAsync();
 
                 GameSession session = new(storyPath, game, map, createAssistant, logFolder) { IntroText = introText };
+
+                session.typos.Add(introText.Text);
 
                 await session.Shadow.LocateAsync(game);
 
@@ -161,7 +174,8 @@ namespace ZorkML
         /// Handles a line from the player. Returns what the assistant has to say, which may be nothing. The game's own text arrives
         /// through <see cref="CommandExecuted"/>.
         /// </summary>
-        public async Task<string> RespondAsync(string line)
+        /// <param name="isSpoken">Whether it comes from a <see cref="LineInterpreter"/>, which has corrected it already.</param>
+        public async Task<string> RespondAsync(string line, bool isSpoken = false)
         {
             line = line.Trim();
 
@@ -184,7 +198,7 @@ namespace ZorkML
                 return "";
             }
 
-            return await TakeTurnAsync(line, () => TakeLineAsync(line));
+            return await TakeTurnAsync(line, () => TakeLineAsync(line, isSpoken));
         }
 
         /// <summary>Whether it's "undo", which is ours: Infocom's games have none, and others only for a few turns.</summary>
@@ -284,7 +298,7 @@ namespace ZorkML
             return message;
         }
 
-        private async Task<string> TakeLineAsync(string line)
+        private async Task<string> TakeLineAsync(string line, bool isSpoken)
         {
             if (line.StartsWith(AsTyped))
             {
@@ -300,7 +314,7 @@ namespace ZorkML
 
             Log($"PLAYER: {line}");
 
-            string reply = await HandleLineAsync(line);
+            string reply = await HandleLineAsync(line, isSpoken);
 
             return reply.Length > 0 ? reply : Assistant?.OfferRecap() ?? "";
         }
@@ -405,7 +419,7 @@ namespace ZorkML
         /// <summary>
         /// Finds out who a line is for, and has them handle it. The order matters: the first that it fits gets it.
         /// </summary>
-        private async Task<string> HandleLineAsync(string line)
+        private async Task<string> HandleLineAsync(string line, bool isSpoken)
         {
             if (Assistant != null && await Assistant.AnswerOfferAsync(line) is OfferAnswer offerAnswer)
             {
@@ -422,8 +436,19 @@ namespace ZorkML
 
             IGameAssistant? helper = Assistant is { IsThere: true } ? Assistant : null;
 
+            bool isCorrected = false;
+
             if (!isForGame)
             {
+                if (!isSpoken && await CorrectTyposAsync(line) is string corrected)
+                {
+                    Log($"CORRECTED: {corrected}");
+                    LineCorrected?.Invoke(corrected);
+
+                    line = corrected;
+                    isCorrected = true;
+                }
+
                 if (helper != null && AssistantRequest.IsSummary(line))
                 {
                     return await helper.TellStoryAsync();
@@ -450,7 +475,7 @@ namespace ZorkML
                     {
                         LineRead?.Invoke(shortcut);
 
-                        await SendAsync(command, isTyped: !shortcut.IsOther);
+                        await SendAsync(command, isTyped: !shortcut.IsOther && !isCorrected);
 
                         return "";
                     }
@@ -465,12 +490,55 @@ namespace ZorkML
             {
                 LineRead?.Invoke(new Shortcuts.Result(line));
 
-                await SendAsync(line, isTyped: true, isAnswer: isForGame);
+                await SendAsync(line, isTyped: !isCorrected, isAnswer: isForGame);
 
                 return "";
             }
 
-            return await HandleWithHelpAsync(line, isForGame, helper);
+            return await HandleWithHelpAsync(line, isForGame, isCorrected, helper);
+        }
+
+        /// <summary>
+        /// Corrects the words in a typed line that the game doesn't know, if it makes sense to the game then, and didn't before.
+        /// </summary>
+        /// <returns>The new line, or null to leave it as it is.</returns>
+        private async Task<string?> CorrectTyposAsync(string line)
+        {
+            // the usual commands are fine, whether the game knows them or not, but for the thing after "x"
+            string? command = shortcuts.Find(line, lastCommand) is Shortcuts.Result shortcut
+                ? (shortcut.HasThing ? shortcut.Command : null)
+                : shortcuts.UseKnownWords(line);
+
+            if (command == null || !typos.HasUnknown(command) || AssistantRequest.IsQuestion(line) || AssistantRequest.IsSummary(line) ||
+                Walker.PlaceIn(line, Map) != null)
+            {
+                return null;
+            }
+
+            // a game can take words that aren't in its dictionary, such as a name to call something by
+            if (await Shadow.CheckAsync(Game, command) is not { Understood: false })
+            {
+                return null;
+            }
+
+            // what's here is what the player most likely means
+            foreach (string look in SpokenLine.WhatIsHere)
+            {
+                typos.Add(await Shadow.AskAsync(Game, look) ?? "");
+            }
+
+            if (typos.Correct(command) is not string corrected)
+            {
+                return null;
+            }
+
+            // the game may not know these, but we do
+            if (Walker.PlaceIn(corrected, Map) != null || shortcuts.Find(corrected, lastCommand) is { HasThing: false })
+            {
+                return corrected;
+            }
+
+            return await Shadow.CheckAsync(Game, corrected) is { Understood: true } ? corrected : null;
         }
 
         /// <summary>
@@ -478,7 +546,8 @@ namespace ZorkML
         /// game first. The assistant only gets it if the game didn't act on it. The player waits for an answer to a question, but not
         /// for help with a command (<see cref="HelpAsync"/>).
         /// </summary>
-        private async Task<string> HandleWithHelpAsync(string line, bool isForGame, IGameAssistant helper)
+        /// <param name="isCorrected">Whether the line isn't as the player typed it any more.</param>
+        private async Task<string> HandleWithHelpAsync(string line, bool isForGame, bool isCorrected, IGameAssistant helper)
         {
             bool isQuestion = AssistantRequest.IsQuestion(line);
 
@@ -503,7 +572,7 @@ namespace ZorkML
             // the assistant answers a question, so the game's "I don't know the word..." isn't shown for one
             if (isDone || !isQuestion)
             {
-                CommandExecuted?.Invoke(line, reply, true);
+                CommandExecuted?.Invoke(line, reply, !isCorrected);
             }
 
             if (isDone)
@@ -536,6 +605,8 @@ namespace ZorkML
             DropHelp();
 
             ZText reply = await Game.SendAsync(key);
+
+            typos.Add(reply.Text);
 
             await Shadow.LocateAsync(Game);
 
@@ -609,6 +680,8 @@ namespace ZorkML
 
             ZText reply = await Game.SendAsync(command);
 
+            typos.Add(reply.Text);
+
             await Shadow.LocateAsync(Game);
 
             if (!isAnswer)
@@ -646,6 +719,12 @@ namespace ZorkML
             if (Game.WasRestored)
             {
                 Assistant?.RestoreMemory(Game.SavePath!);
+
+                // the names from before, which the player still knows
+                foreach (string earlier in Assistant?.Texts ?? [])
+                {
+                    typos.Add(earlier);
+                }
             }
 
             if (Game.WasRestarted)

@@ -24,6 +24,9 @@ namespace ZorkML.Server
         // why nothing came of the line, if it wasn't the game or the assistant that said so
         private string note = "";
 
+        // what the line being handled was corrected to. Null if it wasn't.
+        private string? corrected;
+
         private ZText lastSaid;
         private bool hasBegun;
 
@@ -49,6 +52,7 @@ namespace ZorkML.Server
                 NoteRoom();
             };
             session.Notice += message => note = message;
+            session.LineCorrected += line => corrected = line;
 
             if (session.Assistant is IGameAssistant assistant)
             {
@@ -171,7 +175,7 @@ namespace ZorkML.Server
         /// <summary>The player has started typing. Can be called at any time, on any thread.</summary>
         public void DropHelp() => session.DropHelp();
 
-        /// <summary>Handles a line that was typed, exactly as it is, or a key.</summary>
+        /// <summary>Handles a line that was typed, or a key.</summary>
         /// <param name="isKey">Whether it's a key, pressed when the game wanted one. If it doesn't any more, nothing happens.</param>
         public async Task HandleTypedAsync(string text, bool isKey)
         {
@@ -200,8 +204,14 @@ namespace ZorkML.Server
             }
 
             printed = ZText.Empty;
+            corrected = null;
 
             string reply = await act();
+
+            if (corrected != null)
+            {
+                await ShowAsync(VoiceText.Player, ZText.Plain(corrected));
+            }
 
             if (session.Game.WasRestored)
             {
@@ -275,7 +285,7 @@ namespace ZorkML.Server
             }
 
             // for half a command, the game's own question is all that's wanted, and not the model's idea of the rest
-            return await RespondAsync(line.Kind == SpokenKind.Incomplete ? "!" + line.Text : line.Text);
+            return await RespondAsync(line.Kind == SpokenKind.Incomplete ? "!" + line.Text : line.Text, isSpoken: true);
         }
 
         private async Task<string> PressKeyAsync(string key)
@@ -285,13 +295,13 @@ namespace ZorkML.Server
             return "";
         }
 
-        private async Task<string> RespondAsync(string input)
+        private async Task<string> RespondAsync(string input, bool isSpoken = false)
         {
             try
             {
                 note = "";
 
-                string reply = await session.RespondAsync(input);
+                string reply = await session.RespondAsync(input, isSpoken);
 
                 return $"{note}\n{reply}".Trim();
             }
