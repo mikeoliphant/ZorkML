@@ -1,4 +1,6 @@
-# ZorkML
+<h1 align="center">
+  <img src="Banner.png" alt="ZorkML" height="180">
+</h1>
 
 ZorkML is a cross-platform (Windows, Linux, Mac, Android) application for playing Z-machine and Glulx text adventures (Zork, Enchanter, Planetfall and other Infocom games, as well as many newer ones), with an (optional) LLM at your side and a map that draws itself as you explore.
 
