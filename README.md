@@ -13,15 +13,14 @@ It also includes some (entirely optional) advanced experimental features - an LL
 # Features
 
 - Plays Z-machine story files (.z1 to .z8, or a Blorb containing one)
-- Plays Glulx story files (.ulx, or a Blorb containing one), as larger newer games often are
+- Plays Glulx story files (.ulx, or a Blorb containing one)
 - Ask questions in plain English: "what am I carrying?", "what was the name of that wizard guy?"
 - When the game doesn't understand a command, the LLM suggests one that it would
-- Automatic mapping
-- Can also be used as a plain interpreter, with no LLM
+- Automatic mapping, with quick "goto" and inventory item tracking
 - Runs in a window of its own, with dark or light colors, or in a console (without the map)
 - Play by voice, at the PC or from the couch with an Android phone (experimental), and the map on your Android TV
 
-# Running
+# Running it
 
 Download ZorkML from the [releases page](https://github.com/mikeoliphant/ZorkML/releases):
 
