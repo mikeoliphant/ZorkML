@@ -21,7 +21,7 @@ It also includes some (entirely optional) advanced experimental features - an LL
 - Runs in a window of its own, with dark or light colors, or in a console (without the map)
 - Play by voice, at the PC or from the couch with an Android phone (experimental), and the map on your Android TV
 
-# Running
+# Running it
 
 Download ZorkML from the [releases page](https://github.com/mikeoliphant/ZorkML/releases):
 
