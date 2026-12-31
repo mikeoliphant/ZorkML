@@ -10,10 +10,6 @@ It also includes some (entirely optional) advanced experimental features - an LL
 
 <img width="1002" height="813" alt="zorkml" src="https://github.com/user-attachments/assets/33b7b9ba-0986-4f8b-8542-b2956866bd4f" />
 
-# Platforms
-
-ZorkML has cross-platform support for Windows, Linux, macOS, and Android.
-
 # Features
 
 - Plays Z-machine story files (.z1 to .z8, or a Blorb containing one)
@@ -24,6 +20,38 @@ ZorkML has cross-platform support for Windows, Linux, macOS, and Android.
 - Can also be used as a plain interpreter, with no LLM
 - Runs in a window of its own, with dark or light colors, or in a console (without the map)
 - Play by voice, at the PC or from the couch with an Android phone (experimental), and the map on your Android TV
+
+# Running
+
+Download ZorkML from the [releases page](https://github.com/mikeoliphant/ZorkML/releases):
+
+- Windows: the installer (`setup.exe`), or the `.zip`
+- Mac, with Apple Silicon and macOS 15 or newer: the `.dmg`. ZorkML isn't notarized, so macOS blocks it the first time. Allow it in System Settings, under Privacy & Security
+- Linux, x64 with glibc 2.39 or newer (such as Ubuntu 24.04): the `.tgz`. It needs GTK 3, OpenMP (`libgomp1`) and OpenSSL 3, and `libvulkan1` for the graphics card
+
+The downloads have the window, with everything it needs except games and models. For the console version or the server for the phone, [build from source](#building-from-source).
+
+If you built it yourself, start it from the ZorkML folder:
+
+```bash
+dotnet run -c Release --project ZorkML.Desktop
+```
+
+Choose a game from the list at the top. To play one from another folder, press "Open a File..." in Find Games. It asks if you want to add it to your games, unless it is there already. If you do, it is copied to your games folder, with any saves it has.
+
+You can also start a game directly, by adding its name after `--` (or after the name of the downloaded program). The start of the name is enough (`-- enchanter`), and the path of a story file works too.
+
+Options, which also go after `--`:
+
+- `--phone`: the app [as it is on a phone](#on-a-phone), in a window of that size. You type at the prompt, and it doesn't listen or speak
+- `--direct`: play without the LLM
+- `--model <file>`: use another LLM this time
+- `--games <folder>`: use another games folder this time
+- `--cheat`: start with the whole map filled in. This is one big spoiler, and is meant for testing the map. It only works with Infocom's version 3 games
+
+For the console version, use `--project ZorkML.ConsoleApp` instead. It has the same options, except for `--cheat`, and needs the name of a game. Without one, it lists the games you have.
+
+When playing with the LLM, a transcript of each session is written to `ZorkML\Logs` in your Documents folder.
 
 # How the LLM is used
 
@@ -129,38 +157,6 @@ You can choose another model in the settings, if it is in the GGUF format and wo
 
 If you build ZorkML yourself, you also need [the server that runs the LLM](#the-llm).
 
-# Running
-
-Download ZorkML from the [releases page](https://github.com/mikeoliphant/ZorkML/releases):
-
-- Windows: the installer (`setup.exe`), or the `.zip`
-- Mac, with Apple Silicon and macOS 15 or newer: the `.dmg`. ZorkML isn't notarized, so macOS blocks it the first time. Allow it in System Settings, under Privacy & Security
-- Linux, x64 with glibc 2.39 or newer (such as Ubuntu 24.04): the `.tgz`. It needs GTK 3, OpenMP (`libgomp1`) and OpenSSL 3, and `libvulkan1` for the graphics card
-
-The downloads have the window, with everything it needs except games and models. For the console version or the server for the phone, [build from source](#building-from-source).
-
-If you built it yourself, start it from the ZorkML folder:
-
-```bash
-dotnet run -c Release --project ZorkML.Desktop
-```
-
-Choose a game from the list at the top. To play one from another folder, press "Open a File..." in Find Games. It asks if you want to add it to your games, unless it is there already. If you do, it is copied to your games folder, with any saves it has.
-
-You can also start a game directly, by adding its name after `--` (or after the name of the downloaded program). The start of the name is enough (`-- enchanter`), and the path of a story file works too.
-
-Options, which also go after `--`:
-
-- `--phone`: the app [as it is on a phone](#on-a-phone), in a window of that size. You type at the prompt, and it doesn't listen or speak
-- `--direct`: play without the LLM
-- `--model <file>`: use another LLM this time
-- `--games <folder>`: use another games folder this time
-- `--cheat`: start with the whole map filled in. This is one big spoiler, and is meant for testing the map. It only works with Infocom's version 3 games
-
-For the console version, use `--project ZorkML.ConsoleApp` instead. It has the same options, except for `--cheat`, and needs the name of a game. Without one, it lists the games you have.
-
-When playing with the LLM, a transcript of each session is written to `ZorkML\Logs` in your Documents folder.
-
 # Playing by voice
 
 This is experimental. You talk, and it reads the game's text to you. It is made for a quiet room. There is no wake word, so it listens to everything while listening is on.
@@ -249,10 +245,6 @@ Update the app on all your devices when you update the server.
 ## Your network
 
 Your voice only goes to your own PC, over your local network. While the server runs, it tells any device there that asks your PC's name and which game you're playing. The connection has no password or encryption, so only use it on a network you trust.
-
-# Platforms
-
-I develop and play on Windows. The code is cross-platform .NET, and should work on Linux and macOS, but I haven't tested it there.
 
 # Building From Source
 
