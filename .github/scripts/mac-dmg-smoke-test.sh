@@ -54,7 +54,7 @@ cc "$temp/load.c" -o "$temp/load"
 cd /
 
 # (Whisper's find each other only as Whisper.net loads them)
-"$temp/load" "$code/audiocpp/libaudiocpp.dylib" "$code/libaudiodecode-capi.dylib" "$code/nfd.dylib"
+"$temp/load" "$code/audiocpp/libaudiocpp.dylib" "$code/libaudiodecode-capi.dylib"
 "$code/llama/llama-server" --version
 
 HOME="$temp" "$code/ZorkML" > "$temp/output.txt" 2>&1 &

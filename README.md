@@ -27,7 +27,7 @@ Download ZorkML from the [releases page](https://github.com/mikeoliphant/ZorkML/
 
 - Windows: the installer (`setup.exe`), or the `.zip`
 - Mac, with Apple Silicon and macOS 15 or newer: the `.dmg`. ZorkML isn't notarized, so macOS blocks it the first time. Allow it in System Settings, under Privacy & Security
-- Linux, x64 with glibc 2.39 or newer (such as Ubuntu 24.04): the `.tgz`. It needs GTK 3, OpenMP (`libgomp1`) and OpenSSL 3, and `libvulkan1` for the graphics card
+- Linux, x64 with glibc 2.39 or newer (such as Ubuntu 24.04): the `.tgz`. It needs zenity or kdialog (for choosing files), OpenMP (`libgomp1`) and OpenSSL 3, and `libvulkan1` for the graphics card
 
 The downloads have the window, with everything it needs except games and models. For the console version or the server for the phone, [build from source](#building-from-source).
 

@@ -10,7 +10,7 @@ namespace ZorkML.Desktop
     /// </summary>
     /// <param name="server">Runs the language model. Null to play without one.</param>
     public class DesktopPlatform(Layout layout, AppSettings settings, VoiceControl voice, ModelStore store, ModelDownloads downloads,
-                                 LlamaServer? server) : WindowPlatform(layout)
+                                 LlamaServer? server) : WindowPlatform(layout, settings)
     {
         private const string SaveFilesName = "Saved Games";
         private static readonly string SaveFilesPattern = SaveFile.Extension.TrimStart('.');
@@ -57,7 +57,7 @@ namespace ZorkML.Desktop
         }
 
         public override InputDialog? CreateSettings() => App is PhoneApp app
-            ? new SettingsDialog(settings, voice, store, downloads, app.Game.Library.Folder, app.SetGamesFolder, app.SetTheme, UseModel,
+            ? new SettingsDialog(Settings, voice, store, downloads, app.Game.Library.Folder, app.SetGamesFolder, app.SetTheme, UseModel,
                                  app.Game.SaveSettings)
             : null;
 
@@ -79,7 +79,7 @@ namespace ZorkML.Desktop
         /// <summary>Loads the language model in the background, so that it's ready for the first question. A PC's game has its own.</summary>
         private void PreloadModel()
         {
-            if (server != null && !settings.IsFromPC)
+            if (server != null && !Settings.IsFromPC)
             {
                 _ = Task.Run(server.PreloadAsync);
             }

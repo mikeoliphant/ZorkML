@@ -16,7 +16,7 @@ $root = (Resolve-Path $Package).Path
 $besideIt = 8
 
 $libraries = "audiocpp\audiocpp.dll", "runtimes\win-x64\ggml-base-whisper.dll", "runtimes\win-x64\ggml-cpu-whisper.dll",
-    "runtimes\win-x64\ggml-whisper.dll", "runtimes\win-x64\whisper.dll", "audiodecode-capi.dll", "audiodsp-capi.dll", "nfd.dll"
+    "runtimes\win-x64\ggml-whisper.dll", "runtimes\win-x64\whisper.dll", "audiodecode-capi.dll", "audiodsp-capi.dll"
 
 foreach ($library in $libraries) {
     $handle = [ZorkML.Native]::LoadLibraryEx((Join-Path $root $library), [IntPtr]::Zero, $besideIt)

@@ -42,7 +42,6 @@ need "espeak-ng-data.bin"
 need "runtimes/$whisper/${prefix}whisper.$library"
 need "${prefix}audiodecode-capi.$library"
 need "${prefix}audiodsp-capi.$library"
-need "nfd.$library"
 
 (( missing == 0 )) || exit 1
 

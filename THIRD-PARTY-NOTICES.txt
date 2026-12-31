@@ -9,7 +9,7 @@ own, in the package's "licenses" folder:
 - espeak-ng 1.52.0, by its contributors (https://github.com/espeak-ng/espeak-ng): built into audio.cpp's library, for the
   Kokoro voice. GNU General Public License, version 3 or later. Its source, and what's changed in it, is there too
 - UILayout, by Mike Oliphant (https://github.com/mikeoliphant/UILayout): the user interface. Mozilla Public License 2.0.
-  With it, NativeFileDialogNET, StbImageSharp and its icons and font
+  With it, StbImageSharp and its icons and font
 - AudioIOSharp, by Mike Oliphant (https://github.com/mikeoliphant/AudioIOSharp): sound. MIT. With it, NAudio
 - JackSharpCore (https://github.com/mikeoliphant/JackSharpCore): sound through JACK. MIT
 - AudioDsp, by Mike Oliphant (https://github.com/mikeoliphant/AudioDsp): converting sample rates. MIT. With it, what it is

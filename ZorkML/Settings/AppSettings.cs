@@ -33,6 +33,9 @@ namespace ZorkML
         /// <summary>Where the player keeps their games; null for <see cref="GameLibrary.DefaultFolder"/>.</summary>
         public string? GamesFolder { get; set; }
 
+        /// <summary>Where the player last opened a story with the system's dialog; null if they haven't.</summary>
+        public string? StoryFolder { get; set; }
+
         public AppTheme Theme { get; set; } = AppTheme.Dark;
 
         /// <summary>Whether text is read aloud, in the window.</summary>

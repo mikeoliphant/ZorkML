@@ -9,11 +9,14 @@ namespace ZorkML.Desktop
     /// The app in a window on the PC. The player types at the prompt. It plays from another PC by typing only: it doesn't listen or
     /// speak then.
     /// </summary>
-    public abstract class WindowPlatform(Layout layout) : IPhonePlatform
+    public abstract class WindowPlatform(Layout layout, AppSettings settings) : IPhonePlatform
     {
         private const float ServerListWidth = 280;
 
         private readonly ConcurrentQueue<Action> actions = new();
+
+        // where the player last opened a story, which needn't be where the games are
+        private readonly FolderMemory storyFolder = new() { Last = settings.StoryFolder };
 
         private InputDialog? connectionDialog;
         private InputDialog? serverDialog;
@@ -22,6 +25,8 @@ namespace ZorkML.Desktop
         public PhoneApp? App { get; set; }
 
         protected Layout Layout => layout;
+
+        protected AppSettings Settings => settings;
 
         public bool IsTv => false;
 
@@ -65,12 +70,19 @@ namespace ZorkML.Desktop
 
         public void ChooseStory()
         {
-            string? path = layout.GetFile(App?.Game.Library.Folder ?? "", "Story Files", string.Join(",", [.. GameLibrary.Extensions, "zip"]));
+            // the player can have moved it
+            storyFolder.Default = App?.Game.Library.Folder;
+
+            string? path = layout.GetFile(storyFolder, "Story Files", string.Join(",", [.. GameLibrary.Extensions, "zip"]));
 
             if (string.IsNullOrEmpty(path))
             {
                 return;
             }
+
+            settings.StoryFolder = storyFolder.Last;
+
+            App?.Game.SaveSettings();
 
             // what's in it can only be played once it's out
             if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase))

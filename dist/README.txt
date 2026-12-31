@@ -24,8 +24,8 @@ Requirements
 ------------
 
   - Windows: x64. A graphics card with a current driver is best for the LLM.
-  - Linux: x64, with glibc 2.39 or newer (such as Ubuntu 24.04), GTK 3 (for choosing files), OpenMP (libgomp1) and
-    OpenSSL 3. For the graphics card, its Vulkan driver and libvulkan1.
+  - Linux: x64, with glibc 2.39 or newer (such as Ubuntu 24.04), zenity or kdialog (for choosing files), OpenMP
+    (libgomp1) and OpenSSL 3. For the graphics card, its Vulkan driver and libvulkan1.
   - Mac: Apple Silicon, with macOS 15 or newer. ZorkML isn't notarized, so macOS blocks it the first time: allow it in
     System Settings, under Privacy & Security. This works too, in a terminal:
     xattr -dr com.apple.quarantine /Applications/ZorkML.app

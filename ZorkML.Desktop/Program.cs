@@ -38,7 +38,7 @@ namespace ZorkML.Desktop
 
             if (isPhone)
             {
-                Run(window, layout, new WindowPhone(layout), settings, new LocalGame(settings, library), commandLine, "");
+                Run(window, layout, new WindowPhone(layout, settings), settings, new LocalGame(settings, library), commandLine, "");
 
                 return;
             }
