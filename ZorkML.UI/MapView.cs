@@ -1,5 +1,6 @@
 using System.Numerics;
 using UILayout;
+using UILayout.Windowing;
 
 namespace ZorkML.UI
 {
@@ -119,8 +120,7 @@ namespace ZorkML.UI
         // a second click on a pin is still about the pin
         private ushort? unpinnedRoom;
 
-        private bool wasRightDown;
-        private bool isRightPressed;
+        // the room that the right button was pressed on
         private ushort? rightPressedRoom;
 
         private HashSet<ushort> dragged = [];
@@ -625,44 +625,40 @@ namespace ZorkML.UI
             }
         }
 
-        public override void HandleInput(InputManager inputManager)
+        /// <summary>A right click has a menu: for the room, if it's pressed and let go on the same one, or for the map.</summary>
+        public override bool HandleSecondaryButton(MouseButton button, ETouchState state, in Vector2 position)
         {
-            base.HandleInput(inputManager);
-
-            bool isDown = inputManager.IsMouseButtonDown(EMouseButton.Right);
-
-            if (isDown == wasRightDown)
+            if (button != MouseButton.Right)
             {
-                return;
+                return base.HandleSecondaryButton(button, state, position);
             }
-
-            wasRightDown = isDown;
 
             // not where something else is in front
-            bool isOver = IsMouseOver && ContentBounds.Contains(inputManager.MousePosition);
-            MapRoom? room = isOver ? RoomAt(inputManager.MousePosition) : null;
+            bool isOver = IsMouseOver && ContentBounds.Contains(position);
+            MapRoom? room = isOver ? RoomAt(position) : null;
 
-            if (isDown)
+            if (state == ETouchState.Pressed)
             {
                 rightPressedRoom = room?.Id;
-                isRightPressed = isOver;
 
-                return;
+                return isOver;
             }
 
-            if (!isRightPressed || !isOver || room?.Id != rightPressedRoom || pressedRoom != null)
+            if (state != ETouchState.Released || !isOver || room?.Id != rightPressedRoom || pressedRoom != null)
             {
-                return;
+                return true;
             }
 
             if (room != null)
             {
-                ShowMenu(room, inputManager.MousePosition);
+                ShowMenu(room, position);
             }
             else if (map.Rooms.Count > 0)
             {
-                ShowMapMenu(inputManager.MousePosition);
+                ShowMapMenu(position);
             }
+
+            return true;
         }
 
         /// <summary>Shows what can be done with the map itself.</summary>

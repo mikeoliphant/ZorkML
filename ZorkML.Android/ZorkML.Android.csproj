@@ -22,8 +22,8 @@
   </PropertyGroup>
 
   <!--
-    UILayout is the submodule, until its next package has OpenGL ES 2 (older TVs). It's here too, and not only through ZorkML.UI, as
-    this takes its Android version. After that: the package UILayout.OpenGL, without Directory.Build.props.
+    UILayout is the submodule, until its next package has OpenGL ES 2 (older TVs). Its windows are here too, and not only through
+    ZorkML.UI, as this takes their Android version: the rest of UILayout has none. After that: the package, without Directory.Build.props.
   -->
   <ItemGroup>
     <ProjectReference Include="..\ZorkML\ZorkML.csproj" />
@@ -31,7 +31,7 @@
     <ProjectReference Include="..\ZorkML.Narration\ZorkML.Narration.csproj" />
     <ProjectReference Include="..\ZorkML.Recognition\ZorkML.Recognition.csproj" />
     <ProjectReference Include="..\ZorkML.UI\ZorkML.UI.csproj" />
-    <ProjectReference Include="..\Dependencies\UILayout\UILayout.OpenGL\UILayout.OpenGL.csproj" />
+    <ProjectReference Include="..\Dependencies\UILayout\UILayout.Windowing\UILayout.Windowing.csproj" />
   </ItemGroup>
 
 </Project>

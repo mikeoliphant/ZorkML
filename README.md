@@ -195,7 +195,7 @@ It uses your system's default sound output and microphone. To change that, press
 
 ## On a phone
 
-The Android app plays games on the phone itself, by typing and without a language model. The bar at the top is like the window's: the list of your games, Find Games, the map, and the settings. "Open a File..." in Find Games adds a story file, or a zip with one, from the phone. Tap the text to close the keyboard, and the text box to open it again. The game continues where you left it, also after Android has closed the app. `undo` can't go back further than that.
+The Android app plays games on the phone itself, by typing and without a language model. The bar at the top is like the window's: the list of your games, Find Games, the map, and the settings. "Open a File..." in Find Games adds a story file, or a zip with one, from the phone. Tap the text box to open the keyboard, and the text to close it again. The game continues where you left it, also after Android has closed the app. `undo` can't go back further than that.
 
 The speaker button reads the game's text aloud, with Android's own text-to-speech. It is always there, with nothing to download. The settings have its narrators: the English voices that are installed on the phone. Sending a command stops the reading.
 

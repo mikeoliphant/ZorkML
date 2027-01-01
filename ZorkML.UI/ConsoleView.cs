@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text;
 using UILayout;
+using UILayout.Windowing;
 
 namespace ZorkML.UI
 {
@@ -79,9 +80,6 @@ namespace ZorkML.UI
 
         private Vector2 pressedAt;
         private bool isTap;
-
-        private bool isMiddleDragging;
-        private bool wasMiddleDown;
 
         // the selected text is between these, in either order
         private TextPlace? selectionStart;
@@ -584,31 +582,27 @@ namespace ZorkML.UI
         }
 
         /// <summary>Dragging with the middle button moves the text along, as with a finger.</summary>
-        private void HandleMiddleButton(InputManager inputManager)
+        public override bool HandleSecondaryButton(MouseButton button, ETouchState state, in Vector2 position)
         {
-            bool isDown = inputManager.IsMouseButtonDown(EMouseButton.Middle);
-            float y = inputManager.MousePosition.Y;
-
-            if (isDown && !wasMiddleDown && IsMouseOver)
+            if (button != MouseButton.Middle)
             {
-                isMiddleDragging = true;
+                return base.HandleSecondaryButton(button, state, position);
+            }
 
+            if (state == ETouchState.Pressed)
+            {
                 dragged = 0;
-                lastDragY = y;
+                lastDragY = position.Y;
             }
-
-            wasMiddleDown = isDown;
-            isMiddleDragging &= isDown;
-
-            if (!isMiddleDragging || y == lastDragY)
+            else if (state == ETouchState.Moved)
             {
-                return;
+                dragged += lastDragY - position.Y;
+                lastDragY = position.Y;
+
+                ScrollDragged();
             }
 
-            dragged += lastDragY - y;
-            lastDragY = y;
-
-            ScrollDragged();
+            return true;
         }
 
         private void ScrollDragged()
@@ -651,8 +645,6 @@ namespace ZorkML.UI
                     InvalidateVisual();
                 }
             }
-
-            HandleMiddleButton(inputManager);
 
             // Not with the right Alt: Windows reports AltGr as Ctrl+Alt
             if (HasSelection && inputManager.WasPressed("TextCopy") && !inputManager.IsKeyDown(InputKey.RightAlt))

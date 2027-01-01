@@ -8,6 +8,7 @@ using Android.Provider;
 using Android.Runtime;
 using Android.Views;
 using UILayout;
+using UILayout.Windowing;
 using ZorkML.Remote;
 using ZorkML.Narration;
 using ZorkML.Recognition;
@@ -43,6 +44,7 @@ namespace ZorkML.Android
         private IRecognizer? recognizer;
         private PhoneVoice phoneVoice = null!;
         private PhoneApp app = null!;
+        private AndroidWindow window = null!;
         private LayoutView view = null!;
         private KeyboardLayout content = null!;
         private LineBox lineBox = null!;
@@ -78,7 +80,8 @@ namespace ZorkML.Android
         {
             base.OnCreate(savedInstanceState);
 
-            view = new LayoutView(this, new GpuLayout { ImageAssembly = typeof(PhoneApp).Assembly });
+            window = new AndroidWindow(this);
+            view = new LayoutView(window, new GpuLayout { ImageAssembly = typeof(PhoneApp).Assembly });
 
             // it saves the battery, and a TV's GPU can be slow
             view.Host.RedrawOnlyWhenDirty = true;
@@ -86,7 +89,7 @@ namespace ZorkML.Android
             lineBox = new LineBox(this, () => app.WantsKey, line => app.SendLine(line), key => app.SendKey(key), () => app.DropHelp(),
                 () => app.SetTyping(false));
 
-            content = new KeyboardLayout(this, view, lineBox);
+            content = new KeyboardLayout(this, window.View, lineBox);
 
             // only now: the screens' elements need the images, which the view loads
             AppSettings settings = AppSettings.Load();
@@ -154,8 +157,10 @@ namespace ZorkML.Android
         {
             if (view.Layout.ActiveUIElement != view.Layout.RootUIElement)
             {
-                view.Host.Key(InputKey.Escape, true);
-                view.Host.Key(InputKey.Escape, false);
+                InputManager input = view.Layout.InputManager;
+
+                input.HandleInput(new WindowInputEvent { Type = WindowInputEventType.KeyDown, Key = (int)InputKey.Escape });
+                input.HandleInput(new WindowInputEvent { Type = WindowInputEventType.KeyUp, Key = (int)InputKey.Escape });
 
                 return;
             }
@@ -191,7 +196,7 @@ namespace ZorkML.Android
             ShowSystemBars(isLight);
         }
 
-        private void UpdateScreenOn() => view.KeepScreenOn = isFromPC || isMicrophoneOn;
+        private void UpdateScreenOn() => window.View.KeepScreenOn = isFromPC || isMicrophoneOn;
 
         /// <summary>Gives the system's bars, which are over the app's background, symbols that can be seen there.</summary>
         private void ShowSystemBars(bool isLight)
@@ -211,8 +216,8 @@ namespace ZorkML.Android
 
         public void ShowTextBox(bool isShown, bool canTalk)
         {
-            // for when the app comes back: the keyboard is there again
-            Window!.SetSoftInputMode(SoftInput.AdjustResize | (isShown ? SoftInput.StateAlwaysVisible : SoftInput.StateAlwaysHidden));
+            // for when the app comes back: the keyboard is there again if it was open
+            Window!.SetSoftInputMode(SoftInput.AdjustResize | (isShown ? SoftInput.StateUnchanged : SoftInput.StateAlwaysHidden));
 
             lineBox.CanTalk = canTalk;
 

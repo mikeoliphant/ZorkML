@@ -18,7 +18,7 @@ namespace ZorkML.Android
 
         private readonly LineBox lineBox;
 
-        public KeyboardLayout(Context context, LayoutView view, LineBox lineBox)
+        public KeyboardLayout(Context context, View screen, LineBox lineBox)
             : base(context)
         {
             this.lineBox = lineBox;
@@ -27,7 +27,7 @@ namespace ZorkML.Android
 
             lineBox.Visibility = ViewStates.Gone;
 
-            AddView(view, new LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+            AddView(screen, new LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
             AddView(lineBox, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         }
 
@@ -47,7 +47,9 @@ namespace ZorkML.Android
         /// <summary>Closes the keyboard. The box stays: a tap on it opens it again.</summary>
         public void CloseKeyboard() => lineBox.Close();
 
-        /// <summary>Shows the box to type in, with the keyboard, or hides them.</summary>
+        /// <summary>
+        /// Shows the box to type in, with the keyboard, or hides them. Not the keyboard when the app starts: a tap on the box opens it.
+        /// </summary>
         public void ShowLineBox(bool isShown)
         {
             if (isShown == (lineBox.Visibility == ViewStates.Visible))
@@ -62,7 +64,7 @@ namespace ZorkML.Android
 
             lineBox.Visibility = isShown ? ViewStates.Visible : ViewStates.Gone;
 
-            if (isShown)
+            if (isShown && IsAttachedToWindow)
             {
                 lineBox.Open();
             }
